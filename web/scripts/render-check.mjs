@@ -660,6 +660,44 @@ browser = await chromium.launch({ headless: true })
 
   await traceBell('signed-in')
 
+  // A signed-in reload must never show the sign-in page, not even for a frame.
+  //
+  // The loading state used to be drawn inside the sign-in layout, so after the
+  // split-screen redesign every refresh flashed the mountain and the brand bar
+  // at someone who was never signed out. A screenshot after load cannot see a
+  // frame that is gone by then, so an observer installed before the bundle
+  // runs records whether either piece of the sign-in page was ever in the DOM.
+  // The auth answer is held back 150ms so the window is wide enough to catch
+  // on a fast machine, and still under the spinner's delay.
+  //
+  // On the same page and not a second one: a second tab would take the grid
+  // and leave this one a viewer for every arbitration check below. The init
+  // script stays for later navigations, where it only sets a flag nothing
+  // else reads; the route is removed.
+  {
+    await page.addInitScript(() => {
+      window.__vpSawSignIn = false
+      new MutationObserver(() => {
+        if (document.querySelector('[data-testid="auth-visual"], [data-testid="login-form"]')) {
+          window.__vpSawSignIn = true
+        }
+      }).observe(document, { subtree: true, childList: true })
+    })
+    const slowAuth = async (route) => {
+      await sleep(150)
+      await route.continue()
+    }
+    await page.route('**/api/auth/state', slowAuth)
+    await page.reload()
+    await page.waitForSelector('[data-testid="sidebar"], [data-testid="sidebar-rail"]', { timeout: 15000 })
+      .catch(() => note('FAIL', 'auth', 'a signed-in reload did not reach the panel'))
+    if (await page.evaluate(() => window.__vpSawSignIn)) {
+      note('FAIL', 'auth', 'a signed-in reload flashed the sign-in page before the panel')
+    }
+    await page.unroute('**/api/auth/state', slowAuth)
+    await sleep(1500)
+  }
+
   // The sign-in step deliberately submits a wrong password, so its 401 is
   // expected noise. Start collecting once past it.
   consoleErrors.length = 0

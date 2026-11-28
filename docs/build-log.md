@@ -29306,3 +29306,21 @@ layout; that is its provenance, recorded here because nothing in the file
 says it, and it ships inside every release binary. Password comes before the
 passkey on purpose in this design, reversing the earlier order that offered
 the passkey first.
+
+
+## 2026-11-28 — Every refresh flashed the sign-in page
+
+After the split layout, a signed-in reload showed the mountain and the
+brand bar for a moment before the panel. Nothing was wrong with the session:
+`AuthGate` draws a loading state while `/api/auth/state` is in flight, and
+that state was drawn inside `Shell`. Before the redesign `Shell` was a plain
+ground with a language switch, so the loading frame read as loading. After it,
+`Shell` *is* the sign-in page, and the same frame read as being signed out.
+
+Loading is now a bare ground of its own, and its spinner waits 400ms before
+it appears, so the usual answer paints nothing and a slow one still says it is
+working. `render-check` reloads the signed-in page with the auth answer held
+back 150ms and an observer installed before the bundle runs, and fails if the
+sign-in form or the photograph was ever in the DOM; a screenshot after load
+cannot see a frame that is already gone. Putting the loading state back
+inside `Shell` turns it red.

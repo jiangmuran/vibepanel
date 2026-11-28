@@ -178,18 +178,35 @@ function Alert({ testid, children }: { testid?: string; children: React.ReactNod
   )
 }
 
+/**
+ * The moment before the panel knows who you are, which is almost always a
+ * signed-in person reloading.
+ *
+ * This is deliberately not `Shell`. Since the split layout, `Shell` *is* the
+ * sign-in page — the mountain, the brand bar, the footer — so a loading state
+ * drawn inside it flashed the sign-in page on every refresh, for the few
+ * milliseconds `/api/auth/state` takes, to someone who was never signed out.
+ * It is a bare ground instead, and the spinner waits before it appears, so a
+ * normal answer paints nothing at all and a slow one still says it is working.
+ */
+const LOADING_DELAY_MS = 400
+
 function Loading() {
   useLang()
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    const id = window.setTimeout(() => setShown(true), LOADING_DELAY_MS)
+    return () => window.clearTimeout(id)
+  }, [])
   return (
-    <Shell>
-      <div className="flex flex-col items-center gap-4">
-        <Mark />
+    <div className="flex h-full w-full items-center justify-center bg-bg text-ink" data-testid="auth-loading">
+      {shown && (
         <p className="flex items-center gap-2 text-vp-base text-ink-2">
           <Loader2 size={13} className="animate-spin" />
           {t('auth.loading')}
         </p>
-      </div>
-    </Shell>
+      )}
+    </div>
   )
 }
 
