@@ -374,6 +374,59 @@ export function refusedByProxy(status: number, body: { error?: string } | null):
   return status === 413 && body?.error === undefined
 }
 
+/**
+ * A dropped or pasted file whose bytes could not be read, named so the person
+ * knows which one. Not an UploadTransportError: nothing was sent, and the
+ * sentence for it needs the name.
+ */
+export class UnreadableFileError extends Error {
+  readonly file: string
+  constructor(file: string) {
+    super(`cannot read ${file}`)
+    this.name = 'UnreadableFileError'
+    this.file = file
+  }
+}
+
+/**
+ * The bytes of every file, read by the page before anything is sent.
+ *
+ * A dropped file is a path, not bytes. Put into a FormData as it is, it goes
+ * out as a path that the browser process opens when the request is sent, long
+ * after the drop. Dragged out of WinRAR or 7-Zip, that path is under a staging
+ * folder in %TEMP% (`Rar$DRa…`, `7zE…`): the archiver extracts into it as the
+ * button is released and deletes it as soon as the drop returns, before any
+ * script has run. Chromium also hands the page the paths it read at dragenter,
+ * and 7-Zip answers that early read with the empty staging directory itself.
+ * So the page held a File for something that no longer existed, or was never a
+ * file. On Windows Chrome that crashed the tab, every time ("dragging a file
+ * out of WinRAR crashes the page"); on Linux Chromium the same three shapes
+ * fail the request with ERR_FILE_NOT_FOUND or ERR_ACCESS_DENIED, which the
+ * panel reported as "the panel could not be reached".
+ *
+ * Reading here makes that an exception the page catches, and the copy is what
+ * goes into the request, so the path is never handed to the browser to reopen.
+ * Measured in Chromium with the file deleted after the drop, with a directory,
+ * and with a path that never existed: `arrayBuffer()` rejects for all three,
+ * while `size` reads 0 and `slice(0, 1)` resolves for all three, so neither of
+ * those is a check.
+ *
+ * In memory, which the server's 256 MiB cap on one upload keeps bounded.
+ */
+export async function readIntoMemory(files: File[]): Promise<File[]> {
+  return Promise.all(
+    files.map(async (f) => {
+      let bytes: ArrayBuffer
+      try {
+        bytes = await f.arrayBuffer()
+      } catch {
+        throw new UnreadableFileError(f.name)
+      }
+      return new File([bytes], f.name, { type: f.type, lastModified: f.lastModified })
+    }),
+  )
+}
+
 export class UnauthorizedError extends Error {
   readonly setupRequired: boolean
   readonly code: string
@@ -1511,7 +1564,8 @@ export const api = {
     onProgress?: (fraction: number) => void,
   ) => {
     const form = new FormData()
-    for (const f of files) form.append('file', f, f.name)
+    // Bytes, never a path: see readIntoMemory.
+    for (const f of await readIntoMemory(files)) form.append('file', f, f.name)
     // XMLHttpRequest rather than fetch: fetch cannot report request-body
     // progress, and a progress bar is the difference between "uploading…" and
     // knowing a 300MB drop is halfway rather than hung.

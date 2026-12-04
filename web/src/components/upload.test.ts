@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { filesFrom, uploadErrorText, uploadFiles } from './upload'
-import { api, refusedByProxy, UploadTransportError } from '../protocol/api'
+import { api, refusedByProxy, UnreadableFileError, UploadTransportError } from '../protocol/api'
 import { setLang } from '../i18n'
 
 /** A DataTransfer as the two events actually hand it over. */
@@ -107,5 +107,29 @@ describe('a file refused by a proxy in front of the panel', () => {
     const text = uploadErrorText(new UploadTransportError('tooLarge'))
     expect(text).toContain('413')
     expect(text).not.toBe('tooLarge')
+  })
+})
+
+describe('a file that could not be read', () => {
+  afterEach(() => setLang('en'))
+
+  // Almost always a drag out of an archive. The person has to extract it
+  // first, so the sentence names the file and says so, in either language.
+  it('names the file and what to do, in either language', () => {
+    for (const [lang, extract] of [
+      ['en', 'extracted'],
+      ['zh', '解压'],
+    ] as const) {
+      setLang(lang)
+      const text = uploadErrorText(new UnreadableFileError('report.txt'))
+      expect(text).toContain('report.txt')
+      expect(text).toContain(extract)
+      expect(text).not.toContain('{name}')
+    }
+  })
+
+  it('does not let a filename carry control characters onto the screen', () => {
+    const text = uploadErrorText(new UnreadableFileError('a\u202Etxt.exe'))
+    expect(text).not.toContain('\u202E')
   })
 })
