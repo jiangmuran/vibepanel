@@ -1376,6 +1376,12 @@ var migrations = []migration{
 		}
 		return nil
 	}},
+	{"038-ephemeral-projects", func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`ALTER TABLE projects ADD COLUMN ephemeral INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("alter projects: %w", err)
+		}
+		return nil
+	}},
 }
 
 // scanner is *sql.Row and *sql.Rows both, so one scan function serves a

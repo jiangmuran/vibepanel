@@ -28,15 +28,21 @@ type Project struct {
 	ArchivedAt *int64 `json:"archivedAt"`
 	// ArchivedAuto is true when the idle rule archived it rather than a person.
 	ArchivedAuto bool `json:"archivedAuto"`
+	// Ephemeral marks a workspace the panel made and owns end to end (issue
+	// #57): the directory was created for it under the ephemeral root and is
+	// removed with it. Never archived, pinned, reordered or git-read; listed
+	// in its own sidebar group; everything else -- sessions, notes, the chat
+	// bridge -- works on it exactly as on a named project.
+	Ephemeral bool `json:"ephemeral"`
 }
 
-const projectColumns = `id, name, path, sort_index, pinned, last_active_at, created_at, archived_at, archived_auto`
+const projectColumns = `id, name, path, sort_index, pinned, last_active_at, created_at, archived_at, archived_auto, ephemeral`
 
 func scanProject(sc scanner) (Project, error) {
 	var p Project
 	var sortIdx, archived sql.NullInt64
 	if err := sc.Scan(&p.ID, &p.Name, &p.Path, &sortIdx, &p.Pinned, &p.LastActiveAt, &p.CreatedAt,
-		&archived, &p.ArchivedAuto); err != nil {
+		&archived, &p.ArchivedAuto, &p.Ephemeral); err != nil {
 		return Project{}, err
 	}
 	if sortIdx.Valid {
@@ -68,13 +74,25 @@ func (d *DB) queryProjects(ctx context.Context, query string, args ...any) ([]Pr
 
 // CreateProject inserts a project and its empty note row.
 func (d *DB) CreateProject(ctx context.Context, id, name, path string) (Project, error) {
+	return d.createProject(ctx, id, name, path, false)
+}
+
+// CreateEphemeralProject inserts an ephemeral workspace: same shape as a
+// named project -- the note row, the activity stamp -- plus the flag that
+// keeps it out of the reorder/pin/idle-archive game and in its own sidebar
+// group. The directory is made by the caller, under the ephemeral root.
+func (d *DB) CreateEphemeralProject(ctx context.Context, id, name, path string) (Project, error) {
+	return d.createProject(ctx, id, name, path, true)
+}
+
+func (d *DB) createProject(ctx context.Context, id, name, path string, ephemeral bool) (Project, error) {
 	// Bounded like a session title, and for the same reason: a project name is
 	// in the state snapshot, which is broadcast to every viewer. A session
 	// title is whatever an agent printed; this one is typed, so the way it goes
 	// wrong is a paste into the rename field rather than an escape sequence —
 	// and the cost, on every phone watching, is the same.
 	name = session.TruncateTitle(name)
-	p := Project{ID: id, Name: name, Path: path, CreatedAt: now(), LastActiveAt: now()}
+	p := Project{ID: id, Name: name, Path: path, CreatedAt: now(), LastActiveAt: now(), Ephemeral: ephemeral}
 
 	tx, err := d.sql.BeginTx(ctx, nil)
 	if err != nil {
@@ -83,8 +101,8 @@ func (d *DB) CreateProject(ctx context.Context, id, name, path string) (Project,
 	defer tx.Rollback() //nolint:errcheck // no-op once Commit succeeded
 
 	_, err = tx.ExecContext(ctx,
-		`INSERT INTO projects (id, name, path, last_active_at, created_at) VALUES (?, ?, ?, ?, ?)`,
-		p.ID, p.Name, p.Path, p.LastActiveAt, p.CreatedAt)
+		`INSERT INTO projects (id, name, path, last_active_at, created_at, ephemeral) VALUES (?, ?, ?, ?, ?, ?)`,
+		p.ID, p.Name, p.Path, p.LastActiveAt, p.CreatedAt, p.Ephemeral)
 	if err != nil {
 		return Project{}, fmt.Errorf("store: insert project: %w", err)
 	}
@@ -248,6 +266,7 @@ func (d *DB) RestoreProject(ctx context.Context, id string) error {
 // in front of them.
 const idleSince = `p.archived_at IS NULL
 		  AND p.pinned = 0
+		  AND p.ephemeral = 0
 		  AND p.last_active_at < ?1
 		  AND p.created_at < ?1
 		  AND NOT EXISTS (
@@ -289,18 +308,20 @@ func (d *DB) RenameProject(ctx context.Context, id, name string) error {
 	return d.exec1(ctx, `UPDATE projects SET name = ? WHERE id = ?`, session.TruncateTitle(name), id)
 }
 
-// SetProjectPinned pins or unpins a project.
+// SetProjectPinned pins or unpins a project. An ephemeral workspace is not
+// pinnable: it is not in the draggable list, and a pin arriving for one is a
+// stale caller's idea of the sidebar, not a person's choice.
 func (d *DB) SetProjectPinned(ctx context.Context, id string, pinned bool) error {
-	return d.exec1(ctx, `UPDATE projects SET pinned = ? WHERE id = ?`, pinned, id)
+	return d.exec1(ctx, `UPDATE projects SET pinned = ? WHERE id = ? AND ephemeral = 0`, pinned, id)
 }
 
 // SetProjectSortIndex sets a manual position, or clears it with nil to return
 // the project to automatic activity ordering.
 func (d *DB) SetProjectSortIndex(ctx context.Context, id string, idx *int) error {
 	if idx == nil {
-		return d.exec1(ctx, `UPDATE projects SET sort_index = NULL WHERE id = ?`, id)
+		return d.exec1(ctx, `UPDATE projects SET sort_index = NULL WHERE id = ? AND ephemeral = 0`, id)
 	}
-	return d.exec1(ctx, `UPDATE projects SET sort_index = ? WHERE id = ?`, *idx, id)
+	return d.exec1(ctx, `UPDATE projects SET sort_index = ? WHERE id = ? AND ephemeral = 0`, *idx, id)
 }
 
 // ReorderProjects writes an explicit order, replacing automatic ordering.
@@ -331,7 +352,7 @@ func (d *DB) ReorderProjects(ctx context.Context, ids []string) error {
 	defer tx.Rollback() //nolint:errcheck // no-op once Commit succeeded
 
 	for i, id := range ids {
-		res, err := tx.ExecContext(ctx, `UPDATE projects SET sort_index = ? WHERE id = ?`, i, id)
+		res, err := tx.ExecContext(ctx, `UPDATE projects SET sort_index = ? WHERE id = ? AND ephemeral = 0`, i, id)
 		if err != nil {
 			return fmt.Errorf("store: reorder project %s: %w", id, err)
 		}
@@ -437,6 +458,13 @@ func (d *DB) TouchProject(ctx context.Context, id string) error {
 // because a database transaction cannot be rolled back once a process is dead.
 func (d *DB) DeleteProject(ctx context.Context, id string) error {
 	return d.exec1(ctx, `DELETE FROM projects WHERE id = ?`, id)
+}
+
+// DeleteEphemeralProject removes an ephemeral workspace's row, and only an
+// ephemeral one: the WHERE carries the flag, so a caller that has confused
+// ids cannot delete a named project through the ephemeral door.
+func (d *DB) DeleteEphemeralProject(ctx context.Context, id string) error {
+	return d.exec1(ctx, `DELETE FROM projects WHERE id = ? AND ephemeral = 1`, id)
 }
 
 // exec1 runs a statement that must affect exactly one row.

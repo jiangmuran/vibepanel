@@ -1394,6 +1394,7 @@ var migrationHistory = []string{
 	"029-claude-accounts", "030-project-archive", "031-plugins", "032-plugin-frames", "033-plugin-tokens",
 	"034-plugin-access-tokens", "035-session-self-description",
 	"036-usage-retain-and-dedupe", "037-share-protection-and-access",
+	"038-ephemeral-projects",
 }
 
 func TestMigrationNamesAreAppendOnly(t *testing.T) {
