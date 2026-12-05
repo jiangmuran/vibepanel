@@ -118,7 +118,7 @@ var capabilities = []Capability{
 	// for a URL. Here the credential is a grant or a process's token, and
 	// the sentence is in red on the screen; the routes run the panel's own
 	// handlers, so what they do is exactly what the sidebar does.
-	{CapSessionsControl, KindWrite, Text{EN: "can restart and end sessions", ZH: "能重启和结束会话"},
+	{CapSessionsControl, KindWrite, Text{EN: "can restart and end sessions (ending a temporary session's last one deletes its directory)", ZH: "能重启和结束会话（结束临时会话的最后一个会话会删除它的目录）"},
 		[]string{"POST /sessions/{h}/restart", "DELETE /sessions/{h}"}},
 	{CapSessionsCreate, KindDanger, Text{EN: "can start programs in your projects", ZH: "能在你的项目里启动程序"},
 		[]string{"POST /sessions"}},

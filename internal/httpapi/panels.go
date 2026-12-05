@@ -557,7 +557,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	// dragging a file into the tree still means "put it here".
 	dir := ""
 	if r.URL.Query().Get("dest") == "panel" {
-		dir = filepath.Join(s.Cfg.DataDir, "pasted")
+		dir = s.pastedDir()
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return

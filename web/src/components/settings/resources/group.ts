@@ -7,6 +7,7 @@ export interface ProjectGroup {
   id: string
   name: string
   archived: boolean
+  temporary: boolean
   rows: ResourceSession[]
   memory: number
   held: number
@@ -28,7 +29,7 @@ export function groupSessions(rows: ResourceSession[]): ProjectGroup[] {
     const key = r.projectId || r.projectName || ''
     let g = by.get(key)
     if (!g) {
-      g = { key, id: r.projectId, name: r.projectName, archived: r.archived, rows: [], memory: 0, held: 0 }
+      g = { key, id: r.projectId, name: r.projectName, archived: r.archived, temporary: r.temporary, rows: [], memory: 0, held: 0 }
       by.set(key, g)
     }
     g.rows.push(r)

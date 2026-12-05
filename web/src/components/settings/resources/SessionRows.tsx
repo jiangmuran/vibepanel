@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Archive, ChevronDown, ChevronRight, ChevronsDown, ChevronsUp, Pause, Play } from 'lucide-react'
+import { Archive, ChevronDown, ChevronRight, ChevronsDown, ChevronsUp, Pause, Play, FlaskConical } from 'lucide-react'
 
 import { api } from '../../../protocol/api'
 import type { ResourceProc, ResourceSession, Session } from '../../../protocol/wire'
@@ -47,7 +47,7 @@ export function ProjectBlock({
 }) {
   const [leaving, setLeaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const name = safeText(group.name) || t('res.where.other')
+  const name = group.temporary ? t('temp.group') : safeText(group.name) || t('res.where.other')
   const n = group.rows.length
 
   const endAll = async () => {
@@ -86,6 +86,17 @@ export function ProjectBlock({
               >
                 <Archive size={11} aria-hidden="true" />
                 {t('res.archivedMark')}
+              </span>
+            )}
+            {/* Said where End is offered: ending the last session here is
+                ending it in the sidebar, directory and all. */}
+            {group.temporary && (
+              <span
+                data-testid="resources-project-temporary"
+                className="inline-flex shrink-0 items-center gap-1 rounded-vp border border-hairline px-1.5 py-px text-vp-xs text-ink-2"
+              >
+                <FlaskConical size={11} aria-hidden="true" />
+                {t('res.temporaryMark')}
               </span>
             )}
             <span className="tabular w-20 shrink-0 text-right text-vp-sm text-ink">{formatBytes(group.memory)}</span>

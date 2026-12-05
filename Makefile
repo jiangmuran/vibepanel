@@ -67,6 +67,10 @@ first-run-check: build ## The setup wizard and the first project, in a browser
 archive-check: build  ## Archiving a project: the sidebar, the list, the picker, a phone
 	cd web && npm run check:archive
 
+.PHONY: temp-check
+temp-check: build     ## Temporary sessions: the picker, the group, the bar, end and keep, a phone
+	cd web && npm run check:temp
+
 .PHONY: render-check
 render-check: build   ## Drive the real binary with a real browser
 	cd web && npm run check:render

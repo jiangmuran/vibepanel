@@ -660,6 +660,13 @@ export const api = {
       body: JSON.stringify({ hours }),
     }),
 
+  /** Days a file in the panel's pasted directory is kept: 0 (forever), 1, 7 or 30. */
+  savePasteKeep: (days: number) =>
+    request<{ days: number }>('/api/settings/paste-keep', {
+      method: 'PUT',
+      body: JSON.stringify({ days }),
+    }),
+
   tourDone: () => request<{ ok: boolean }>('/api/settings/tour', { method: 'POST' }),
   /** Puts it back, for the button in the settings page. */
   tourAgain: () =>
@@ -1119,9 +1126,9 @@ export const api = {
 
   deleteProject: (id: string) => request<void>(`/api/projects/${id}`, { method: 'DELETE' }),
 
-  /** Makes a throwaway workspace: a fresh directory under the ephemeral
-   *  root and a project row flagged ephemeral. The one delete that removes
-   *  the directory is disposeEphemeral. */
+  /** Makes a temporary session's workspace: a fresh directory under the
+   *  ephemeral root and a project row flagged ephemeral. Ending its last
+   *  session removes it; disposeEphemeral is the explicit form. */
   createEphemeral: (title?: string) =>
     request<Project>('/api/ephemeral', {
       method: 'POST',
@@ -1130,6 +1137,13 @@ export const api = {
 
   /** Ends every session in the workspace, removes its directory and row. */
   disposeEphemeral: (id: string) => request<void>(`/api/ephemeral/${id}`, { method: 'DELETE' }),
+
+  /** Makes a temporary workspace an ordinary project; the directory stays. */
+  keepEphemeral: (id: string, name?: string) =>
+    request<Project>(`/api/ephemeral/${id}/keep`, {
+      method: 'POST',
+      body: JSON.stringify({ name: name ?? '' }),
+    }),
 
   /** Hides a project. Its sessions keep running. */
   archiveProject: (id: string) =>

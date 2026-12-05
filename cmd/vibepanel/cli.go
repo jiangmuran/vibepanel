@@ -398,6 +398,11 @@ func sessionViaAPI(ctx context.Context, sub string, rest []string) (handled bool
 		if project == "" && !ephemeral {
 			return true, nil, errors.New("usage: vibepanel session new --project <project> [--title T] | --ephemeral [--title T] [-- command…]")
 		}
+		// Before anything is made: a bad grid found after the workspace exists
+		// left an empty directory behind.
+		if cols <= 0 || rows <= 0 || cols > 500 || rows > 200 {
+			return true, nil, errors.New("--cols and --rows are a grid: 1-500 by 1-200")
+		}
 		var p store.Project
 		if ephemeral {
 			// Panel-only on purpose: the workspace is the panel's to make and
@@ -415,20 +420,22 @@ func sessionViaAPI(ctx context.Context, sub string, rest []string) (handled bool
 				return true, nil, err
 			}
 		}
-		if cols <= 0 || rows <= 0 || cols > 500 || rows > 200 {
-			return true, nil, errors.New("--cols and --rows are a grid: 1-500 by 1-200")
-		}
 		body := map[string]any{"projectId": p.ID, "title": title, "command": args, "cols": cols, "rows": rows}
 		var s store.Session
 		if err := c.do(ctx, http.MethodPost, "/api/sessions", body, &s); err != nil {
+			if ephemeral {
+				// A temporary workspace whose session never started is a
+				// directory nothing will ever end; take it back.
+				_ = c.do(ctx, http.MethodDelete, "/api/ephemeral/"+p.ID, nil, nil)
+			}
 			return down(err)
 		}
 		if *asJSON {
 			return true, nil, printJSON(s)
 		}
 		if ephemeral {
-			fmt.Printf("created session %s (tmux %s) in throwaway workspace %s\n", s.ID, s.TmuxName, p.Path)
-			fmt.Printf("throw it away with: vibepanel project dispose %s\n", p.ID)
+			fmt.Printf("created temporary session %s (tmux %s) in %s\n", s.ID, s.TmuxName, p.Path)
+			fmt.Printf("the directory is deleted when the session ends (vibepanel session kill %s)\n", s.ID)
 		} else {
 			fmt.Printf("created session %s (tmux %s) in %s\n", s.ID, s.TmuxName, p.Path)
 		}

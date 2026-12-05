@@ -4,6 +4,7 @@ import { AlertTriangle, RefreshCw, X } from 'lucide-react'
 import { api } from '../protocol/api'
 import type { Project, TokenUsage, UsageTotals } from '../protocol/wire'
 import { t, useLang, type Key } from '../i18n'
+import { projectLabel } from './label'
 import { safeText } from './text'
 import { compact, exact, monthLabels, totalOf, weeks } from './panels/tokens'
 import {
@@ -246,7 +247,7 @@ function Filters(props: {
           <option value="">{t('spend.all')}</option>
           {props.projects.map((p) => (
             <option key={p.id} value={p.id}>
-              {safeText(p.name)}
+              {projectLabel(p)}
             </option>
           ))}
         </select>

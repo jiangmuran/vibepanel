@@ -436,7 +436,7 @@ export function RightPanel(props: Props) {
         spend={spend}
         density={density}
         projectId={projectId}
-        projectName={project?.name ?? null}
+        projectName={project ? projectLabel(project) : null}
         // Both dock headers open purpose-built dashboard views owned by App.
         onOpen={(block) => (block === 'tokens' ? props.onOpenTokens() : props.onOpenMonitor())}
       />

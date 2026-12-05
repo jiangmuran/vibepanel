@@ -294,18 +294,68 @@ func (d *DB) IdleProjects(ctx context.Context, cutoff int64) ([]Project, error) 
 		ORDER BY p.created_at`, cutoff)
 }
 
-// IdleEphemeralProjects returns the throwaway workspaces nothing has touched
-// since cutoff: the ones the ephemeral sweep disposes of. Same touch
-// conditions as the archive rule; no pinned or archived clauses, because an
-// ephemeral workspace is never either.
+// ephemeralIdle is the sweep's predicate, ?1 the cutoff and ?2 the waiting
+// state. The archive rule's touch conditions, plus one of its own: an agent
+// that is alive and waiting on the person is never swept, however long it
+// has waited. It stopped to ask something; deleting its directory is not an
+// answer. (The state is a parameter, not a literal: internal/session is the
+// one definition of the enum, red line 3.)
+const ephemeralIdle = `p.ephemeral = 1
+		  AND p.last_active_at < ?1
+		  AND p.created_at < ?1
+		  AND ` + idleTouch + `
+		  AND NOT EXISTS (
+		      SELECT 1 FROM sessions s
+		      WHERE s.project_id = p.id AND s.exited = 0 AND s.state = ?2)`
+
+// IdleEphemeralProjects returns the temporary workspaces the sweep may
+// dispose of. A candidate list: EphemeralStillIdle is the verdict, asked at
+// the moment of disposal.
 func (d *DB) IdleEphemeralProjects(ctx context.Context, cutoff int64) ([]Project, error) {
 	return d.queryProjects(ctx, `
 		SELECT `+projectColumns+` FROM projects p
-		WHERE p.ephemeral = 1
-		  AND p.last_active_at < ?1
-		  AND p.created_at < ?1
-		  AND `+idleTouch+`
+		WHERE `+ephemeralIdle+`
+		ORDER BY p.created_at`, cutoff, string(session.StateWaiting))
+}
+
+// EphemeralStillIdle re-asks the sweep's question about one workspace. The
+// list was read before a sweep that can spend thirty seconds per workspace;
+// a session that printed in between, or a keep, takes it off the list.
+func (d *DB) EphemeralStillIdle(ctx context.Context, id string, cutoff int64) (bool, error) {
+	var n int
+	err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM projects p WHERE p.id = ?3 AND `+ephemeralIdle,
+		cutoff, string(session.StateWaiting), id).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("store: ephemeral still idle: %w", err)
+	}
+	return n > 0, nil
+}
+
+// EmptyEphemeralProjects returns temporary workspaces with no agent session,
+// made before cutoff. Nothing draws one -- the sidebar shows a workspace
+// through its sessions -- so one left empty (a start that failed and whose
+// cleanup failed too, an end-all that stopped halfway) is a directory nobody
+// can reach. The cutoff is the grace for the CLI's create-then-start.
+func (d *DB) EmptyEphemeralProjects(ctx context.Context, cutoff int64) ([]Project, error) {
+	return d.queryProjects(ctx, `
+		SELECT `+projectColumns+` FROM projects p
+		WHERE p.ephemeral = 1 AND p.created_at < ?1
+		  AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.project_id = p.id AND s.scratch = 0)
 		ORDER BY p.created_at`, cutoff)
+}
+
+// ProjectsSharingPath returns the other projects whose directory is path,
+// is inside it, or contains it. Paths are not unique in this table, so a
+// temporary directory somebody also added as a project by hand is that
+// project's directory too, and not the temporary one's alone to remove.
+func (d *DB) ProjectsSharingPath(ctx context.Context, id, path string) ([]Project, error) {
+	clean := strings.TrimRight(path, "/")
+	return d.queryProjects(ctx, `
+		SELECT `+projectColumns+` FROM projects p
+		WHERE p.id != ?1 AND (
+		  rtrim(p.path, '/') = ?2
+		  OR substr(p.path, 1, length(?2) + 1) = ?2 || '/'
+		  OR substr(?2, 1, length(rtrim(p.path, '/')) + 1) = rtrim(p.path, '/') || '/')`, id, clean)
 }
 
 // ArchiveIfIdle archives a project for the idle rule, only if it is still
@@ -485,6 +535,19 @@ func (d *DB) DeleteProject(ctx context.Context, id string) error {
 // ids cannot delete a named project through the ephemeral door.
 func (d *DB) DeleteEphemeralProject(ctx context.Context, id string) error {
 	return d.exec1(ctx, `DELETE FROM projects WHERE id = ? AND ephemeral = 1`, id)
+}
+
+// KeepEphemeralProject turns a throwaway workspace into an ordinary project:
+// the flag goes, so no sweep and no last-session rule will remove its
+// directory, and it joins the arrangement as the most recently active. The
+// directory stays where it is -- an agent may be running in it, and moving a
+// running process's cwd is not a thing a rename can do. An empty name keeps
+// the current one. ErrNotFound when the id is not a throwaway, so the door
+// cannot rename a named project either.
+func (d *DB) KeepEphemeralProject(ctx context.Context, id, name string) error {
+	return d.exec1(ctx, `UPDATE projects
+		SET ephemeral = 0, last_active_at = ?, name = COALESCE(NULLIF(?, ''), name)
+		WHERE id = ? AND ephemeral = 1`, now(), session.TruncateTitle(name), id)
 }
 
 // exec1 runs a statement that must affect exactly one row.

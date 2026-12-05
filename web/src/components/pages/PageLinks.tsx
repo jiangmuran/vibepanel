@@ -745,7 +745,9 @@ function NewLink({
               className={INPUT}
             >
               <option value="">{t('share.scopeWhole')}</option>
-              {projects.map((p) => (
+              {/* Not a temporary workspace: a link scoped to a directory that
+                  goes when its session ends is a link that dies with it. */}
+              {projects.filter((p) => !p.ephemeral).map((p) => (
                 <option key={p.id} value={`project:${p.id}`}>
                   {t('share.scopeProject', { name: safeText(p.name) })}
                 </option>

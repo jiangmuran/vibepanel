@@ -1382,6 +1382,17 @@ var migrations = []migration{
 		}
 		return nil
 	}},
+	// v40: the idle sweep for temporary workspaces became on-by-default (24h)
+	// in the same release that redrew them. Workspaces made before it were
+	// made under "off", and their owner has not yet seen the bar that names
+	// the rule; a fresh touch gives each one a full day of it rather than a
+	// sweep in the first hour after the upgrade.
+	{"039-ephemeral-upgrade-grace", func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE projects SET last_active_at = CAST(strftime('%s','now') AS INTEGER) WHERE ephemeral = 1`); err != nil {
+			return fmt.Errorf("touch ephemeral projects: %w", err)
+		}
+		return nil
+	}},
 }
 
 // scanner is *sql.Row and *sql.Rows both, so one scan function serves a

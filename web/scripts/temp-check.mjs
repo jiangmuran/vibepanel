@@ -1,0 +1,348 @@
+// Temporary sessions, in a browser.
+//
+//   npm run build && (cd .. && go build -o vibepanel ./cmd/vibepanel)
+//   npm run check:temp
+//
+// What the Go tests cannot see: that the sidebar button opens a picker that
+// says what temporary means and has nothing to tick; that a picker opened
+// from a project has no switch either; that the session lands in one group at
+// the top and its workspace is never drawn as a project; that the bar above
+// the terminal names the rule; that ending the last session says the
+// directory goes and then it does; that "keep" turns it into a project; the
+// pasted-files setting; and all of it on a phone in both themes and both
+// languages. The directory is asked of the filesystem, not of the panel.
+import { chromium } from 'playwright'
+import { spawn, execSync } from 'node:child_process'
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { assertFreshBuild } from './lib/fresh.mjs'
+import { sweepStaleSockets } from './lib/stale.mjs'
+const BIN = process.argv[2] ?? new URL('../../vibepanel', import.meta.url).pathname
+assertFreshBuild(BIN, new URL('../../', import.meta.url).pathname)
+sweepStaleSockets((msg) => console.log(`==> ${msg}`))
+const SHOTS = process.argv[3] ?? join(tmpdir(), 'vptemp-shots')
+mkdirSync(SHOTS, { recursive: true })
+
+const PORT = await new Promise((resolve, reject) => {
+  const probe = createServer()
+  probe.once('error', reject)
+  probe.listen(0, '127.0.0.1', () => {
+    const { port } = probe.address()
+    probe.close(() => resolve(port))
+  })
+})
+const SOCKET = `vptemp-${process.pid}`
+const DATA = mkdtempSync(join(tmpdir(), 'vptemp-'))
+// Its own home, for the reason archive-check gives.
+const FAKE_HOME = mkdtempSync(join(tmpdir(), 'vptemp-home-'))
+const ROOT = join(DATA, 'temp')
+const BASE = `http://127.0.0.1:${PORT}`
+const USERNAME = 'tempuser'
+const PASSWORD = 'a sufficiently long password'
+
+const findings = []
+const pageErrors = []
+const note = (sev, area, msg) => findings.push({ sev, area, msg })
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+let serverLog = ''
+const server = spawn(BIN, ['serve', '--addr', `127.0.0.1:${PORT}`], {
+  env: {
+    ...process.env,
+    HOME: FAKE_HOME,
+    VIBEPANEL_DATA_DIR: join(DATA, 'data'),
+    VIBEPANEL_EPHEMERAL_DIR: ROOT,
+    VIBEPANEL_TMUX_SOCKET: SOCKET,
+  },
+  stdio: ['ignore', 'pipe', 'pipe'],
+})
+server.stdout.on('data', (d) => (serverLog += d))
+server.stderr.on('data', (d) => (serverLog += d))
+
+let browser
+let cleanedUp = false
+async function cleanup() {
+  if (cleanedUp) return
+  cleanedUp = true
+  try { await browser?.close() } catch { /* already gone */ }
+  server.kill('SIGTERM')
+  await sleep(500)
+  // Only this check's socket, always -- red line 1.
+  try { execSync(`tmux -L ${SOCKET} kill-server`, { stdio: 'ignore' }) } catch { /* none */ }
+  try { rmSync(DATA, { recursive: true, force: true }) } catch { /* best effort */ }
+  try { rmSync(FAKE_HOME, { recursive: true, force: true }) } catch { /* best effort */ }
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(sig, () => void cleanup().finally(() => process.exit(130)))
+}
+
+let cookie = ''
+async function api(path, init = {}) {
+  const res = await fetch(BASE + path, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: BASE,
+      ...(cookie ? { Cookie: cookie } : {}),
+      ...(init.headers ?? {}),
+    },
+  })
+  if (res.status >= 400) {
+    throw new Error(`${init.method ?? 'GET'} ${path} -> ${res.status} ${await res.text()}`)
+  }
+  return res
+}
+const json = async (path, init) => (await api(path, init)).json()
+const workspaces = () => (existsSync(ROOT) ? readdirSync(ROOT) : [])
+
+async function signIn(page) {
+  await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+  await page.locator('[data-testid="login-form"]').waitFor({ timeout: 10000 })
+  await page.locator('[data-testid="auth-username"]').fill(USERNAME)
+  await page.locator('[data-testid="auth-password"]').fill(PASSWORD)
+  await page.locator('[data-testid="auth-submit"]').click()
+  await page.locator('[data-testid="add-ephemeral"]').first().waitFor({ timeout: 10000 })
+  await sleep(600)
+}
+
+/** Nothing inside `sel` may reach past the viewport's right edge. */
+async function fitsWidth(page, sel, area) {
+  const over = await page.evaluate((s) => {
+    const root = document.querySelector(s)
+    if (!root) return ['(missing)']
+    const w = document.documentElement.clientWidth
+    const out = []
+    for (const el of [root, ...root.querySelectorAll('*')]) {
+      const r = el.getBoundingClientRect()
+      if (r.width > 0 && r.right > w + 1) out.push(`${el.tagName.toLowerCase()}[${el.getAttribute('data-testid') ?? ''}] right=${Math.round(r.right)} > ${w}`)
+    }
+    return out.slice(0, 5)
+  }, sel)
+  if (over.length > 0) note('FAIL', area, `${sel} does not fit the screen: ${over.join('; ')}`)
+}
+
+/** Opens the temporary picker and starts its first profile; returns the new session's id. */
+async function startTemp(page, area) {
+  const before = new Set((await json('/api/state')).sessions.map((s) => s.id))
+  await page.locator('[data-testid="add-ephemeral"]').first().click()
+  const picker = page.locator('[data-testid="launch-picker"]')
+  await picker.waitFor({ timeout: 5000 })
+  await sleep(400) // the panel's entrance, so the screenshot is of the result
+  const explain = page.locator('[data-testid="temp-explain"]')
+  if (!(await explain.isVisible().catch(() => false))) {
+    note('FAIL', area, 'the temporary picker does not say what temporary means')
+  } else {
+    // Read from the server's setting, not assumed: the default is a day.
+    await page.waitForFunction(() => /24/.test(document.querySelector('[data-testid="temp-explain"]')?.textContent ?? ''), null, { timeout: 3000 })
+      .catch(() => note('FAIL', area, `the explanation does not name the 24-hour rule: ${JSON.stringify(explain.innerText())}`))
+  }
+  if ((await picker.locator('input[type="checkbox"]').count()) !== 0) {
+    note('FAIL', area, 'the temporary picker still has something to tick')
+  }
+  await fitsWidth(page, '[data-testid="launch-picker"]', area)
+  await page.screenshot({ path: join(SHOTS, `${area}-picker.png`) })
+  await picker.locator('[data-testid="launch-option"]').first().click()
+  for (let i = 0; i < 40; i++) {
+    const made = (await json('/api/state')).sessions.find((s) => !before.has(s.id) && !s.scratch)
+    if (made) {
+      await sleep(500)
+      return made.id
+    }
+    await sleep(150)
+  }
+  throw new Error(`${area}: no session appeared after picking a profile`)
+}
+
+try {
+  for (let i = 0; i < 120; i++) {
+    try { if ((await fetch(BASE + '/api/health')).ok) break } catch { /* not up */ }
+    await sleep(150)
+  }
+  const token = /one-time setup token:\s*\n\s*\n\s*(\S+)/.exec(serverLog)?.[1]
+  if (!token) throw new Error(`no setup token in the server output:\n${serverLog}`)
+  const setup = await api('/api/auth/setup', {
+    method: 'POST',
+    body: JSON.stringify({ token, username: USERNAME, password: PASSWORD }),
+  })
+  cookie = (setup.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).join('; ')
+  await api('/api/settings/tour', { method: 'POST' })
+
+  const dirA = mkdtempSync(join(DATA, 'alpha-'))
+  const alpha = await json('/api/projects', { method: 'POST', body: JSON.stringify({ path: dirA, name: 'alpha' }) })
+  await json('/api/sessions', {
+    method: 'POST',
+    body: JSON.stringify({ projectId: alpha.id, command: ['sleep', '600'], title: 'long job' }),
+  })
+
+  browser = await chromium.launch({ headless: true })
+
+  for (const scheme of ['light', 'dark']) {
+    const area = `desktop-${scheme}`
+    const ctx = await browser.newContext({
+      serviceWorkers: 'block',
+      viewport: { width: 1280, height: 860 },
+      colorScheme: scheme,
+      locale: scheme === 'dark' ? 'zh-CN' : 'en-US',
+    })
+    const page = await ctx.newPage()
+    page.on('pageerror', (e) => pageErrors.push(String(e)))
+    await signIn(page)
+
+    // ── A project's picker has nothing to tick ─────────────────────────────
+    const alphaGroup = page.locator('[data-testid="project-group"]').filter({ hasText: 'alpha' })
+    await alphaGroup.hover()
+    await alphaGroup.locator('[data-testid="project-new-shell"]').click()
+    await page.locator('[data-testid="launch-picker"]').waitFor({ timeout: 5000 })
+    if ((await page.locator('[data-testid="launch-picker"] input[type="checkbox"]').count()) !== 0) {
+      note('FAIL', area, "a project's picker still has the throwaway switch")
+    }
+    if ((await page.locator('[data-testid="temp-explain"]').count()) !== 0) {
+      note('FAIL', area, "a project's picker explains temporary sessions")
+    }
+    await page.keyboard.press('Escape')
+    await sleep(300)
+
+    // ── Start one ──────────────────────────────────────────────────────────
+    const wsBefore = workspaces().length
+    const groupsBefore = await page.locator('[data-testid="project-group"]').count()
+    const sid = await startTemp(page, area)
+    if (workspaces().length !== wsBefore + 1) {
+      note('FAIL', area, `no directory under the root: ${workspaces().length} vs ${wsBefore}`)
+    }
+    const groupEl = page.locator('[data-testid="temp-group"]')
+    if (!(await groupEl.isVisible().catch(() => false))) {
+      note('FAIL', area, 'no temporary group in the sidebar')
+    } else {
+      const first = await page.evaluate(() => {
+        const nav = document.querySelector('nav')
+        const firstSection = nav?.querySelector('section')
+        return firstSection?.getAttribute('data-testid')
+      })
+      if (first !== 'temp-group') note('FAIL', area, `the temporary group is not at the top (first section: ${first})`)
+      if ((await groupEl.locator(`[data-session-id="${sid}"]`).count()) !== 1) {
+        note('FAIL', area, 'the new session is not in the temporary group')
+      }
+    }
+    if ((await page.locator('[data-testid="project-group"]').count()) !== groupsBefore) {
+      note('FAIL', area, 'the workspace is drawn as a project')
+    }
+    const bar = page.locator('[data-testid="temp-bar"]')
+    if (!(await bar.isVisible().catch(() => false))) {
+      note('FAIL', area, 'no bar above the temporary session')
+    } else if (!/24/.test(await bar.innerText())) {
+      note('FAIL', area, `the bar does not name the idle rule: ${JSON.stringify(await bar.innerText())}`)
+    }
+    // The workspace's row name is a timestamp nobody chose; nothing on
+    // screen may call it that.
+    const stamp = /\b\d\d-\d\d \d\d:\d\d\b/.exec(await page.locator('body').innerText())
+    if (stamp) note('FAIL', area, `the workspace's internal name is on screen: ${stamp[0]}`)
+    await page.screenshot({ path: join(SHOTS, `${area}-session.png`) })
+
+    // ── End it: the confirm says the directory goes, then it does ──────────
+    const row = page.locator(`[data-testid="temp-group"] [data-session-id="${sid}"]`)
+    await row.hover()
+    await row.locator('[data-testid="kill-session"]').click()
+    const body = page.locator('[data-testid="confirm-body"]')
+    await body.waitFor({ timeout: 3000 })
+    await sleep(400)
+    if (!(await body.innerText()).includes(ROOT)) {
+      note('FAIL', area, `ending the last temporary session does not name the directory: ${JSON.stringify(await body.innerText())}`)
+    }
+    await page.screenshot({ path: join(SHOTS, `${area}-end-confirm.png`) })
+    await page.locator('[data-testid="confirm-yes"]').click()
+    await sleep(1200)
+    if (workspaces().length !== wsBefore) note('FAIL', area, 'the directory survived its last session')
+    if (await groupEl.isVisible().catch(() => false)) note('FAIL', area, 'the empty temporary group is still drawn')
+
+    // ── Keep one ───────────────────────────────────────────────────────────
+    const sid2 = await startTemp(page, `${area}-keep`)
+    await api(`/api/sessions/${sid2}`, { method: 'PATCH', body: JSON.stringify({ title: `probe ${scheme}` }) })
+    await sleep(500)
+    await page.locator('[data-testid="temp-keep"]').click()
+    await sleep(1000)
+    if (await bar.isVisible().catch(() => false)) note('FAIL', area, 'the bar is still there after keeping')
+    const keptGroup = page.locator('[data-testid="project-group"]').filter({ hasText: `probe ${scheme}` })
+    if ((await keptGroup.count()) !== 1) note('FAIL', area, 'the kept workspace is not a project named after its session')
+    if (await groupEl.isVisible().catch(() => false)) note('FAIL', area, 'the kept session is still in the temporary group')
+    const kept = (await json('/api/state')).projects.find((p) => p.name === `probe ${scheme}`)
+    if (!kept || kept.ephemeral) note('FAIL', area, `the kept project is still flagged: ${JSON.stringify(kept)}`)
+    await page.screenshot({ path: join(SHOTS, `${area}-kept.png`) })
+
+    await ctx.close()
+  }
+
+  // ── The pasted-files setting ─────────────────────────────────────────────
+  {
+    const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 860 } })
+    const page = await ctx.newPage()
+    page.on('pageerror', (e) => pageErrors.push(String(e)))
+    await signIn(page)
+    await page.locator('[data-testid="settings-open"]').click()
+    const seven = page.locator('[data-testid="paste-keep-7"]')
+    await seven.waitFor({ timeout: 5000 }).catch(() => {})
+    if (!(await seven.isChecked().catch(() => false))) {
+      note('FAIL', 'paste', 'the pasted-files rule is not shown at its default of 7 days')
+    }
+    await page.locator('[data-testid="paste-keep-1"]').check()
+    await sleep(700)
+    if ((await json('/api/settings')).pasteKeepDays !== 1) note('FAIL', 'paste', 'choosing a day did not reach the server')
+    await page.locator('[data-testid="paste-keep-1"]').scrollIntoViewIfNeeded()
+    await page.screenshot({ path: join(SHOTS, 'paste-setting.png') })
+    await ctx.close()
+  }
+
+  // ── A phone, both themes ─────────────────────────────────────────────────
+  for (const scheme of ['light', 'dark']) {
+    const area = `phone-${scheme}`
+    const phone = await browser.newContext({
+      serviceWorkers: 'block',
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+      colorScheme: scheme,
+      locale: scheme === 'dark' ? 'zh-CN' : 'en-US',
+    })
+    const p = await phone.newPage()
+    p.on('pageerror', (e) => pageErrors.push(String(e)))
+    await p.goto(BASE, { waitUntil: 'domcontentloaded' })
+    await p.locator('[data-testid="login-form"]').waitFor({ timeout: 10000 })
+    await p.locator('[data-testid="auth-username"]').fill(USERNAME)
+    await p.locator('[data-testid="auth-password"]').fill(PASSWORD)
+    await p.locator('[data-testid="auth-submit"]').click()
+    await p.locator('[data-testid="menu-button"]').waitFor({ timeout: 10000 })
+    await p.locator('[data-testid="menu-button"]').click()
+    await sleep(500)
+    const btn = p.locator('[data-testid="add-ephemeral"]')
+    const box = await btn.boundingBox()
+    if (!box) note('FAIL', area, 'no temporary button in the drawer')
+    else if (box.height < 40) note('FAIL', area, `the temporary button is ${box.height}px tall on a phone`)
+    const sid = await startTemp(p, area)
+    const bar = p.locator('[data-testid="temp-bar"]')
+    if (!(await bar.isVisible().catch(() => false))) note('FAIL', area, 'no bar above the temporary session on a phone')
+    else await fitsWidth(p, '[data-testid="temp-bar"]', area)
+    await p.screenshot({ path: join(SHOTS, `${area}-session.png`) })
+    await p.locator('[data-testid="menu-button"]').click()
+    await sleep(500)
+    await fitsWidth(p, '[data-testid="temp-group"]', area)
+    await p.screenshot({ path: join(SHOTS, `${area}-drawer.png`) })
+    await api(`/api/sessions/${sid}`, { method: 'DELETE' })
+    await phone.close()
+  }
+  // The two kept ones stay -- keeping is the point -- and nothing else does.
+  if (workspaces().length !== 2) note('FAIL', 'cleanup', `under the root: ${workspaces().join(', ')}, want the two kept`)
+} catch (err) {
+  note('FAIL', 'harness', String(err?.stack ?? err))
+} finally {
+  for (const e of [...new Set(pageErrors)]) note('FAIL', 'js', `uncaught: ${e}`)
+  await cleanup()
+}
+
+const fails = findings.filter((f) => f.sev === 'FAIL').length
+console.log(`\n=== temp check: ${fails} FAIL, ${findings.filter((f) => f.sev === 'WARN').length} WARN ===`)
+for (const f of findings) console.log(`[${f.sev}] ${f.area}: ${f.msg}`)
+console.log(`\nscreenshots: ${SHOTS}`)
+await new Promise((resolve) => process.stdout.write('', resolve))
+process.exit(fails > 0 ? 1 : 0)

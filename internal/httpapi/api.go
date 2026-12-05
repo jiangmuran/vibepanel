@@ -268,8 +268,12 @@ type Server struct {
 	// The detector has Retain for exactly this, driven by the poller, and
 	// wiring the same thing here is a few lines — worth doing next to the next
 	// change in this file, where the tests can say whether it is right.
-	outMu      sync.Mutex
-	outputSeen map[string]time.Time
+	outMu sync.Mutex
+	// ephemeralMu serialises everything that decides a temporary workspace's
+	// fate -- dispose, keep, a session started in one, the sweeps -- so each
+	// sees the row as it is rather than as it was. ephemeral.go.
+	ephemeralMu sync.Mutex
+	outputSeen  map[string]time.Time
 
 	// archivedOutput remembers the last_output_at each session had when its
 	// scrollback was last captured, so a session that has printed nothing since
@@ -1744,6 +1748,19 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreErr(w, err)
 		return
 	}
+	// A session started in a temporary workspace is started under the lock
+	// that decides the workspace's fate, and against a fresh read of it: a
+	// dispose running meanwhile would otherwise list the sessions before this
+	// one existed, end those, and delete the row from under a tmux session
+	// nothing would ever show or end.
+	if p.Ephemeral {
+		s.ephemeralMu.Lock()
+		defer s.ephemeralMu.Unlock()
+		if p, err = s.DB.GetProject(ctx, req.ProjectID); err != nil {
+			s.writeStoreErr(w, err)
+			return
+		}
+	}
 	// A session started in an archived project would be running somewhere
 	// no list shows, reachable only by whoever holds its id. Refused rather
 	// than quietly restoring the project: the caller is a script or a stale
@@ -2172,6 +2189,13 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreErr(w, err)
 		return
 	}
+	// A temporary session's workspace goes with its last agent: closing it is
+	// how a person says they are done (ephemeral.go).
+	who := ""
+	if u, ok := currentUserFrom(r); ok {
+		who = u.Username
+	}
+	s.disposeIfEmpty(opCtx, rec.ProjectID, who, s.clientIP(r))
 	s.notifyState()
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -2465,6 +2489,8 @@ func (s *Server) Poll(ctx context.Context) {
 		case <-idle.C:
 			s.archiveIdleOnce(ctx, time.Now())
 			s.ephemeralIdleOnce(ctx, time.Now())
+			s.ephemeralEmptyOnce(ctx, time.Now())
+			s.pastedPruneOnce(ctx, time.Now())
 		case <-archive.C:
 			// Here rather than in a goroutine of its own, for the same reason
 			// the audit trim is: this loop already exists to do periodic work

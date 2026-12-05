@@ -8,11 +8,11 @@ import { Section } from './parts'
 const CHOICES = [0, 6, 12, 24, 48, 72] as const
 
 /**
- * When a throwaway workspace throws itself away.
+ * When a temporary session nobody ended cleans itself up.
  *
- * Off by default, for a stronger reason than the archive rule's: this one
- * deletes the directory. Radios for the reason ArchiveSettings gives -- six
- * values, the whole set fits, and a select is a click more.
+ * A day by default (ephemeral.go says why it is not off). Radios for the
+ * reason ArchiveSettings gives -- six values, the whole set fits, and a
+ * select is a click more.
  */
 export function EphemeralSettings() {
   const [hours, setHours] = useState<number | null>(null)

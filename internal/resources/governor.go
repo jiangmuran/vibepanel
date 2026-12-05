@@ -81,8 +81,11 @@ type SessionMeta struct {
 	ProjectID   string
 	ProjectName string
 	Archived    bool
-	CreatedAt   int64
-	LastOutput  int64
+	// Temporary: the project is a temporary session's workspace, and ending
+	// its last session deletes the directory (httpapi/ephemeral.go).
+	Temporary  bool
+	CreatedAt  int64
+	LastOutput int64
 }
 
 // Env is everything the governor reads or calls outside this package. What
@@ -209,7 +212,10 @@ type SessionView struct {
 	ProjectID   string `json:"projectId"`
 	ProjectName string `json:"projectName"`
 	Archived    bool   `json:"archived"`
-	CreatedAt   int64  `json:"createdAt"`
+	// Temporary says ending its last session deletes its directory, which
+	// the page has to say beside the End it offers.
+	Temporary bool  `json:"temporary"`
+	CreatedAt int64 `json:"createdAt"`
 	// LastUsedAt is the later of the last time somebody typed into it and the
 	// last time it printed, in unix seconds; 0 when neither is known. Typing
 	// is only remembered while the panel runs, so after a restart it is the

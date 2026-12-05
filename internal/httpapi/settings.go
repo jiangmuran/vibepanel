@@ -39,6 +39,7 @@ func (s *Server) registerSettingsRoutes(r chi.Router) {
 	r.Put("/settings/timezone", s.handlePutTimeZone)
 	r.Put("/settings/archive", s.handlePutArchiveIdle)
 	r.Put("/settings/ephemeral-idle", s.handlePutEphemeralIdle)
+	r.Put("/settings/paste-keep", s.handlePutPasteKeep)
 	r.Get("/settings/env", s.handleGetEnv)
 	r.Put("/settings/env", s.handlePutEnv)
 	r.Get("/settings/tune", s.handleTuneStatus)
@@ -110,8 +111,11 @@ type settingsResponse struct {
 	// Paste is where a screenshot pasted into a terminal lands, and what
 	// happens to its path afterwards. "panel" | "session", and
 	// "type" | "buffer" | "both".
-	PasteDir  string `json:"pasteDir"`
-	PasteThen string `json:"pasteThen"`
+	PasteDir string `json:"pasteDir"`
+	// PasteKeepDays is how long a file in the panel's pasted directory is
+	// kept; 0 keeps them. See pasted.go.
+	PasteKeepDays int    `json:"pasteKeepDays"`
+	PasteThen     string `json:"pasteThen"`
 	// ArchiveIdleDays archives a project after this many days untouched; 0
 	// is off. See archive.go.
 	ArchiveIdleDays int `json:"archiveIdleDays"`
@@ -244,6 +248,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		TourDone:  tour == "1",
 		PasteDir:  pdir,
 		PasteThen: pthen,
+
+		PasteKeepDays: s.pasteKeepDays(ctx),
 
 		ArchiveIdleDays:    s.archiveIdleDays(r.Context()),
 		EphemeralIdleHours: s.ephemeralIdleHours(ctx),

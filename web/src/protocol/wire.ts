@@ -650,6 +650,8 @@ export interface ResourceSession {
   projectName: string
   /** Its project is archived: hidden from the sidebar, still running. */
   archived: boolean
+  /** A temporary session's workspace: ending its last session deletes the directory. */
+  temporary: boolean
   /** Unix seconds. */
   createdAt: number
   /** The later of the last input and the last output, unix seconds; 0 when unknown. */
@@ -949,6 +951,8 @@ export interface SettingsInfo {
   pasteDir: string
   /** What happens to its path: "type" | "buffer" | "both". */
   pasteThen: string
+  /** Files in the panel's pasted directory are removed after this many days; 0 keeps them. */
+  pasteKeepDays: number
   /** Days untouched before a project is archived; 0 is off. */
   archiveIdleDays: number
   /** Throwaway workspaces are disposed of after this many idle hours; 0 is off. */

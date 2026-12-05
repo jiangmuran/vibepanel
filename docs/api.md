@@ -282,6 +282,7 @@ counts and timestamps out of those files and nothing else leaves the machine.
 ### `POST /api/projects/{id}/restore`
 ### `POST /api/ephemeral`
 ### `DELETE /api/ephemeral/{id}`
+### `POST /api/ephemeral/{id}/keep`
 ### `PUT /api/settings/ephemeral-idle`
 
 `POST /api/projects` takes `{"path": "...", "name": "..."}`; a leading `~` is
@@ -300,7 +301,13 @@ not flagged ephemeral. Ephemeral workspaces are never archived by the idle
 rule and take no part in reorder or pinning. `PUT /api/settings/ephemeral-idle`
 takes `{"hours": 0|6|12|24|48|72}`; past the set number of untouched hours a
 workspace is disposed of by the hourly sweep — sessions ended, directory
-removed, one `ephemeral.destroyed` row that says so. 0 (the default) is off.
+removed, one `ephemeral.destroyed` row that says so. 0 is off; unset is 24.
+Ending a workspace's last agent session (`DELETE /api/sessions/{id}`, or the
+Resources page's end-project) disposes of it the same way, scratch terminals
+included. `POST /api/ephemeral/{id}/keep` takes `{"name": "..."}` (optional;
+the first agent session's title otherwise) and makes the workspace an ordinary
+project: the flag goes, the directory stays where it is, and no rule above
+applies to it again. 409 for a project that is not ephemeral.
 
 `reorder` takes `{"ids": [...]}` in the order you want and switches the panel to
 manual ordering.
@@ -859,6 +866,7 @@ see looks like.
 ### `POST /api/projects/{id}/mkdir`
 ### `POST /api/clipboard`
 ### `PUT /api/settings/paste`
+### `PUT /api/settings/paste-keep`
 ### `PUT /api/settings/timezone`
 ### `PUT /api/settings/archive`
 ### `GET /api/notes`
@@ -880,6 +888,12 @@ lands, and what happens to its path. `dir` defaults to `panel`, which is a
 directory the panel owns: a picture pasted at an agent used to land in the
 session's working directory, which for an agent session is a git repository.
 `GET /api/settings` carries both as `pasteDir` and `pasteThen`.
+
+`PUT /api/settings/paste-keep` takes `{"days": 0|1|7|30}`: files in the
+panel's pasted directory older than that are removed by the hourly sweep, one
+`paste.pruned` audit row per sweep that removed anything. 0 keeps them; unset
+is 7. Only regular files directly in the directory; a link or a subdirectory
+is left alone.
 
 `PUT /api/settings/archive` takes `{"days": n}`, one of `0`, `14`, `30`, `60`
 or `90`, and archives a project nothing has touched for that many days; `0`,

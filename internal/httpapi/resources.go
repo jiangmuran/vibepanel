@@ -109,7 +109,7 @@ func (s *Server) publishResourceSessions(rows []store.Session, projects []store.
 		p := byProject[row.ProjectID]
 		metas = append(metas, resources.SessionMeta{
 			ID: row.ID, TmuxName: row.TmuxName, Title: row.Title, Waiting: row.State == session.StateWaiting,
-			ProjectID: row.ProjectID, ProjectName: p.Name, Archived: p.ArchivedAt != nil,
+			ProjectID: row.ProjectID, ProjectName: p.Name, Archived: p.ArchivedAt != nil, Temporary: p.Ephemeral,
 			CreatedAt: row.CreatedAt, LastOutput: row.LastOutputAt,
 		})
 	}
@@ -413,6 +413,9 @@ func (s *Server) handleResourceEndProject(w http.ResponseWriter, r *http.Request
 		who = u.Username
 	}
 	s.audit(ctx, "resources.project_end", who, s.clientIP(r), fmt.Sprintf("%s: %d", p.Name, ended))
+	if failed == nil {
+		s.disposeIfEmpty(ctx, p.ID, who, s.clientIP(r))
+	}
 	if ended > 0 {
 		s.notifyState()
 	}

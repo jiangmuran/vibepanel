@@ -337,7 +337,9 @@ function RuleEditor({
               <div>
                 <span className="mb-1 block text-vp-xs text-ink-3">{t('chat.matchProjects')}</span>
                 <div className="flex flex-wrap gap-1">
-                  {data.projects.map((p) => (
+                  {/* Not a temporary workspace: a rule matching a project
+                      that goes when its session ends matches nothing next. */}
+                  {data.projects.filter((p) => !p.ephemeral).map((p) => (
                     <Toggle key={p.id} list={match.projects} value={p.id} label={safeText(p.name)} onChange={(projects) => setMatch({ projects })} />
                   ))}
                   {data.projects.length === 0 && <span className="text-vp-xs text-ink-3">{t('chat.any')}</span>}

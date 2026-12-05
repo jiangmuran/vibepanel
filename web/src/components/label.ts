@@ -1,5 +1,6 @@
 import type { Session } from '../protocol/wire'
 import { safeText } from './text'
+import { t } from '../i18n'
 
 /**
  * What to call a session on screen.
@@ -51,7 +52,11 @@ export function sessionLabel(s: Session): string {
  * but spaces still reaches the database through `--name "   "`, and covering
  * every entrance one at a time is how one of them stays open.
  */
-export function projectLabel(p: { name: string; path?: string }): string {
+export function projectLabel(p: { name: string; path?: string; ephemeral?: boolean }): string {
+  // A temporary session's workspace is a project only to the server. Its row
+  // name is a timestamp nobody chose; on screen it is what it is to the
+  // person, wherever a project's name would otherwise appear.
+  if (p.ephemeral) return t('temp.group')
   const name = safeText(p.name).trim()
   if (name) return name
   const base = (p.path ?? '').replace(/\/+$/, '').split('/').pop() ?? ''

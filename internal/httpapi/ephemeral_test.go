@@ -4,9 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,8 +61,8 @@ func TestAnEphemeralWorkspaceComesAndGoesWhole(t *testing.T) {
 		t.Fatalf("project: %+v", p)
 	}
 	entries, _ := os.ReadDir(root)
-	if len(entries) != 1 || entries[0].Name() != "vp-"+p.ID {
-		t.Fatalf("root holds %v, want one vp-%s directory", entries, p.ID)
+	if len(entries) != 1 || !strings.HasSuffix(entries[0].Name(), "-"+p.ID[:6]) || filepath.Join(root, entries[0].Name()) != p.Path {
+		t.Fatalf("root holds %v, want one MMDD-HHMM-%s directory at %s", entries, p.ID[:6], p.Path)
 	}
 	dir := p.Path
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
@@ -198,7 +202,7 @@ func TestAnEphemeralWorkspaceStaysOutOfTheGames(t *testing.T) {
 	}
 }
 
-// The sweep: off unless set, and when set it throws away only what has
+// The sweep: on at a day unless set off, and it throws away only what has
 // actually gone quiet. A workspace with a session that printed inside the
 // window is not quiet, however old its row is.
 func TestTheIdleSweepThrowsAwayOnlyQuietWorkspaces(t *testing.T) {
@@ -244,7 +248,14 @@ func TestTheIdleSweepThrowsAwayOnlyQuietWorkspaces(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Off by default: nothing happens.
+	// On by default, at a day: pressing "temporary" was the choice.
+	if h := srv.ephemeralIdleHours(context.Background()); h != 24 {
+		t.Fatalf("default idle hours = %d, want 24", h)
+	}
+	// Off when set off: nothing happens however old.
+	if code, body := doJSON(t, ts, http.MethodPut, "/api/settings/ephemeral-idle", `{"hours":0}`); code != http.StatusOK {
+		t.Fatalf("set idle off = %d: %s", code, body)
+	}
 	if n := srv.ephemeralIdleOnce(context.Background(), time.Now()); n != 0 {
 		t.Fatalf("sweep ran while off, disposed %d", n)
 	}
@@ -336,5 +347,265 @@ func TestAWorkspaceTakesItsFirstSessionTitle(t *testing.T) {
 	after, err = srv.DB.GetProject(context.Background(), named.ID)
 	if err != nil || after.Name != "mine" {
 		t.Fatalf("a named project was renamed: %q %v", after.Name, err)
+	}
+}
+
+// newWorkspace makes a workspace through the route and returns it.
+func newWorkspace(t *testing.T, ts *httptest.Server) store.Project {
+	t.Helper()
+	code, body := doJSON(t, ts, http.MethodPost, "/api/ephemeral", `{}`)
+	if code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", code, body)
+	}
+	var p store.Project
+	if err := json.Unmarshal(body, &p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// startIn starts a session in a project and returns it.
+func startIn(t *testing.T, ts *httptest.Server, projectID, title string, scratch bool) store.Session {
+	t.Helper()
+	req := fmt.Sprintf(`{"projectId":%q,"title":%q,"command":["sleep","57"],"scratch":%v}`, projectID, title, scratch)
+	code, body := doJSON(t, ts, http.MethodPost, "/api/sessions", req)
+	if code != http.StatusCreated {
+		t.Fatalf("session = %d: %s", code, body)
+	}
+	var sess store.Session
+	if err := json.Unmarshal(body, &sess); err != nil {
+		t.Fatal(err)
+	}
+	return sess
+}
+
+// Ending a temporary session is how a person says they are done with it: the
+// last agent session's end takes the directory, the row and the shells
+// beside it. One that still has an agent is left alone, and so is a named
+// project whose last session ends.
+func TestEndingTheLastSessionThrowsTheWorkspaceAway(t *testing.T) {
+	ts, srv := newTestServer(t)
+	srv.Cfg.EphemeralDir = t.TempDir()
+	ctx := context.Background()
+
+	p := newWorkspace(t, ts)
+	a := startIn(t, ts, p.ID, "agent a", false)
+	b := startIn(t, ts, p.ID, "agent b", false)
+	shell := startIn(t, ts, p.ID, "shell", true)
+
+	if code, body := doJSON(t, ts, http.MethodDelete, "/api/sessions/"+a.ID, ""); code != http.StatusNoContent {
+		t.Fatalf("end a = %d: %s", code, body)
+	}
+	if _, err := os.Stat(p.Path); err != nil {
+		t.Fatalf("the workspace went while an agent was still in it: %v", err)
+	}
+	if _, err := srv.DB.GetProject(ctx, p.ID); err != nil {
+		t.Fatal("the row went while an agent was still in it")
+	}
+
+	// The last agent: the scratch shell does not hold the workspace open.
+	if code, body := doJSON(t, ts, http.MethodDelete, "/api/sessions/"+b.ID, ""); code != http.StatusNoContent {
+		t.Fatalf("end b = %d: %s", code, body)
+	}
+	if _, err := os.Stat(p.Path); !os.IsNotExist(err) {
+		t.Fatalf("the directory survived its last session: %v", err)
+	}
+	if _, err := srv.DB.GetProject(ctx, p.ID); err == nil {
+		t.Fatal("the row survived its last session")
+	}
+	if _, err := srv.DB.GetSession(ctx, shell.ID); err == nil {
+		t.Fatal("the scratch shell survived the workspace")
+	}
+	if alive, _ := srv.Tmux.Has(ctx, shell.TmuxName); alive {
+		t.Fatal("the scratch shell's tmux session is still running")
+	}
+	if !hasRow(ephemeralRows(t, srv), "ephemeral.destroyed "+p.Name+" ("+p.Path+"), 1 session(s), last session ended") {
+		t.Errorf("audit rows: %v", ephemeralRows(t, srv))
+	}
+
+	// A named project keeps its row when its last session ends.
+	dir := t.TempDir()
+	code, body := doJSON(t, ts, http.MethodPost, "/api/projects", `{"name":"mine","path":"`+dir+`"}`)
+	if code != http.StatusCreated {
+		t.Fatalf("create project = %d: %s", code, body)
+	}
+	var named store.Project
+	_ = json.Unmarshal(body, &named)
+	only := startIn(t, ts, named.ID, "only", false)
+	if code, body := doJSON(t, ts, http.MethodDelete, "/api/sessions/"+only.ID, ""); code != http.StatusNoContent {
+		t.Fatalf("end only = %d: %s", code, body)
+	}
+	if _, err := srv.DB.GetProject(ctx, named.ID); err != nil {
+		t.Fatal("a named project went with its last session")
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("a named project's directory was touched: %v", err)
+	}
+}
+
+// Keep is the way out: the flag goes, the name is what the work turned out
+// to be, the directory stays where it is, and from then on neither the last
+// session's end nor the dispose door will remove it.
+func TestKeepMakesATemporaryWorkspaceAProject(t *testing.T) {
+	ts, srv := newTestServer(t)
+	srv.Cfg.EphemeralDir = t.TempDir()
+	ctx := context.Background()
+
+	p := newWorkspace(t, ts)
+	sess := startIn(t, ts, p.ID, "regex probe", false)
+
+	code, body := doJSON(t, ts, http.MethodPost, "/api/ephemeral/"+p.ID+"/keep", `{}`)
+	if code != http.StatusOK {
+		t.Fatalf("keep = %d: %s", code, body)
+	}
+	var kept store.Project
+	_ = json.Unmarshal(body, &kept)
+	if kept.Ephemeral || kept.Name != "regex probe" || kept.Path != p.Path {
+		t.Fatalf("kept: %+v", kept)
+	}
+	if !hasRow(ephemeralRows(t, srv), "ephemeral.kept regex probe ("+p.Path+")") {
+		t.Errorf("audit rows: %v", ephemeralRows(t, srv))
+	}
+
+	if code, body := doJSON(t, ts, http.MethodDelete, "/api/sessions/"+sess.ID, ""); code != http.StatusNoContent {
+		t.Fatalf("end = %d: %s", code, body)
+	}
+	if _, err := os.Stat(p.Path); err != nil {
+		t.Fatalf("a kept project's directory went with its last session: %v", err)
+	}
+	if code, _ := doJSON(t, ts, http.MethodDelete, "/api/ephemeral/"+p.ID, ""); code != http.StatusForbidden {
+		t.Fatalf("dispose of a kept project = %d, want 403", code)
+	}
+	if code, _ := doJSON(t, ts, http.MethodPost, "/api/ephemeral/"+p.ID+"/keep", `{}`); code != http.StatusConflict {
+		t.Fatalf("keep twice = %d, want 409", code)
+	}
+	if _, err := srv.DB.GetProject(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ageProject makes a project and its note look untouched since the epoch,
+// the way a weekend would; through a handle of its own, for the reason the
+// idle sweep test gives.
+func ageProject(t *testing.T, srv *Server, id string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", config.Config{DataDir: srv.Cfg.DataDir}.DBPath()+"?_txlock=immediate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range []string{
+		`UPDATE projects SET created_at = 1, last_active_at = 1 WHERE id = ?`,
+		`UPDATE notes SET updated_at = 1 WHERE project_id = ?`,
+		`UPDATE sessions SET created_at = 1, last_output_at = 1, state_changed_at = 1 WHERE project_id = ?`,
+	} {
+		if _, err := db.Exec(q, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A keep that lands before a dispose wins: the dispose re-reads the row
+// under the lock, finds an ordinary project, and removes nothing. (The first
+// version removed the directory and only then found the kept row.)
+func TestADisposeAfterAKeepRemovesNothing(t *testing.T) {
+	ts, srv := newTestServer(t)
+	srv.Cfg.EphemeralDir = t.TempDir()
+	p := newWorkspace(t, ts)
+	sess := startIn(t, ts, p.ID, "work", false)
+	if code, body := doJSON(t, ts, http.MethodPost, "/api/ephemeral/"+p.ID+"/keep", `{}`); code != http.StatusOK {
+		t.Fatalf("keep = %d: %s", code, body)
+	}
+	err := srv.disposeEphemeral(context.Background(), p.ID, "", "", "idle 24h")
+	if !errors.Is(err, errNotEphemeral) {
+		t.Fatalf("dispose after keep = %v, want errNotEphemeral", err)
+	}
+	if _, err := os.Stat(p.Path); err != nil {
+		t.Fatalf("the kept directory was removed: %v", err)
+	}
+	if alive, _ := srv.Tmux.Has(context.Background(), sess.TmuxName); !alive {
+		t.Fatal("the kept project's session was ended")
+	}
+}
+
+// A temporary directory somebody also added as a project of their own is
+// theirs too: the workspace goes, the directory stays, and the journal says
+// why.
+func TestADirectoryAnotherProjectUsesIsKept(t *testing.T) {
+	ts, srv := newTestServer(t)
+	srv.Cfg.EphemeralDir = t.TempDir()
+	p := newWorkspace(t, ts)
+	sess := startIn(t, ts, p.ID, "work", false)
+	if _, err := srv.DB.CreateProject(context.Background(), "abababababababab", "mine", p.Path); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := doJSON(t, ts, http.MethodDelete, "/api/sessions/"+sess.ID, ""); code != http.StatusNoContent {
+		t.Fatalf("end = %d: %s", code, body)
+	}
+	if _, err := srv.DB.GetProject(context.Background(), p.ID); err == nil {
+		t.Fatal("the workspace row survived")
+	}
+	if _, err := os.Stat(p.Path); err != nil {
+		t.Fatalf("a directory another project uses was removed: %v", err)
+	}
+	if !hasRow(ephemeralRows(t, srv), "ephemeral.destroyed "+p.Name+" ("+p.Path+"), 0 session(s), directory kept: also project mine, last session ended") {
+		t.Errorf("audit rows: %v", ephemeralRows(t, srv))
+	}
+}
+
+// An agent that stopped to ask the person something is never swept, however
+// long it has waited; one that finished is.
+func TestTheSweepLeavesAWaitingAgentAlone(t *testing.T) {
+	ts, srv := newTestServer(t)
+	srv.Cfg.EphemeralDir = t.TempDir()
+	waiting := newWorkspace(t, ts)
+	ws := startIn(t, ts, waiting.ID, "asks", false)
+	if code, body := doJSON(t, ts, http.MethodPatch, "/api/sessions/"+ws.ID, `{"state":"waiting"}`); code >= 300 {
+		t.Fatalf("set waiting = %d: %s", code, body)
+	}
+	done := newWorkspace(t, ts)
+	ds := startIn(t, ts, done.ID, "finished", false)
+	if code, body := doJSON(t, ts, http.MethodPatch, "/api/sessions/"+ds.ID, `{"state":"done"}`); code >= 300 {
+		t.Fatalf("set done = %d: %s", code, body)
+	}
+	ageProject(t, srv, waiting.ID)
+	ageProject(t, srv, done.ID)
+
+	if n := srv.ephemeralIdleOnce(context.Background(), time.Now()); n != 1 {
+		t.Fatalf("swept %d, want 1", n)
+	}
+	if _, err := os.Stat(waiting.Path); err != nil {
+		t.Fatalf("the waiting agent's directory was swept: %v", err)
+	}
+	if _, err := os.Stat(done.Path); !os.IsNotExist(err) {
+		t.Fatalf("the finished one survived: %v", err)
+	}
+}
+
+// A workspace with no agent session is unreachable -- nothing draws it -- so
+// it goes after the grace, whatever the idle setting.
+func TestAnEmptyWorkspaceIsCollected(t *testing.T) {
+	ts, srv := newTestServer(t)
+	srv.Cfg.EphemeralDir = t.TempDir()
+	if code, body := doJSON(t, ts, http.MethodPut, "/api/settings/ephemeral-idle", `{"hours":0}`); code != http.StatusOK {
+		t.Fatalf("idle off = %d: %s", code, body)
+	}
+	empty := newWorkspace(t, ts)
+	fresh := newWorkspace(t, ts)
+	used := newWorkspace(t, ts)
+	startIn(t, ts, used.ID, "work", false)
+	ageProject(t, srv, empty.ID)
+	ageProject(t, srv, used.ID)
+
+	if n := srv.ephemeralEmptyOnce(context.Background(), time.Now()); n != 1 {
+		t.Fatalf("collected %d, want 1", n)
+	}
+	if _, err := os.Stat(empty.Path); !os.IsNotExist(err) {
+		t.Fatalf("the empty workspace survived: %v", err)
+	}
+	for _, p := range []store.Project{fresh, used} {
+		if _, err := os.Stat(p.Path); err != nil {
+			t.Errorf("%s was collected: %v", p.Name, err)
+		}
 	}
 }

@@ -16,10 +16,16 @@ import { Section } from './parts'
  * And what happens to the path. Typed at the prompt is what the panel always
  * did. The tmux paste buffer is the other half: it fills the clipboard so the
  * pane can take the path when it wants to, rather than finding it typed.
+ *
+ * And how long the panel's directory keeps them. Moving them out of the
+ * repository left them accumulating somewhere nobody looks; a week is the
+ * default (pasted.go says why), and a file the session's directory got is the
+ * project's and never pruned.
  */
 export function PasteSettings() {
   const [dir, setDir] = useState('panel')
   const [then, setThen] = useState('type')
+  const [keep, setKeep] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [err, setErr] = useState('')
 
@@ -29,6 +35,7 @@ export function PasteSettings() {
       .then((s) => {
         setDir(s.pasteDir)
         setThen(s.pasteThen)
+        setKeep(String(s.pasteKeepDays))
       })
       .catch((e: unknown) => setErr(String(e)))
   }, [])
@@ -39,6 +46,15 @@ export function PasteSettings() {
     setSaved(false)
     api
       .savePaste(nextDir, nextThen)
+      .then(() => setSaved(true))
+      .catch((e: unknown) => setErr(String(e)))
+  }
+
+  const saveKeep = (next: string) => {
+    setKeep(next)
+    setSaved(false)
+    api
+      .savePasteKeep(Number(next))
       .then(() => setSaved(true))
       .catch((e: unknown) => setErr(String(e)))
   }
@@ -67,6 +83,20 @@ export function PasteSettings() {
             { value: 'both', label: t('paste.thenBoth') },
           ]}
         />
+        {keep !== null && (
+          <Choice
+            label={t('paste.keep')}
+            value={keep}
+            onChange={saveKeep}
+            testid="paste-keep"
+            options={[
+              { value: '1', label: t('paste.keepDay') },
+              { value: '7', label: t('paste.keepDays', { n: 7 }) },
+              { value: '30', label: t('paste.keepDays', { n: 30 }) },
+              { value: '0', label: t('paste.keepForever') },
+            ]}
+          />
+        )}
       </div>
       {saved && <p className="mt-2 text-vp-sm text-done-ink">{t('paste.saved')}</p>}
       {err && <p className="mt-2 text-vp-sm text-danger-ink">{err}</p>}

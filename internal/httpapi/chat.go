@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -130,7 +129,7 @@ func (s *Server) StartChat(ctx context.Context) error {
 		Zone:      func() *time.Location { return s.loc(ctx) },
 		Shot:      s.Shooter,
 		Audit:     func(ctx context.Context, event, detail string) { s.audit(ctx, event, "chat", "", detail) },
-		PastedDir: filepath.Join(s.Cfg.DataDir, "pasted"),
+		PastedDir: s.pastedDir(),
 		Monitor:   s.chatMonitor,
 	})
 	s.Chat.Start(ctx)

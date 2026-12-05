@@ -24,7 +24,7 @@ func (g *Governor) readSessions(l *Layout, ro roster, now time.Time) []SessionVi
 	seen := map[string]bool{}
 	for _, m := range ro.metas {
 		v := SessionView{ID: m.ID, TmuxName: m.TmuxName, Title: m.Title, Priority: PriorityNormal,
-			ProjectID: m.ProjectID, ProjectName: m.ProjectName, Archived: m.Archived,
+			ProjectID: m.ProjectID, ProjectName: m.ProjectName, Archived: m.Archived, Temporary: m.Temporary,
 			CreatedAt: m.CreatedAt, LastUsedAt: lastUsed(m)}
 		// heldKnown says the growth sample below is a reading rather than a
 		// read that failed: a zero sample in the window reads as the session

@@ -29372,3 +29372,108 @@ the grouped list, the destructive confirm and the quiet labels; what is
 sequenced next is the good part — hold-to-dispose with a filling ring,
 and a five-second undo whose toast defers the directory removal while
 the sessions end at once.
+
+
+## 2026-12-05 — Temporary sessions: the ephemeral workspace, redone
+
+The first version of #57 worked and confused its first user four times in
+one message: what does the switch in the picker change, what does
+"throwaway" mean, does it delete itself, and why is every project called
+"ephemeral". Each of those was answered with a patch — a timestamp name,
+a title-following hook, three icons in an hour — and each patch was
+fixing a symptom of one decision: the storage model, a project per
+workspace, had been drawn on screen as it was stored. Every click made a
+project group with a header, a rename, a terminal button and a trash can,
+to hold one session, and the person's "I'm done" (closing the session)
+did nothing to it.
+
+What it is now, to the person, is a temporary *session*:
+
+- **One entry.** The sidebar button (a flask: "try something") opens the
+  ordinary profile list with three lines above it — where it starts, when
+  it goes, how to keep it — and nothing to tick. The switch that sat in
+  every picker, diverting a launch away from the project it was opened on,
+  is gone; a picker opened from a project starts in that project.
+- **One group, at the top.** The workspace is never drawn as a project.
+  Its sessions are ordinary session rows under one "Temporary" group above
+  the projects: it is the thing started a minute ago, and on a phone the
+  top of the drawer is what a thumb reaches. No temporary session, no
+  group. Everywhere a project name would appear (header, panel, token
+  dock) `projectLabel` says "Temporary" rather than the row's timestamp.
+- **Its life is its session's.** Ending the last agent session of a
+  workspace disposes of it, scratch shells included
+  (`disposeIfEmpty`, from the session delete and Resources' end-project,
+  so the CLI's `session kill` gets it too). The confirm for that one close
+  says the directory goes and names it. The idle sweep is now **on at
+  24 hours** by default: the person chose temporary by pressing the
+  button, and off meant every forgotten experiment stayed forever. A bar
+  above the terminal says both rules, reading the setting rather than
+  assuming it.
+- **A way out.** `POST /api/ephemeral/{id}/keep` clears the flag and names
+  the project after its first agent session; the directory stays put
+  (moving a running agent's cwd is not a thing a rename can do). The issue
+  had decided against promotion; without it nobody does real work in a
+  temporary session, because nothing in it can be kept.
+- **Readable directories.** `MMDD-HHMM-<6 hex>` instead of `vp-<16 hex>`:
+  a shell puts its cwd in the pane title, and the pane title was the
+  session's name.
+
+The creation is still two requests (workspace, then the ordinary session
+start) so session creation stays one path; a start that fails now takes
+its empty workspace back, in the SPA and in the CLI, which also checks
+its grid before making anything.
+
+**The pasted directory gets the same treatment.** Moving pasted
+screenshots out of the repository (2026-10) left them in
+`<data>/pasted` forever: this panel had 179 files and 250 MB there,
+dropped .apk files included. An hourly prune removes regular files older
+than a set number of days (default 7, `PUT /api/settings/paste-keep`,
+choices 0/1/7/30), never following a link and never entering a
+subdirectory, one `paste.pruned` audit row per sweep.
+
+`make temp-check` is new and drives all of it in a browser: the picker
+in both modes, the group's position, the bar, the end confirm naming the
+directory and the directory then being gone, keep, the paste setting, a
+phone in both themes and both languages, and no timestamp-looking name
+anywhere on screen. Its first runs found the two things the Go tests
+could not: the phone drawer staying open over the picker, and the
+workspace's internal name in the panel's dock.
+
+**What review found, before commit.** An independent read of the diff,
+given the code and not the conclusions, found one way to lose data and
+several to surprise somebody:
+
+- *Keep racing a dispose.* The dispose read the row, ended the sessions,
+  removed the directory and only then tried the row with
+  `WHERE ephemeral = 1` — so a keep landing in between left a kept
+  project with no directory, and the error was swallowed as "two closes
+  racing". Everything that decides a workspace's fate (dispose, keep, a
+  session started in one, both sweeps) now holds one `ephemeralMu`, the
+  dispose re-reads the row under it, and the row is deleted *before* the
+  directory: the conditional delete is the claim.
+- *A session started during a dispose* was missed by its list and
+  orphaned in tmux, its row cascaded away. Session creation in a
+  temporary workspace takes the same lock.
+- *Paths are not unique.* A temporary directory also added as a project
+  by hand was removed with the workspace. The directory now stays when
+  any other row's path is it, inside it or around it, and the audit row
+  says which project kept it.
+- *The sweep's list was a candidate list.* It is re-asked per workspace
+  under the lock (`EphemeralStillIdle`), and an agent alive and waiting
+  on the person is never swept: it stopped to ask, and deleting its
+  directory is not an answer.
+- *Upgrade.* The default turning on would have swept every old workspace
+  in the first hour. Migration 039 touches them once: a full day under the
+  bar that names the rule.
+- *Unreachable workspaces.* One with no agent session is drawn nowhere
+  now; an hourly pass collects those after ten minutes, whatever the idle
+  setting.
+- *Doors that did not say so.* The Resources page's End and End-all now
+  mark a temporary group "ending deletes its directory"; the
+  `sessions:control` capability's sentence says the same; the chat
+  routes' project list leaves temporary workspaces out and the token
+  view names them through `projectLabel`.
+- *A linked pasted directory* (pointed at ~/Downloads, say) is not pruned
+  at all.
+
+Each guard was removed in turn and its test watched go red.

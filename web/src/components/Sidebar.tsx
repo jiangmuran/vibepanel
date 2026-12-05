@@ -16,8 +16,7 @@ import {
   Plus,
   RotateCcw,
   Terminal as TerminalIcon,
-  Timer,
-  Trash2,
+  FlaskConical,
   X,
 } from 'lucide-react'
 
@@ -66,7 +65,7 @@ export interface SidebarProps {
   onToggle: () => void
   onSelect: (id: string) => void
   onAddProject: () => void
-  /** Opens the launch picker for a throwaway workspace. */
+  /** Opens the picker for a temporary session: an agent in a fresh directory. */
   onNewEphemeral: () => void
   /**
    * Opens the launch picker for this project rather than creating a session.
@@ -77,8 +76,6 @@ export interface SidebarProps {
   onNewSession: (project: Project) => void
   onRenameProject: (project: Project, name: string) => void
   onRemoveProject: (project: Project) => void
-  /** Throws a throwaway workspace away: sessions ended, directory removed. */
-  onDisposeProject: (project: Project) => void
   /** Hides a project. Its sessions keep running. */
   onArchiveProject: (project: Project) => void
   /** Projects not in the sidebar, for the one line that leads to them. */
@@ -180,6 +177,16 @@ function initials(name: string): string {
   return (chars(words[0])[0] + chars(words[1])[0]).toUpperCase()
 }
 
+function byProjectOf(sessions: Session[]): Map<string, Session[]> {
+  const map = new Map<string, Session[]>()
+  for (const s of sessions) {
+    const list = map.get(s.projectId)
+    if (list) list.push(s)
+    else map.set(s.projectId, [s])
+  }
+  return map
+}
+
 export function Sidebar(props: SidebarProps) {
   useLang()
   const { projects, sessions, expanded, overlay, touch } = props
@@ -188,13 +195,22 @@ export function Sidebar(props: SidebarProps) {
   const projectIds = useMemo(() => projects.filter((p) => !p.ephemeral).map((p) => p.id), [projects])
   const drag = useDragList(projectIds, props.onReorderProjects)
 
-  // Throwaway workspaces ride in the same list, but grouped under their own
-  // label at the bottom and in creation order: they are not part of the
-  // arrangement, and the one at the bottom is the newest thing being tried.
-  const namedCount = useMemo(() => projects.filter((p) => !p.ephemeral).length, [projects])
-  const ordered = useMemo(
-    () => [...projects.filter((p) => !p.ephemeral), ...projects.filter((p) => p.ephemeral)],
-    [projects],
+  // Temporary sessions are sessions, not projects, to the person: each lives
+  // in a workspace (a project row flagged ephemeral) that is never drawn as
+  // a project -- no header, no name to give it, no archive, no trash. Their
+  // sessions sit in one group at the *top*: a temporary session is by
+  // construction the thing started a minute ago and about to be finished,
+  // and on a phone the top of the drawer is the one place reachable without
+  // scrolling. The group is not there at all when there is none, so the
+  // arrangement below it only moves while one exists.
+  const named = useMemo(() => projects.filter((p) => !p.ephemeral), [projects])
+  const temps = useMemo(
+    () =>
+      projects
+        .filter((p) => p.ephemeral)
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .flatMap((p) => (byProjectOf(sessions).get(p.id) ?? []).map((sess) => ({ s: sess, p }))),
+    [projects, sessions],
   )
 
   // Which session's name is being edited, when the pencil rather than a
@@ -203,15 +219,7 @@ export function Sidebar(props: SidebarProps) {
   // know about is a feature most people never find.
   const [renaming, setRenaming] = useState<string | null>(null)
 
-  const byProject = useMemo(() => {
-    const map = new Map<string, Session[]>()
-    for (const s of sessions) {
-      const list = map.get(s.projectId)
-      if (list) list.push(s)
-      else map.set(s.projectId, [s])
-    }
-    return map
-  }, [sessions])
+  const byProject = useMemo(() => byProjectOf(sessions), [sessions])
 
   // Collapsed, the sidebar is a rail of project badges carrying a single
   // status each. It exists so a wide terminal is not paying 260px for a list
@@ -235,7 +243,34 @@ export function Sidebar(props: SidebarProps) {
             <PanelLeft size={15} />
           </button>
         </div>
-        {projects.map((p) => {
+        {temps.length > 0 && (() => {
+          const list = temps.map((x) => x.s)
+          const state = summarise(list)
+          const active = list.some((x) => x.id === props.selected)
+          return (
+            <button
+              type="button"
+              data-testid="rail-temp"
+              onClick={props.onToggle}
+              title={`${t('temp.group')} — ${list.length}`}
+              className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-vp transition-colors duration-200 ease-vp ${
+                active ? 'bg-surface-2 text-ink' : 'text-ink-2 hover:bg-surface-2'
+              }`}
+            >
+              <FlaskConical size={15} aria-hidden="true" />
+              {state && (
+                <span className="absolute -right-0.5 -bottom-0.5">
+                  {state === 'crashed' ? (
+                    <StateDot state="done" size={8} exited exitStatus={1} />
+                  ) : (
+                    <StateDot state={state} size={8} />
+                  )}
+                </span>
+              )}
+            </button>
+          )
+        })()}
+        {named.map((p) => {
           const list = byProject.get(p.id) ?? []
           const state = summarise(list)
           const active = list.some((s) => s.id === props.selected)
@@ -371,182 +406,10 @@ export function Sidebar(props: SidebarProps) {
     ? 'vp-drawer-in absolute inset-y-0 left-0 z-20 w-72 border-r border-hairline-strong shadow-2xl vp-solid'
     : 'w-64 shrink-0 border-r border-hairline vp-blur'
 
-  return (
-    <aside data-testid="sidebar" data-overlay={overlay} className={`flex flex-col ${shell}`}>
-      <header className="vp-chrome gap-1.5 border-b border-hairline px-3 vp-safe-top">
-        <button
-          type="button"
-          onClick={props.onToggle}
-          title={overlay ? t('settings.close') : t('sidebar.collapse')}
-          className="vp-control -ml-1"
-        >
-          {overlay ? <ChevronLeft size={15} /> : <PanelLeft size={15} />}
-        </button>
-        <span className={`${rank.head} font-semibold tracking-tight`}>{t('app.projects')}</span>
-        {/* Two views of the same projects, and switching between them costs
-            nothing now. This used to be one button that erased the
-            arrangement and then removed itself, so there was no way back and
-            nothing left to click. */}
-        {props.projectOrder === 'manual' && (
-          <button
-            type="button"
-            data-testid="order-auto"
-            onClick={props.onAutoOrderProjects}
-            title={t('app.sortByActivity')}
-            className="vp-control ml-auto"
-          >
-            <Clock size={14} />
-          </button>
-        )}
-        {props.projectOrder === 'auto' && props.hasProjectOrder && (
-          <button
-            type="button"
-            data-testid="order-manual"
-            onClick={props.onRestoreProjectOrder}
-            title={t('project.orderManual')}
-            className="vp-control ml-auto"
-          >
-            <ListOrdered size={14} />
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={props.onNewEphemeral}
-          title={t('ephemeral.new')}
-          data-testid="add-ephemeral"
-          className="vp-control"
-        >
-          <Timer size={15} />
-        </button>
-        <button
-          type="button"
-          onClick={props.onAddProject}
-          title={t('app.addProject')}
-          data-testid="add-project"
-          className={`vp-control ${
-            props.projectOrder === 'manual' || props.hasProjectOrder ? '' : 'ml-auto'
-          }`}
-        >
-          <Plus size={15} />
-        </button>
-      </header>
-
-      {props.disconnected && overlay && <DisconnectedBar className="border-t" />}
-      <nav
-        data-disconnected={props.disconnected === true}
-        className={`flex-1 overflow-y-auto px-2 pt-2 pb-3 ${props.disconnected ? 'vp-disconnected' : ''}`}
-      >
-        {namedCount === 0 && projects.length === 0 && (
-          <p data-testid="sidebar-empty" className="px-2 py-6 text-vp-base leading-relaxed text-ink-2">
-            {/* Not the fresh-install line when everything is only archived:
-                "add a project to get started" over five archived projects and
-                nine running sessions reads as a panel that lost them. */}
-            {props.archived.length > 0 ? t('archive.allArchived') : t('app.noProjects')}
-          </p>
-        )}
-        {ordered.map((p, index) => (
-          <section
-            key={p.id}
-            ref={(el) => (p.ephemeral ? undefined : drag.register(p.id, el))}
-            data-testid="project-group"
-            data-ephemeral={p.ephemeral ? 'true' : undefined}
-            className={`${pack.section} transition-opacity duration-200 ease-vp ${
-              drag.draggingId === p.id ? 'opacity-40' : ''
-            }`}
-          >
-            {/* The gap the dragged project would land in. A ghost that follows
-                the pointer looks better but tells you less: what matters is
-                where it goes, not where your finger is. */}
-            {drag.overIndex === index && drag.draggingId !== null && (
-              <div className="mx-2 mb-1 h-0.5 rounded-full bg-accent" />
-            )}
-            {p.ephemeral && index === namedCount && (
-              <p
-                data-testid="ephemeral-group"
-                className="mt-3 border-t border-hairline px-2 pt-2 pb-1 text-vp-sm uppercase tracking-wide text-ink-3"
-              >
-                {t('ephemeral.group')}
-              </p>
-            )}
-            <div className={`group flex items-center gap-1 ${pack.header}`}>
-              {p.ephemeral ? null : (
-                <span
-                  {...drag.handleProps(p.id)}
-                  data-testid="project-grip"
-                  title={t('project.reorder')}
-                  className="vp-tap -ml-1 cursor-grab rounded-md p-0.5 text-ink-2 vp-reveal active:cursor-grabbing"
-                >
-                  <GripVertical size={12} />
-                </span>
-              )}
-                <InlineName
-                  value={projectLabel(p)}
-                  onCommit={(next) => props.onRenameProject(p, next)}
-                  className={`${rank.group} min-w-0 flex-1 truncate font-semibold text-ink-2`}
-                  title={p.path}
-                />
-              <button
-                type="button"
-                onClick={() => props.onNewSession(p)}
-                data-testid="project-new-shell"
-                title={t('session.new')}
-                className="vp-control vp-tap ml-auto vp-reveal"
-              >
-                <TerminalIcon size={13} />
-              </button>
-              {p.ephemeral ? (
-                // The one delete in the panel that means the directory too.
-                // Beside the archive/remove pair a named project gets, so
-                // nobody learns "X removes things" and swings it at work that
-                // was meant to keep.
-                <button
-                  type="button"
-                  onClick={() => props.onDisposeProject(p)}
-                  data-testid="project-dispose"
-                  title={t('ephemeral.dispose')}
-                  className="vp-control vp-tap vp-reveal hover:text-danger"
-                >
-                  <Trash2 size={13} />
-                </button>
-              ) : overlay || props.touch ? (
-                // On a touch screen every control is 44px and always drawn, and
-                // three of them beside a project's name left "vi…": archive and
-                // remove go into one menu, which also stops the destructive
-                // one sitting under a thumb next to archive.
-                <Menu
-                  testid="project-more"
-                  label={t('menu.moreFor', { name: projectLabel(p) })}
-                  items={[
-                    { label: t('project.archive'), icon: Archive, testid: 'project-archive', onSelect: () => props.onArchiveProject(p) },
-                    { label: t('project.remove'), icon: X, testid: 'project-remove', destructive: true, onSelect: () => props.onRemoveProject(p) },
-                  ]}
-                />
-              ) : (
-                <>
-              <button
-                    type="button"
-                    onClick={() => props.onArchiveProject(p)}
-                    data-testid="project-archive"
-                    title={t('project.archive')}
-                    className="vp-control vp-tap vp-reveal"
-                  >
-                    <Archive size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => props.onRemoveProject(p)}
-                    data-testid="project-remove"
-                    title={t('project.remove')}
-                    className="vp-control vp-tap vp-reveal"
-                  >
-                    <X size={13} />
-                  </button>
-                </>
-              )}
-            </div>
-
-            <div className={(byProject.get(p.id) ?? []).length > 0 ? pack.kids : ''}>
-            {(byProject.get(p.id) ?? []).map((s) => {
+  // One session's row, the same whether it sits under a project or in the
+  // temporary group: a temporary session is an ordinary session in every way
+  // the row can show.
+  const renderRow = (s: Session, p: Project) => {
               const isLive = props.live.includes(s.id)
               const isSelected = props.selected === s.id
               return (
@@ -722,7 +585,171 @@ export function Sidebar(props: SidebarProps) {
                 )}
                 </Fragment>
               )
-            })}
+  }
+
+  return (
+    <aside data-testid="sidebar" data-overlay={overlay} className={`flex flex-col ${shell}`}>
+      <header className="vp-chrome gap-1.5 border-b border-hairline px-3 vp-safe-top">
+        <button
+          type="button"
+          onClick={props.onToggle}
+          title={overlay ? t('settings.close') : t('sidebar.collapse')}
+          className="vp-control -ml-1"
+        >
+          {overlay ? <ChevronLeft size={15} /> : <PanelLeft size={15} />}
+        </button>
+        <span className={`${rank.head} font-semibold tracking-tight`}>{t('app.projects')}</span>
+        {/* Two views of the same projects, and switching between them costs
+            nothing now. This used to be one button that erased the
+            arrangement and then removed itself, so there was no way back and
+            nothing left to click. */}
+        {props.projectOrder === 'manual' && (
+          <button
+            type="button"
+            data-testid="order-auto"
+            onClick={props.onAutoOrderProjects}
+            title={t('app.sortByActivity')}
+            className="vp-control ml-auto"
+          >
+            <Clock size={14} />
+          </button>
+        )}
+        {props.projectOrder === 'auto' && props.hasProjectOrder && (
+          <button
+            type="button"
+            data-testid="order-manual"
+            onClick={props.onRestoreProjectOrder}
+            title={t('project.orderManual')}
+            className="vp-control ml-auto"
+          >
+            <ListOrdered size={14} />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={props.onNewEphemeral}
+          title={t('temp.new')}
+          aria-label={t('temp.new')}
+          data-testid="add-ephemeral"
+          className="vp-control"
+        >
+          <FlaskConical size={15} />
+        </button>
+        <button
+          type="button"
+          onClick={props.onAddProject}
+          title={t('app.addProject')}
+          data-testid="add-project"
+          className={`vp-control ${
+            props.projectOrder === 'manual' || props.hasProjectOrder ? '' : 'ml-auto'
+          }`}
+        >
+          <Plus size={15} />
+        </button>
+      </header>
+
+      {props.disconnected && overlay && <DisconnectedBar className="border-t" />}
+      <nav
+        data-disconnected={props.disconnected === true}
+        className={`flex-1 overflow-y-auto px-2 pt-2 pb-3 ${props.disconnected ? 'vp-disconnected' : ''}`}
+      >
+        {named.length === 0 && temps.length === 0 && (
+          <p data-testid="sidebar-empty" className="px-2 py-6 text-vp-base leading-relaxed text-ink-2">
+            {/* Not the fresh-install line when everything is only archived:
+                "add a project to get started" over five archived projects and
+                nine running sessions reads as a panel that lost them. */}
+            {props.archived.length > 0 ? t('archive.allArchived') : t('app.noProjects')}
+          </p>
+        )}
+        {temps.length > 0 && (
+          <section data-testid="temp-group" className={pack.section}>
+            <div className={`flex items-center gap-1.5 text-ink-2 ${pack.header}`}>
+              <FlaskConical size={12} aria-hidden="true" className="shrink-0" />
+              <span className={`${rank.group} min-w-0 flex-1 truncate font-semibold`}>{t('temp.group')}</span>
+            </div>
+            <div className={pack.kids}>{temps.map(({ s, p }) => renderRow(s, p))}</div>
+          </section>
+        )}
+        {named.map((p, index) => (
+          <section
+            key={p.id}
+            ref={(el) => drag.register(p.id, el)}
+            data-testid="project-group"
+            className={`${pack.section} transition-opacity duration-200 ease-vp ${
+              drag.draggingId === p.id ? 'opacity-40' : ''
+            }`}
+          >
+            {/* The gap the dragged project would land in. A ghost that follows
+                the pointer looks better but tells you less: what matters is
+                where it goes, not where your finger is. */}
+            {drag.overIndex === index && drag.draggingId !== null && (
+              <div className="mx-2 mb-1 h-0.5 rounded-full bg-accent" />
+            )}
+            <div className={`group flex items-center gap-1 ${pack.header}`}>
+              {(
+                <span
+                  {...drag.handleProps(p.id)}
+                  data-testid="project-grip"
+                  title={t('project.reorder')}
+                  className="vp-tap -ml-1 cursor-grab rounded-md p-0.5 text-ink-2 vp-reveal active:cursor-grabbing"
+                >
+                  <GripVertical size={12} />
+                </span>
+              )}
+                <InlineName
+                  value={projectLabel(p)}
+                  onCommit={(next) => props.onRenameProject(p, next)}
+                  className={`${rank.group} min-w-0 flex-1 truncate font-semibold text-ink-2`}
+                  title={p.path}
+                />
+              <button
+                type="button"
+                onClick={() => props.onNewSession(p)}
+                data-testid="project-new-shell"
+                title={t('session.new')}
+                className="vp-control vp-tap ml-auto vp-reveal"
+              >
+                <TerminalIcon size={13} />
+              </button>
+              {overlay || props.touch ? (
+                // On a touch screen every control is 44px and always drawn, and
+                // three of them beside a project's name left "vi…": archive and
+                // remove go into one menu, which also stops the destructive
+                // one sitting under a thumb next to archive.
+                <Menu
+                  testid="project-more"
+                  label={t('menu.moreFor', { name: projectLabel(p) })}
+                  items={[
+                    { label: t('project.archive'), icon: Archive, testid: 'project-archive', onSelect: () => props.onArchiveProject(p) },
+                    { label: t('project.remove'), icon: X, testid: 'project-remove', destructive: true, onSelect: () => props.onRemoveProject(p) },
+                  ]}
+                />
+              ) : (
+                <>
+              <button
+                    type="button"
+                    onClick={() => props.onArchiveProject(p)}
+                    data-testid="project-archive"
+                    title={t('project.archive')}
+                    className="vp-control vp-tap vp-reveal"
+                  >
+                    <Archive size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => props.onRemoveProject(p)}
+                    data-testid="project-remove"
+                    title={t('project.remove')}
+                    className="vp-control vp-tap vp-reveal"
+                  >
+                    <X size={13} />
+                  </button>
+                </>
+              )}
+            </div>
+
+            <div className={(byProject.get(p.id) ?? []).length > 0 ? pack.kids : ''}>
+            {(byProject.get(p.id) ?? []).map((s) => renderRow(s, p))}
             </div>
           </section>
         ))}

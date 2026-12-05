@@ -73,6 +73,7 @@ import { dismissToast, setToastProgress, showToast } from './components/toasts'
 import { focusTerminal } from './components/focus'
 import { RestoreDialog } from './components/RestoreDialog'
 import { LaunchPicker } from './components/LaunchPicker'
+import { TempBar } from './components/TempBar'
 import { filesFrom, uploadErrorText } from './components/upload'
 import { copyTextInGesture } from './clipboard'
 import { notifyOnArchivedWaiting, notifyOnNotice, notifyOnResourceAlert, notifyOnWaiting } from './notify'
@@ -1085,9 +1086,9 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
 
   // Which project the picker is open for, null when it is closed.
   const [launchFor, setLaunchFor] = useState<Project | null>(null)
-  // The picker opened for a throwaway workspace rather than a project: the
-  // next picked profile starts in a workspace made for it.
-  const [launchEphemeral, setLaunchEphemeral] = useState(false)
+  // The picker opened from the sidebar's temporary-session button rather than
+  // a project: the picked agent starts in a directory made for it.
+  const [launchTemp, setLaunchTemp] = useState(false)
   const newSession = (project: Project) => setLaunchFor(project)
 
   // Opening a share page from the sharing page: the server makes sure its directory
@@ -1254,21 +1255,6 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
     void guard(() => api.deleteProject(p.id))
   }
 
-  /** A throwaway workspace goes entirely: sessions ended, directory removed. */
-  const disposeProject = (p: Project) => {
-    void guard(async () => {
-      const yes = await askConfirm({
-        title: t('ephemeral.askTitle', { name: projectLabel(p) }),
-        body: t('ephemeral.askBody'),
-        confirm: t('ephemeral.dispose'),
-        cancel: t('ask.cancel'),
-        destructive: true,
-      })
-      if (!yes) return
-      await api.disposeEphemeral(p.id)
-    })
-  }
-
   // Archiving asks nothing: it ends nothing, and the way back is the line that
   // appears under the last project the moment it is done.
   const archiveProject = (p: Project) => {
@@ -1309,13 +1295,29 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
   }
 
   const killSession = async (s: Session) => {
-    const yes = await askConfirm({
-      title: t('ask.killTitle', { name: labelOf(s) }),
-      body: t('ask.killBody'),
-      confirm: t('ask.kill'),
-      cancel: t('ask.cancel'),
-      destructive: true,
-    })
+    // The last agent in a temporary workspace takes the directory with it
+    // (disposeIfEmpty on the server), so this confirm is the one that has to
+    // say so -- and say where the way to keep the files is.
+    const ws = state.projects.find((p) => p.id === s.projectId)
+    const lastTemp =
+      ws?.ephemeral === true && !mainSessions.some((o) => o.projectId === ws.id && o.id !== s.id)
+    const yes = await askConfirm(
+      lastTemp
+        ? {
+            title: t('temp.endTitle', { name: labelOf(s) }),
+            body: t('temp.endBody', { path: ws.path }),
+            confirm: t('temp.end'),
+            cancel: t('ask.cancel'),
+            destructive: true,
+          }
+        : {
+            title: t('ask.killTitle', { name: labelOf(s) }),
+            body: t('ask.killBody'),
+            confirm: t('ask.kill'),
+            cancel: t('ask.cancel'),
+            destructive: true,
+          },
+    )
     if (!yes) return
     void guard(() => api.deleteSession(s.id))
   }
@@ -1558,13 +1560,14 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
           onSelect={selectSession}
           onNewEphemeral={() => {
             setLaunchFor(null)
-            setLaunchEphemeral(true)
+            setLaunchTemp(true)
+            // The drawer covers the screen a phone's picker opens on.
+            if (narrow) setDrawerOpen(false)
           }}
           onAddProject={addProject}
           onNewSession={newSession}
           onRenameProject={(p, name) => void guard(() => api.patchProject(p.id, { name }))}
           onRemoveProject={(p) => void removeProject(p)}
-          onDisposeProject={(p) => void disposeProject(p)}
           onArchiveProject={archiveProject}
           archived={state.archived}
           onOpenArchived={() => {
@@ -1662,7 +1665,9 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
               {!narrow && currentProject && (
                 <>
                   <span className="text-ink-3" aria-hidden="true">/</span>
-                  <span className="truncate text-vp-sm text-ink-2">{currentProject.name}</span>
+                  <span className="truncate text-vp-sm text-ink-2">
+                    {projectLabel(currentProject)}
+                  </span>
                 </>
               )}
               {current.exited && (
@@ -1756,6 +1761,18 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
         </header>
 
         {disconnected && <DisconnectedBar />}
+        {current && currentProject?.ephemeral && (
+          <TempBar
+            project={currentProject}
+            narrow={narrow}
+            onKeep={() =>
+              void guard(async () => {
+                const kept = await api.keepEphemeral(currentProject.id)
+                showToast({ kind: 'success', key: 'temp.kept', params: { name: kept.name } })
+              })
+            }
+          />
+        )}
 
         {/* safeText, because a server error message is a name-carrying channel
             nobody funnels. Several of them echo a filename back: `base + " already
@@ -2122,30 +2139,37 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
         />
       )}
 
-      {(launchFor || launchEphemeral) && (
+      {(launchFor || launchTemp) && (
         <LaunchPicker
           profiles={profiles}
-          ephemeral={launchEphemeral}
+          temp={launchTemp}
           onClose={() => {
             setLaunchFor(null)
-            setLaunchEphemeral(false)
+            setLaunchTemp(false)
             pagePrompt.current = null
           }}
-          onPick={(launchProfileId, throwaway) => {
-            const project = launchFor
+          onPick={(launchProfileId) => {
+            const project = launchTemp ? null : launchFor
             setLaunchFor(null)
-            setLaunchEphemeral(false)
+            setLaunchTemp(false)
             const prompt =
-              !throwaway && project && pagePrompt.current?.projectId === project.id
+              project && pagePrompt.current?.projectId === project.id
                 ? pagePrompt.current.text
                 : null
             pagePrompt.current = null
             void guard(async () => {
-              // A throwaway launch makes its workspace first and starts in
+              // A temporary session makes its workspace first and starts in
               // it; the session itself is the ordinary kind, on the ordinary
-              // path.
-              const target = throwaway || !project ? await api.createEphemeral() : project
-              const made = await api.createSession(target.id, [], { launchProfileId })
+              // path. A start that fails takes the empty workspace back with
+              // it rather than leaving a directory no row will ever show.
+              const target = project ?? (await api.createEphemeral())
+              let made: Awaited<ReturnType<typeof api.createSession>>
+              try {
+                made = await api.createSession(target.id, [], { launchProfileId })
+              } catch (e) {
+                if (!project) await api.disposeEphemeral(target.id).catch(() => {})
+                throw e
+              }
               const row: Session = {
                 ...made,
                 launchCommand: made.launchCommand ?? [],
