@@ -29308,19 +29308,39 @@ passkey on purpose in this design, reversing the earlier order that offered
 the passkey first.
 
 
-## 2026-11-28 — Every refresh flashed the sign-in page
+## 2026-12-05 — Three issues from the tracker
 
-After the split layout, a signed-in reload showed the mountain and the
-brand bar for a moment before the panel. Nothing was wrong with the session:
-`AuthGate` draws a loading state while `/api/auth/state` is in flight, and
-that state was drawn inside `Shell`. Before the redesign `Shell` was a plain
-ground with a language switch, so the loading frame read as loading. After it,
-`Shell` *is* the sign-in page, and the same frame read as being signed out.
+**#59, the mobile note keyboard.** Reproduced under a phone viewport with
+DOM instrumentation before anything was changed: the pane layout is stored
+per screen, banded on width *and* height, and a phone keyboard crosses a
+height band — so opening one re-keyed the layout as a different screen and
+re-seeded it with the default arrangement (active tab files), unmounting
+the notes editor under the person typing in it. Narrow screens key on
+width alone now; wide screens keep both dimensions. The repro run before
+and after is the evidence: `{focused:false, value:9}` losing seventeen
+typed characters, then `{focused:true, value:26}`.
 
-Loading is now a bare ground of its own, and its spinner waits 400ms before
-it appears, so the usual answer paints nothing and a slow one still says it is
-working. `render-check` reloads the signed-in page with the auth answer held
-back 150ms and an observer installed before the bundle runs, and fails if the
-sign-in form or the photograph was ever in the DOM; a screenshot after load
-cannot see a frame that is already gone. Putting the loading state back
-inside `Shell` turns it red.
+**#58, omp flicker at long context.** omp renders inline like agy did and
+the deployment already carries the generic mitigations (verified live:
+v1.48.1, `*:sync` on its tmux server), so the missing piece was the one agy
+also needed: local echo. omp's input is the bottom edge of a box — `╰─ ` at
+column 0, cursor at column 3 — and its status row is full of `>`s, so the
+marker is the corner. No mode keys claimed; none have been read off omp.
+The frame measurement at long context and an omp-side fullscreen mode stay
+open on the issue.
+
+**#57, ephemeral workspaces.** A project row can be flagged ephemeral:
+the panel makes its directory under `--ephemeral-dir` (a sibling of the
+data dir by default; Validate refuses inside it), the sidebar offers a
+sparkles entry that opens the launch picker with a throwaway switch, and
+the switch also diverts any launch. Throwaways group under their own
+sidebar label, never archive or reorder, and their row carries the one
+delete in the panel that means the directory too — behind the destructive
+confirm, with the under-root refusal that keeps a restored database from
+turning into a directory removal. Migration 038. The CLI half and the
+idle/count policy are deliberately left for a second pass; the decisions
+(the audit row is the tombstone, no promotion) are on the issue.
+
+One environmental fix on the way: the share-origin test asserted its stub
+IP came first in the known-host list, which a tailscale interface that
+came up on this machine disproved. Containment, not order.
