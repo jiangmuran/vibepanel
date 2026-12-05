@@ -450,6 +450,8 @@ describe('echoAgent', () => {
     expect(echoAgent(s({ command: 'codex' }))).toBe('codex')
     expect(echoAgent(s({ command: 'opencode' }))).toBe('opencode')
     expect(echoAgent(s({ command: 'agy' }))).toBe('agy')
+    expect(echoAgent(s({ command: 'omp' }))).toBe('omp')
+    expect(echoAgent(s({ launchCommand: ['/usr/local/bin/omp'] }))).toBe('omp')
     expect(echoAgent(s({ command: '2.1.283' }))).toBe('claude')
   })
 
@@ -485,5 +487,60 @@ describe('isClaudeCode', () => {
     expect(isClaudeCode(s({ command: 'codex' }))).toBe(false)
     expect(isClaudeCode(s({ launchCommand: ['sudo', 'passwd'] }))).toBe(false)
     expect(isClaudeCode(undefined)).toBe(false)
+  })
+})
+
+/**
+ * omp's input line: the bottom edge of a box, `╰─ ` at column 0, cursor at
+ * column 3 when the input is empty. Hints live on the row above, not after
+ * the cursor, and omp's status row is full of `>`s that are not markers.
+ */
+function omp(typed = '') {
+  const cols = 40
+  const row = 39
+  const cells: { chars: string; dim: boolean }[] = []
+  const put = (s: string) => {
+    for (const ch of s) {
+      const w = predictWidth(ch.codePointAt(0) ?? 0) ?? 1
+      cells.push({ chars: ch, dim: false })
+      if (w === 2) cells.push({ chars: '', dim: false })
+    }
+  }
+  put('╰─ ')
+  put(typed)
+  const cursorX = cells.length
+  const screen: EchoScreen = {
+    cols,
+    cursorX,
+    cursorY: row,
+    cell: (x, y) => (y === row ? (cells[x] ?? { chars: '', dim: false }) : { chars: '', dim: false }),
+  }
+  return screen
+}
+
+describe('EchoPredictor with omp', () => {
+  it('predicts at the cursor after "╰─ " with no mode keys held back', () => {
+    const p = new EchoPredictor('omp')
+    expect(p.input('hi', omp(), 0)).toBe(true)
+    expect(p.view()?.chars.map((c) => c.x)).toEqual([3, 4])
+    // omp's mode switches have not been read off it, so nothing is treated
+    // as one: a wrongly predicted key is corrected by the next round trip,
+    // while a key wrongly held back is never predicted at all.
+    expect(new EchoPredictor('omp').input('!', omp(), 0)).toBe(true)
+    expect(new EchoPredictor('omp').input('?', omp(), 0)).toBe(true)
+  })
+
+  it('anchors on the box corner, and a typed ">" is text like any other', () => {
+    // The marker is `╰` at column 0 precisely because omp's status row above
+    // the input is full of `>`s; on the input row a `>` the person typed is
+    // a character, predicted where it lands.
+    const p = new EchoPredictor('omp')
+    expect(p.input('>', omp(), 0)).toBe(true)
+    expect(p.view()?.chars.map((c) => c.x)).toEqual([3])
+    // Held backspace erases back to the box edge and stops there.
+    const del = new EchoPredictor('omp')
+    let now = 0
+    for (let i = 0; i < 6; i++) del.input('\x7f', omp('a > b'), (now += 30))
+    expect(del.view()?.cursorX).toBe(3)
   })
 })

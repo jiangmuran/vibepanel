@@ -88,7 +88,7 @@ const INITIAL_RTT_MS = 300
  *   it; the other two use the whole row.
  */
 export const AGENTS: Record<
-  'claude' | 'codex' | 'opencode' | 'agy',
+  'claude' | 'codex' | 'opencode' | 'agy' | 'omp',
   { marker: string; pad: number; modeKeys: string; margin: number; col?: number }
 > = {
   claude: { marker: '❯', pad: 1, modeKeys: '!#?', margin: 1 },
@@ -99,6 +99,14 @@ export const AGENTS: Record<
   // Anchoring `col: 0` distinguishes the prompt's `>` from an ASCII `>` typed
   // inside the input (`a > b`).
   agy: { marker: '>', pad: 1, modeKeys: '!?', margin: 1, col: 0 },
+  // omp (oh-my-pi) draws its input as the bottom edge of a box: `╰─ ` at
+  // column 0, cursor at column 3 when the input is empty, hints on the row
+  // above rather than after the cursor. The marker is the corner and not the
+  // `>` that omp's status row is full of; `modeKeys` is empty because omp's
+  // mode switches have not been read off it, and a key wrongly predicted is
+  // corrected by the next round trip while a key wrongly treated as a mode
+  // switch is never predicted at all.
+  omp: { marker: '╰', pad: 2, modeKeys: '', margin: 1, col: 0 },
 }
 
 export type EchoAgent = keyof typeof AGENTS
@@ -544,13 +552,17 @@ type Launch = Pick<Session, 'launchProfileId' | 'launchCommand' | 'command'>
  */
 export function echoAgent(s: Launch | undefined): EchoAgent | null {
   if (!s) return null
-  for (const agent of ['claude', 'codex', 'opencode', 'agy'] as const) {
+  for (const agent of ['claude', 'codex', 'opencode', 'agy', 'omp'] as const) {
     if (s.launchProfileId === `builtin:${agent}`) return agent
   }
   const argv0 = (s.launchCommand[0] ?? '').split('/').pop()
-  if (argv0 === 'claude' || argv0 === 'codex' || argv0 === 'opencode' || argv0 === 'agy') return argv0
+  if (argv0 === 'claude' || argv0 === 'codex' || argv0 === 'opencode' || argv0 === 'agy' || argv0 === 'omp') {
+    return argv0
+  }
   if (s.command === 'claude' || /^\d+\.\d+\.\d+$/.test(s.command)) return 'claude'
-  if (s.command === 'codex' || s.command === 'opencode' || s.command === 'agy') return s.command
+  if (s.command === 'codex' || s.command === 'opencode' || s.command === 'agy' || s.command === 'omp') {
+    return s.command
+  }
   return null
 }
 
