@@ -951,6 +951,8 @@ export interface SettingsInfo {
   pasteThen: string
   /** Days untouched before a project is archived; 0 is off. */
   archiveIdleDays: number
+  /** Throwaway workspaces are disposed of after this many idle hours; 0 is off. */
+  ephemeralIdleHours: number
   /** What the panel calls a day. Empty means the machine's own zone. */
   timezone?: string
   timezoneOffset?: number

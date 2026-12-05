@@ -582,6 +582,7 @@ func TestEveryAuditEventIsAccountedFor(t *testing.T) {
 		// matters (a project that is not one) under the same prefix.
 		"ephemeral.created":   true,
 		"ephemeral.destroyed": true,
+		"ephemeral.idle_set":  true,
 		"chat.consent":        true,
 		"chat.alerts":         true,
 		// Hiding a project and bringing it back, by hand or by the idle rule,

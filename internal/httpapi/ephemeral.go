@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/jiangmuran/vibepanel/internal/id"
+	"github.com/jiangmuran/vibepanel/internal/store"
 )
 
 // Ephemeral workspaces (issue #57): a directory the panel made, an agent
@@ -76,6 +79,55 @@ func (s *Server) handleCreateEphemeral(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, p)
 }
 
+// errEphemeralOutsideRoot says a flagged row's directory is not under the
+// ephemeral root, so it is not ours to remove.
+var errEphemeralOutsideRoot = errors.New("outside the ephemeral root")
+
+// disposeEphemeral is what throwing away means: its sessions are ended the
+// way every end works, then the directory is removed -- only a directory
+// under the ephemeral root -- then the row, and one audit line says all of
+// it. The route and the idle sweep both come here, so there is one meaning
+// of it.
+func (s *Server) disposeEphemeral(ctx context.Context, p store.Project, who, ip, reason string) error {
+	sessions, err := s.DB.ListProjectSessions(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	for _, sess := range sessions {
+		if err := s.tearDownSession(ctx, sess.ID, sess.TmuxName); err != nil {
+			return fmt.Errorf("kill %s: %w", sess.TmuxName, err)
+		}
+	}
+	// The directory, and only a directory the panel put under the ephemeral
+	// root: the flag says the row was made here, and this says the path still
+	// is where such a row put it. A row restored from elsewhere, or pointed
+	// by hand, does not become deletable by being flagged.
+	root, rerr := filepath.EvalSymlinks(s.Cfg.EphemeralRoot())
+	dir, derr := filepath.EvalSymlinks(p.Path)
+	switch {
+	case rerr != nil:
+		// No root, nothing we made: fall through to the row deletion, which
+		// is the part that can still succeed.
+	case derr != nil && !os.IsNotExist(derr):
+		return derr
+	case derr == nil && !underDir(dir, root):
+		return errEphemeralOutsideRoot
+	case derr == nil:
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+	}
+	if err := s.DB.DeleteEphemeralProject(ctx, p.ID); err != nil {
+		return err
+	}
+	detail := p.Name + " (" + p.Path + "), " + strconv.Itoa(len(sessions)) + " session(s)"
+	if reason != "" {
+		detail += ", " + reason
+	}
+	s.audit(ctx, "ephemeral.destroyed", who, ip, detail)
+	return nil
+}
+
 // handleDestroyEphemeral throws a workspace away: its sessions are ended the
 // way every end works, then the directory is removed, then the row. Not
 // archive -- archiving keeps sessions and directories alive, and deleting the
@@ -106,50 +158,99 @@ func (s *Server) handleDestroyEphemeral(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusForbidden, "that project is not an ephemeral workspace")
 		return
 	}
-
-	// Sessions first, so nothing is left running in a directory about to go.
-	sessions, err := s.DB.ListProjectSessions(opCtx, pid)
-	if err != nil {
-		s.writeStoreErr(w, err)
-		return
-	}
-	for _, sess := range sessions {
-		if err := s.tearDownSession(opCtx, sess.ID, sess.TmuxName); err != nil {
-			writeErr(w, http.StatusInternalServerError, "kill "+sess.TmuxName+": "+err.Error())
+	if err := s.disposeEphemeral(opCtx, p, who, s.clientIP(r), ""); err != nil {
+		if errors.Is(err, errEphemeralOutsideRoot) {
+			s.audit(opCtx, "ephemeral.destroyed", who, s.clientIP(r),
+				"refused: "+p.Name+"'s directory is outside the ephemeral root")
+			writeErr(w, http.StatusConflict, "that workspace's directory is outside the ephemeral root; remove it by hand")
 			return
 		}
-	}
-
-	// The directory, and only a directory the panel put under the ephemeral
-	// root: the flag says the row was made here, and this says the path still
-	// is where such a row put it. A row restored from elsewhere, or pointed
-	// by hand, does not become deletable by being flagged.
-	root, rerr := filepath.EvalSymlinks(s.Cfg.EphemeralRoot())
-	dir, derr := filepath.EvalSymlinks(p.Path)
-	switch {
-	case rerr != nil:
-		// No root, nothing we made: fall through to the row deletion, which
-		// is the part that can still succeed.
-	case derr != nil && !os.IsNotExist(derr):
-		writeErr(w, http.StatusInternalServerError, "cannot resolve "+p.Path+": "+derr.Error())
-		return
-	case derr == nil && !underDir(dir, root):
-		s.audit(opCtx, "ephemeral.destroyed", who, s.clientIP(r),
-			"refused: "+p.Name+"'s directory is outside the ephemeral root")
-		writeErr(w, http.StatusConflict, "that workspace's directory is outside the ephemeral root; remove it by hand")
-		return
-	case derr == nil:
-		if err := os.RemoveAll(dir); err != nil {
-			writeErr(w, http.StatusInternalServerError, "cannot remove "+dir+": "+err.Error())
-			return
-		}
-	}
-	if err := s.DB.DeleteEphemeralProject(opCtx, pid); err != nil {
-		s.writeStoreErr(w, err)
+		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.audit(opCtx, "ephemeral.destroyed", who, s.clientIP(r),
-		p.Name+" ("+p.Path+"), "+strconv.Itoa(len(sessions))+" session(s)")
 	s.notifyState()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ephemeralIdleKey is the sweep's setting; 0 means the sweep is off, which is
+// the default: a directory disappearing overnight is something a person
+// should have chosen.
+const ephemeralIdleKey = "ephemeral.idle_hours"
+
+// ephemeralIdleChoices are the offered values, fixed for the reason
+// archiveIdleChoices is: a setting that can delete directories should not be
+// able to do something surprising by a typo.
+var ephemeralIdleChoices = []int{0, 6, 12, 24, 48, 72}
+
+func (s *Server) ephemeralIdleHours(ctx context.Context) int {
+	raw, _ := s.DB.GetSetting(ctx, ephemeralIdleKey, "0")
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0
+	}
+	for _, c := range ephemeralIdleChoices {
+		if n == c {
+			return n
+		}
+	}
+	return 0
+}
+
+func (s *Server) handlePutEphemeralIdle(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Hours int `json:"hours"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	allowed := false
+	for _, c := range ephemeralIdleChoices {
+		allowed = allowed || req.Hours == c
+	}
+	if !allowed {
+		writeErr(w, http.StatusBadRequest, "hours must be one of 0, 6, 12, 24, 48, 72")
+		return
+	}
+	if err := s.DB.SetSetting(r.Context(), ephemeralIdleKey, strconv.Itoa(req.Hours)); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if u, ok := currentUserFrom(r); ok {
+		s.audit(r.Context(), "ephemeral.idle_set", u.Username, s.clientIP(r), strconv.Itoa(req.Hours)+"h")
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"hours": req.Hours})
+}
+
+// ephemeralIdleOnce disposes of the throwaway workspaces nothing has touched
+// for the set number of hours. Returns how many it threw away.
+func (s *Server) ephemeralIdleOnce(ctx context.Context, now time.Time) int {
+	hours := s.ephemeralIdleHours(ctx)
+	if hours <= 0 {
+		return 0
+	}
+	cutoff := now.Add(-time.Duration(hours) * time.Hour).Unix()
+	idle, err := s.DB.IdleEphemeralProjects(ctx, cutoff)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Log.Warn("idle ephemeral workspaces", "err", err)
+		}
+		return 0
+	}
+	n := 0
+	for _, p := range idle {
+		dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err := s.disposeEphemeral(dctx, p, "", "", "idle "+strconv.Itoa(hours)+"h")
+		cancel()
+		if err != nil {
+			if ctx.Err() == nil {
+				s.Log.Warn("dispose idle workspace", "project", p.ID, "err", err)
+			}
+			continue
+		}
+		n++
+	}
+	if n > 0 {
+		s.notifyState()
+	}
+	return n
 }

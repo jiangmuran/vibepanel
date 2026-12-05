@@ -18,6 +18,7 @@ import { TuneClaude } from './TuneClaude'
 import { ShareSkillSettings } from './ShareSkillSettings'
 import { PasteSettings } from './PasteSettings'
 import { ArchiveSettings } from './ArchiveSettings'
+import { EphemeralSettings } from './EphemeralSettings'
 
 /**
  * What a session is started with, and how the panel learns what it is doing.
@@ -40,6 +41,7 @@ export function SessionsGroup() {
       <ShareSkillSettings />
       <PasteSettings />
       <ArchiveSettings />
+      <EphemeralSettings />
     </>
   )
 }

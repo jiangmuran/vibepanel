@@ -2,11 +2,15 @@ package httpapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/jiangmuran/vibepanel/internal/config"
 	"github.com/jiangmuran/vibepanel/internal/store"
 )
 
@@ -191,5 +195,86 @@ func TestAnEphemeralWorkspaceStaysOutOfTheGames(t *testing.T) {
 	}
 	if archived {
 		t.Error("the idle rule archived an ephemeral workspace")
+	}
+}
+
+// The sweep: off unless set, and when set it throws away only what has
+// actually gone quiet. A workspace with a session that printed inside the
+// window is not quiet, however old its row is.
+func TestTheIdleSweepThrowsAwayOnlyQuietWorkspaces(t *testing.T) {
+	ts, srv := newTestServer(t)
+	root := t.TempDir()
+	srv.Cfg.EphemeralDir = root
+
+	quietDir := filepath.Join(root, "vp-1234567890abcdef")
+	if err := os.Mkdir(quietDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	quiet, err := srv.DB.CreateEphemeralProject(context.Background(), "1234567890abcdef", "quiet", quietDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The DB rows are stamped "now"; age them past a six-hour cutoff by hand,
+	// the way a weekend would. Through the panel's own DB handle: no test
+	// helper exists for lying about a project's age, and none should.
+	{
+		db, err := sql.Open("sqlite", config.Config{DataDir: srv.Cfg.DataDir}.DBPath()+"?_txlock=immediate")
+		if err != nil {
+			t.Fatal(err)
+		}
+		stmts := []string{
+			`UPDATE projects SET created_at = 1, last_active_at = 1 WHERE id = ?`,
+			// The note row is born stamped "now" and counts as a touch; age
+			// it too, or the workspace is not idle however old it is.
+			`UPDATE notes SET updated_at = 1 WHERE project_id = ?`,
+		}
+		for _, q := range stmts {
+			if _, err := db.Exec(q, quiet.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		db.Close()
+	}
+	freshDir := filepath.Join(root, "vp-fedcbafedcba1234")
+	if err := os.Mkdir(freshDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := srv.DB.CreateEphemeralProject(context.Background(), "fedcbafedcba1234", "fresh", freshDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Off by default: nothing happens.
+	if n := srv.ephemeralIdleOnce(context.Background(), time.Now()); n != 0 {
+		t.Fatalf("sweep ran while off, disposed %d", n)
+	}
+	if _, err := srv.DB.GetProject(context.Background(), quiet.ID); err != nil {
+		t.Fatal("the off sweep disposed of something")
+	}
+
+	// Set to six hours: the aged one goes, the fresh one stays.
+	if code, body := doJSON(t, ts, http.MethodPut, "/api/settings/ephemeral-idle", `{"hours":6}`); code != http.StatusOK {
+		t.Fatalf("set idle hours = %d: %s", code, body)
+	}
+	if code, body := doJSON(t, ts, http.MethodPut, "/api/settings/ephemeral-idle", `{"hours":5}`); code != http.StatusBadRequest {
+		t.Fatalf("an off-list value was accepted: %d %s", code, body)
+	}
+	if n := srv.ephemeralIdleOnce(context.Background(), time.Now()); n != 1 {
+		t.Fatalf("sweep disposed %d, want 1", n)
+	}
+	if _, err := srv.DB.GetProject(context.Background(), quiet.ID); err == nil {
+		t.Error("the quiet workspace survived the sweep")
+	}
+	if _, err := srv.DB.GetProject(context.Background(), fresh.ID); err != nil {
+		t.Error("the fresh workspace was swept")
+	}
+	found := false
+	for _, r := range ephemeralRows(t, srv) {
+		if r == "ephemeral.destroyed quiet ("+quiet.Path+"), 0 session(s), idle 6h" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("the sweep left no audit row naming the reason")
 	}
 }

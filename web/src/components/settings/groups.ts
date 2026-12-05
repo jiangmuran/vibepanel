@@ -74,6 +74,7 @@ export const SETTINGS_SECTIONS = [
   'shareskill',
   'paste',
   'archive',
+  'ephemeral',
   'browser',
   'chat',
   'webhooks',
@@ -124,6 +125,9 @@ export const SECTION_GROUP: Record<SettingsSection, SettingsGroup> = {
   // When a project leaves the sidebar on its own: about where sessions are
   // listed, and the only other setting that changes the sidebar.
   archive: 'sessions',
+  // When a throwaway workspace throws itself away: the same question one
+  // tier more disposable, beside its sibling.
+  ephemeral: 'sessions',
   browser: 'notify',
   // A pointer to the chat page, where people look for "tell my phone".
   chat: 'notify',

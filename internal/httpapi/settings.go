@@ -38,6 +38,7 @@ func (s *Server) registerSettingsRoutes(r chi.Router) {
 	r.Put("/settings/paste", s.handlePutPaste)
 	r.Put("/settings/timezone", s.handlePutTimeZone)
 	r.Put("/settings/archive", s.handlePutArchiveIdle)
+	r.Put("/settings/ephemeral-idle", s.handlePutEphemeralIdle)
 	r.Get("/settings/env", s.handleGetEnv)
 	r.Put("/settings/env", s.handlePutEnv)
 	r.Get("/settings/tune", s.handleTuneStatus)
@@ -114,6 +115,9 @@ type settingsResponse struct {
 	// ArchiveIdleDays archives a project after this many days untouched; 0
 	// is off. See archive.go.
 	ArchiveIdleDays int `json:"archiveIdleDays"`
+	// EphemeralIdleHours disposes of a throwaway workspace after this many
+	// hours untouched; 0 is off. See ephemeral.go.
+	EphemeralIdleHours int `json:"ephemeralIdleHours"`
 
 	// TourDone is whether the first-run tour has been dismissed.
 	//
@@ -241,7 +245,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		PasteDir:  pdir,
 		PasteThen: pthen,
 
-		ArchiveIdleDays: s.archiveIdleDays(r.Context()),
+		ArchiveIdleDays:    s.archiveIdleDays(r.Context()),
+		EphemeralIdleHours: s.ephemeralIdleHours(ctx),
 
 		Version: version.Version, Commit: version.Commit, Built: version.Date,
 		Go:     runtime.Version(),

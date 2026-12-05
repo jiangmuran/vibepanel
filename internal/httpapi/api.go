@@ -2464,6 +2464,7 @@ func (s *Server) Poll(ctx context.Context) {
 			return
 		case <-idle.C:
 			s.archiveIdleOnce(ctx, time.Now())
+			s.ephemeralIdleOnce(ctx, time.Now())
 		case <-archive.C:
 			// Here rather than in a goroutine of its own, for the same reason
 			// the audit trim is: this loop already exists to do periodic work

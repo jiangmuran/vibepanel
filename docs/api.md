@@ -282,6 +282,7 @@ counts and timestamps out of those files and nothing else leaves the machine.
 ### `POST /api/projects/{id}/restore`
 ### `POST /api/ephemeral`
 ### `DELETE /api/ephemeral/{id}`
+### `PUT /api/settings/ephemeral-idle`
 
 `POST /api/projects` takes `{"path": "...", "name": "..."}`; a leading `~` is
 expanded and the name defaults to the directory's base. `PATCH` accepts `name`
@@ -296,7 +297,10 @@ row flagged `ephemeral`. Starting an agent in it is the ordinary
 ends every session in it, removes the directory and the row — the one route in
 the panel that deletes a directory on purpose — and refuses a project that is
 not flagged ephemeral. Ephemeral workspaces are never archived by the idle
-rule and take no part in reorder or pinning.
+rule and take no part in reorder or pinning. `PUT /api/settings/ephemeral-idle`
+takes `{"hours": 0|6|12|24|48|72}`; past the set number of untouched hours a
+workspace is disposed of by the hourly sweep — sessions ended, directory
+removed, one `ephemeral.destroyed` row that says so. 0 (the default) is off.
 
 `reorder` takes `{"ids": [...]}` in the order you want and switches the panel to
 manual ordering.

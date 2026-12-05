@@ -654,6 +654,12 @@ export const api = {
       body: JSON.stringify({ days }),
     }),
 
+  saveEphemeralIdle: (hours: number) =>
+    request<{ hours: number }>('/api/settings/ephemeral-idle', {
+      method: 'PUT',
+      body: JSON.stringify({ hours }),
+    }),
+
   tourDone: () => request<{ ok: boolean }>('/api/settings/tour', { method: 'POST' }),
   /** Puts it back, for the button in the settings page. */
   tourAgain: () =>

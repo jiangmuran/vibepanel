@@ -269,7 +269,13 @@ const idleSince = `p.archived_at IS NULL
 		  AND p.ephemeral = 0
 		  AND p.last_active_at < ?1
 		  AND p.created_at < ?1
-		  AND NOT EXISTS (
+		  AND ` + idleTouch
+
+// idleTouch is everything the panel can see happen to a project, so that
+// "idle" means the same thing for the archive rule and for the ephemeral
+// sweep: a session printing or changing state, a note edit, a todo added or
+// ticked. See idleSince for the archive rule's reading of "touched".
+const idleTouch = `NOT EXISTS (
 		      SELECT 1 FROM sessions s
 		      WHERE s.project_id = p.id
 		        AND (s.last_output_at >= ?1 OR s.state_changed_at >= ?1 OR s.created_at >= ?1))
@@ -285,6 +291,20 @@ func (d *DB) IdleProjects(ctx context.Context, cutoff int64) ([]Project, error) 
 	return d.queryProjects(ctx, `
 		SELECT `+projectColumns+` FROM projects p
 		WHERE `+idleSince+`
+		ORDER BY p.created_at`, cutoff)
+}
+
+// IdleEphemeralProjects returns the throwaway workspaces nothing has touched
+// since cutoff: the ones the ephemeral sweep disposes of. Same touch
+// conditions as the archive rule; no pinned or archived clauses, because an
+// ephemeral workspace is never either.
+func (d *DB) IdleEphemeralProjects(ctx context.Context, cutoff int64) ([]Project, error) {
+	return d.queryProjects(ctx, `
+		SELECT `+projectColumns+` FROM projects p
+		WHERE p.ephemeral = 1
+		  AND p.last_active_at < ?1
+		  AND p.created_at < ?1
+		  AND `+idleTouch+`
 		ORDER BY p.created_at`, cutoff)
 }
 
