@@ -521,6 +521,7 @@ func (s *Server) Routes() http.Handler {
 			r.Delete("/projects/{id}", s.handleDeleteProject)
 			r.Post("/projects/{id}/archive", s.handleArchiveProject)
 			r.Post("/projects/{id}/restore", s.handleRestoreProject)
+			s.registerEphemeralRoutes(r)
 
 			r.Post("/sessions", s.handleCreateSession)
 			r.Patch("/sessions/{id}", s.handlePatchSession)

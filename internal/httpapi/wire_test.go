@@ -578,8 +578,12 @@ func TestEveryAuditEventIsAccountedFor(t *testing.T) {
 		"resources.boost_ended":  true,
 		"resources.project_end":  true,
 		"resources.kill_refused": true,
-		"chat.consent":           true,
-		"chat.alerts":            true,
+		// Throwaway workspaces: made, thrown away, and the one refusal that
+		// matters (a project that is not one) under the same prefix.
+		"ephemeral.created":   true,
+		"ephemeral.destroyed": true,
+		"chat.consent":        true,
+		"chat.alerts":         true,
 		// Hiding a project and bringing it back, by hand or by the idle rule,
 		// and the setting that turns the rule on. One prefix, so a GROUP BY
 		// answers "what happened to my projects".

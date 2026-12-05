@@ -62,6 +62,7 @@ func Load(args []string, out io.Writer) (Config, error) {
 
 	var tlsMode string
 	fs.StringVar(&c.DataDir, "data-dir", c.DataDir, "directory for the database, tmux config and ACME state")
+	fs.StringVar(&c.EphemeralDir, "ephemeral-dir", c.EphemeralDir, "root for throwaway workspaces (default: a sibling of the data dir)")
 	fs.StringVar(&c.Addr, "addr", c.Addr, "listen address")
 	fs.StringVar(&c.Domain, "domain", c.Domain, "public hostname; also the WebAuthn Relying Party ID (must not be an IP)")
 	fs.StringVar(&tlsMode, "tls", string(c.TLSMode), "TLS mode: off | files | acme")

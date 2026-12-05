@@ -280,11 +280,23 @@ counts and timestamps out of those files and nothing else leaves the machine.
 ### `POST /api/projects/reorder`
 ### `POST /api/projects/{id}/archive`
 ### `POST /api/projects/{id}/restore`
+### `POST /api/ephemeral`
+### `DELETE /api/ephemeral/{id}`
 
 `POST /api/projects` takes `{"path": "...", "name": "..."}`; a leading `~` is
 expanded and the name defaults to the directory's base. `PATCH` accepts `name`
 and `pinned`. `DELETE` kills every session in the project and then removes it.
 It does not touch the directory.
+
+`POST /api/ephemeral` takes `{"title": "..."}` (optional) and makes a throwaway
+workspace: a fresh directory under the ephemeral root (a sibling of the data
+dir by default, `--ephemeral-dir` to move it; never inside it) and a project
+row flagged `ephemeral`. Starting an agent in it is the ordinary
+`POST /api/sessions` with the returned project id. `DELETE /api/ephemeral/{id}`
+ends every session in it, removes the directory and the row — the one route in
+the panel that deletes a directory on purpose — and refuses a project that is
+not flagged ephemeral. Ephemeral workspaces are never archived by the idle
+rule and take no part in reorder or pinning.
 
 `reorder` takes `{"ids": [...]}` in the order you want and switches the panel to
 manual ordering.

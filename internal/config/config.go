@@ -41,6 +41,12 @@ type Config struct {
 	// DataDir holds the database, the generated tmux config and ACME state.
 	DataDir string
 
+	// EphemeralDir is where throwaway workspaces live (issue #57). Empty
+	// means the default, a sibling of DataDir -- never inside it: the viewer
+	// refuses writes under DataDir, and a workspace there would be a
+	// workspace nobody can edit.
+	EphemeralDir string
+
 	// Addr is the listen address, e.g. ":18443" or "127.0.0.1:18443".
 	Addr string
 
@@ -195,6 +201,7 @@ func (c *Config) envOverlay() {
 		}
 	}
 	str(&c.DataDir, "VIBEPANEL_DATA_DIR")
+	str(&c.EphemeralDir, "VIBEPANEL_EPHEMERAL_DIR")
 	str(&c.Addr, "VIBEPANEL_ADDR")
 	str(&c.Domain, "VIBEPANEL_DOMAIN")
 	str(&c.CertFile, "VIBEPANEL_CERT_FILE", "VIBEPANEL_TLS_CERT")
@@ -344,11 +351,27 @@ func (c Config) PasskeyBlocker() string {
 	return ""
 }
 
+// EphemeralRoot is where throwaway workspaces live: the configured directory,
+// or the default sibling of the data dir.
+func (c Config) EphemeralRoot() string {
+	if c.EphemeralDir != "" {
+		return c.EphemeralDir
+	}
+	return filepath.Join(filepath.Dir(c.DataDir), "vibepanel-scratch")
+}
+
 // Validate checks for combinations that cannot work, so the process fails at
 // startup with a clear message instead of at first request with a vague one.
 func (c Config) Validate() error {
 	if c.DataDir == "" {
 		return errors.New("config: data dir must not be empty")
+	}
+	// The ephemeral root must not sit inside the data dir: the file viewer
+	// refuses writes there (the live database, secrets.key), so an ephemeral
+	// workspace under it would be one whose files nobody could edit or save.
+	if rel, err := filepath.Rel(c.DataDir, c.EphemeralRoot()); err == nil &&
+		rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return errors.New("config: ephemeral-dir must not be inside the data dir")
 	}
 	if _, _, err := net.SplitHostPort(c.Addr); err != nil {
 		return fmt.Errorf("config: invalid addr %q: %w", c.Addr, err)
