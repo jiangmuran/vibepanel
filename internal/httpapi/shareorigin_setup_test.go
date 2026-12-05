@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -266,7 +267,10 @@ func TestCheckShareOriginStatuses(t *testing.T) {
 	if got.Status != "needs_dns" || got.Ready || got.DNSOK {
 		t.Errorf("missing DNS: got status=%q ready=%v dnsOk=%v", got.Status, got.Ready, got.DNSOK)
 	}
-	if got.Origin != "https://share.example.com" || len(got.HostIPs) == 0 || got.HostIPs[0] != "203.0.113.10" {
+	// Containment, not order: the host's own interfaces are in this list too
+	// (a tailscale or VPN address comes and goes with the machine's state),
+	// and they sort where they sort.
+	if got.Origin != "https://share.example.com" || !slices.Contains(got.HostIPs, "203.0.113.10") {
 		t.Errorf("missing DNS origin/hostIps = %q / %v", got.Origin, got.HostIPs)
 	}
 	if !auditHas(t, srv, "sharing.origin_checked", "share.example.com needs_dns") {
