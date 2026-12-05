@@ -365,7 +365,7 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
   // that followed you from a 4K monitor to a laptop, or from a laptop to a
   // phone, is the failure this is keyed to avoid. See panes.ts.
   const [layoutKey, setLayoutKey] = useState(() =>
-    layoutStorageKey(window.innerWidth, window.innerHeight),
+    layoutStorageKey(window.innerWidth, window.innerHeight, narrow),
   )
   const [storedLayout, setPaneLayoutState] = useState<PaneLayout>(() =>
     seedLayout(layoutStorageKey(window.innerWidth, window.innerHeight)),
@@ -659,16 +659,20 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
   // one screen's arrangement onto another's key.
   const layoutKeyRef = useRef(layoutKey)
   useEffect(() => {
-    const onResize = () => {
-      const key = layoutStorageKey(window.innerWidth, window.innerHeight)
+    // `narrow` is a dependency because it changes what counts as a screen:
+    // re-checked on re-subscribe so crossing the narrow boundary applies the
+    // new rule without waiting for one more resize.
+    const check = () => {
+      const key = layoutStorageKey(window.innerWidth, window.innerHeight, narrow)
       if (key === layoutKeyRef.current) return
       layoutKeyRef.current = key
       setLayoutKey(key)
       setPaneLayout(seedLayout(key))
     }
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [])
+    check()
+    window.addEventListener('resize', check)
+    return () => window.removeEventListener('resize', check)
+  }, [narrow])
 
   // The xterm palette is rebuilt when this changes. It has to react to the
   // system preference as well as the toggle, or a laptop switching to dark at

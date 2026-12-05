@@ -276,7 +276,13 @@ export function serialiseLayout(layout: PaneLayout): string {
  *
  * Height as well as width. A window on a 1440-wide monitor is a different
  * proposition full-screen and half-height, and panes are stacked vertically —
- * height is the dimension this feature spends.
+ * height is the dimension this feature spends. On a narrow screen, though,
+ * height is not a screen signal at all: it is the keyboard and the browser's
+ * own chrome moving. A phone keyboard takes 300-400px, every height band is
+ * 200-400px wide, so opening one re-keyed the layout as "another screen",
+ * re-seeded it with the default — active tab files — and tore the notes
+ * editor out from under the person typing in it; their keyboard closed with
+ * the focus that went away (issue #59). Narrow screens band on width only.
  */
 const WIDTH_BANDS = [0, 640, 900, 1200, 1440, 1800, 2400, 3200]
 const HEIGHT_BANDS = [0, 600, 800, 1000, 1300, 1700, 2200]
@@ -295,8 +301,10 @@ function band(value: number, bands: number[]): number {
  * is the failure being avoided, and so is "I opened it on my phone and got the
  * desktop's three panes".
  */
-export function layoutStorageKey(width: number, height: number): string {
-  return `vibepanel.panes.${band(width, WIDTH_BANDS)}x${band(height, HEIGHT_BANDS)}`
+export function layoutStorageKey(width: number, height: number, narrow = false): string {
+  const w = band(width, WIDTH_BANDS)
+  if (narrow) return `vibepanel.panes.${w}`
+  return `vibepanel.panes.${w}x${band(height, HEIGHT_BANDS)}`
 }
 
 export function groupOf(layout: PaneLayout, tab: PanelTab): number {

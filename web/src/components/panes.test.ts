@@ -288,6 +288,20 @@ describe('the layout belongs to the screen it was made on', () => {
     // the same panel keep their own arrangements, which is the whole ask.
     expect(layoutStorageKey(1440, 900)).toMatch(/^vibepanel\./)
   })
+
+  it('ignores height on a narrow screen, where height is the keyboard', () => {
+    // A phone keyboard takes 300-400px and every height band is 200-400px
+    // wide, so keying on height read the keyboard as a screen change: the
+    // layout re-seeded to its default, the notes editor unmounted under the
+    // person typing in it, and the keyboard closed with the focus (issue
+    // #59). Width is still a screen signal there — a rotation re-keys.
+    expect(layoutStorageKey(390, 844, true)).toBe(layoutStorageKey(390, 480, true))
+    expect(layoutStorageKey(390, 844, true)).toMatch(/^vibepanel\.panes\.\d+$/)
+    expect(layoutStorageKey(390, 844, true)).not.toBe(layoutStorageKey(844, 390, true))
+    // A wide screen keeps both dimensions: half-height on a monitor is a
+    // genuinely different proposition for vertically stacked panes.
+    expect(layoutStorageKey(1440, 900, false)).not.toBe(layoutStorageKey(1440, 400, false))
+  })
 })
 
 describe('where a drop lands', () => {
