@@ -45,6 +45,7 @@ const FAKE: Project = {
   createdAt: 0,
   archivedAt: null,
   archivedAuto: false,
+  ephemeral: false,
 }
 
 export function PanesHarness() {

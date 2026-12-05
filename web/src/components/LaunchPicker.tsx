@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Terminal as TerminalIcon } from 'lucide-react'
 
 import type { LaunchProfile } from '../protocol/wire'
@@ -26,15 +26,19 @@ import { t, useLang } from '../i18n'
  */
 export function LaunchPicker({
   profiles,
+  ephemeral = false,
   onPick,
   onClose,
 }: {
   profiles: LaunchProfile[]
-  onPick: (profileId: string) => void
+  /** Opened for a throwaway workspace rather than a project. */
+  ephemeral?: boolean
+  onPick: (profileId: string, ephemeral: boolean) => void
   onClose: () => void
 }) {
   useLang()
   const first = useRef<HTMLButtonElement>(null)
+  const [throwaway, setThrowaway] = useState(ephemeral)
 
   useEffect(() => {
     first.current?.focus()
@@ -66,6 +70,22 @@ export function LaunchPicker({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
+          {/* One switch rather than one entry per profile: whether the next
+              pick lands in a throwaway workspace is a property of the launch,
+              not a second copy of the list. Off when opened from a project,
+              on when opened as "a throwaway" outright. */}
+          <label
+            data-testid="launch-ephemeral"
+            className="vp-tap mb-1 flex items-center gap-2 rounded-vp px-3 py-2 text-vp-md text-ink-2 transition-colors duration-150 ease-vp hover:bg-surface-2"
+          >
+            <input
+              type="checkbox"
+              checked={throwaway}
+              onChange={(e) => setThrowaway(e.target.checked)}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+            <span className="min-w-0 flex-1">{t('ephemeral.inPicker')}</span>
+          </label>
           {profiles.map((p, i) => {
             const n = envCount(p)
             return (
@@ -75,7 +95,7 @@ export function LaunchPicker({
                 type="button"
                 data-testid="launch-option"
                 data-profile={p.id}
-                onClick={() => onPick(p.id)}
+                onClick={() => onPick(p.id, throwaway)}
                 className="vp-press vp-tap flex w-full items-center gap-2 rounded-vp px-3 py-2 text-left transition-colors duration-150 ease-vp hover:bg-surface-2 focus:bg-surface-2 focus:outline-none"
               >
                 <span className="min-w-0 flex-1">

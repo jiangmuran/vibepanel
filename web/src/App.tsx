@@ -1085,6 +1085,9 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
 
   // Which project the picker is open for, null when it is closed.
   const [launchFor, setLaunchFor] = useState<Project | null>(null)
+  // The picker opened for a throwaway workspace rather than a project: the
+  // next picked profile starts in a workspace made for it.
+  const [launchEphemeral, setLaunchEphemeral] = useState(false)
   const newSession = (project: Project) => setLaunchFor(project)
 
   // Opening a share page from the sharing page: the server makes sure its directory
@@ -1249,6 +1252,21 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
     })
     if (!yes) return
     void guard(() => api.deleteProject(p.id))
+  }
+
+  /** A throwaway workspace goes entirely: sessions ended, directory removed. */
+  const disposeProject = (p: Project) => {
+    void guard(async () => {
+      const yes = await askConfirm({
+        title: t('ephemeral.askTitle', { name: projectLabel(p) }),
+        body: t('ephemeral.askBody'),
+        confirm: t('ephemeral.dispose'),
+        cancel: t('ask.cancel'),
+        destructive: true,
+      })
+      if (!yes) return
+      await api.disposeEphemeral(p.id)
+    })
   }
 
   // Archiving asks nothing: it ends nothing, and the way back is the line that
@@ -1538,10 +1556,15 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
           touch={coarsePointer}
           onToggle={() => (narrow ? setDrawerOpen(false) : setDocked((v) => !v))}
           onSelect={selectSession}
+          onNewEphemeral={() => {
+            setLaunchFor(null)
+            setLaunchEphemeral(true)
+          }}
           onAddProject={addProject}
           onNewSession={newSession}
           onRenameProject={(p, name) => void guard(() => api.patchProject(p.id, { name }))}
           onRemoveProject={(p) => void removeProject(p)}
+          onDisposeProject={(p) => void disposeProject(p)}
           onArchiveProject={archiveProject}
           archived={state.archived}
           onOpenArchived={() => {
@@ -2099,20 +2122,30 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
         />
       )}
 
-      {launchFor && (
+      {(launchFor || launchEphemeral) && (
         <LaunchPicker
           profiles={profiles}
+          ephemeral={launchEphemeral}
           onClose={() => {
             setLaunchFor(null)
+            setLaunchEphemeral(false)
             pagePrompt.current = null
           }}
-          onPick={(launchProfileId) => {
+          onPick={(launchProfileId, throwaway) => {
             const project = launchFor
             setLaunchFor(null)
-            const prompt = pagePrompt.current?.projectId === project.id ? pagePrompt.current.text : null
+            setLaunchEphemeral(false)
+            const prompt =
+              !throwaway && project && pagePrompt.current?.projectId === project.id
+                ? pagePrompt.current.text
+                : null
             pagePrompt.current = null
             void guard(async () => {
-              const made = await api.createSession(project.id, [], { launchProfileId })
+              // A throwaway launch makes its workspace first and starts in
+              // it; the session itself is the ordinary kind, on the ordinary
+              // path.
+              const target = throwaway || !project ? await api.createEphemeral() : project
+              const made = await api.createSession(target.id, [], { launchProfileId })
               const row: Session = {
                 ...made,
                 launchCommand: made.launchCommand ?? [],

@@ -1113,6 +1113,18 @@ export const api = {
 
   deleteProject: (id: string) => request<void>(`/api/projects/${id}`, { method: 'DELETE' }),
 
+  /** Makes a throwaway workspace: a fresh directory under the ephemeral
+   *  root and a project row flagged ephemeral. The one delete that removes
+   *  the directory is disposeEphemeral. */
+  createEphemeral: (title?: string) =>
+    request<Project>('/api/ephemeral', {
+      method: 'POST',
+      body: JSON.stringify({ title: title ?? '' }),
+    }),
+
+  /** Ends every session in the workspace, removes its directory and row. */
+  disposeEphemeral: (id: string) => request<void>(`/api/ephemeral/${id}`, { method: 'DELETE' }),
+
   /** Hides a project. Its sessions keep running. */
   archiveProject: (id: string) =>
     request<Project>(`/api/projects/${id}/archive`, { method: 'POST' }),

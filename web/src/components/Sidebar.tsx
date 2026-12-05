@@ -15,7 +15,9 @@ import {
   PinOff,
   Plus,
   RotateCcw,
+  Sparkles,
   Terminal as TerminalIcon,
+  Trash2,
   X,
 } from 'lucide-react'
 
@@ -64,6 +66,8 @@ export interface SidebarProps {
   onToggle: () => void
   onSelect: (id: string) => void
   onAddProject: () => void
+  /** Opens the launch picker for a throwaway workspace. */
+  onNewEphemeral: () => void
   /**
    * Opens the launch picker for this project rather than creating a session.
    *
@@ -73,6 +77,8 @@ export interface SidebarProps {
   onNewSession: (project: Project) => void
   onRenameProject: (project: Project, name: string) => void
   onRemoveProject: (project: Project) => void
+  /** Throws a throwaway workspace away: sessions ended, directory removed. */
+  onDisposeProject: (project: Project) => void
   /** Hides a project. Its sessions keep running. */
   onArchiveProject: (project: Project) => void
   /** Projects not in the sidebar, for the one line that leads to them. */
@@ -179,8 +185,17 @@ export function Sidebar(props: SidebarProps) {
   const { projects, sessions, expanded, overlay, touch } = props
   const archivedWaiting = props.archived.reduce((n, p) => n + p.waiting, 0)
 
-  const projectIds = useMemo(() => projects.map((p) => p.id), [projects])
+  const projectIds = useMemo(() => projects.filter((p) => !p.ephemeral).map((p) => p.id), [projects])
   const drag = useDragList(projectIds, props.onReorderProjects)
+
+  // Throwaway workspaces ride in the same list, but grouped under their own
+  // label at the bottom and in creation order: they are not part of the
+  // arrangement, and the one at the bottom is the newest thing being tried.
+  const namedCount = useMemo(() => projects.filter((p) => !p.ephemeral).length, [projects])
+  const ordered = useMemo(
+    () => [...projects.filter((p) => !p.ephemeral), ...projects.filter((p) => p.ephemeral)],
+    [projects],
+  )
 
   // Which session's name is being edited, when the pencil rather than a
   // double click or a long press opened it. Double click and long press work
@@ -396,6 +411,15 @@ export function Sidebar(props: SidebarProps) {
         )}
         <button
           type="button"
+          onClick={props.onNewEphemeral}
+          title={t('ephemeral.new')}
+          data-testid="add-ephemeral"
+          className="vp-control"
+        >
+          <Sparkles size={15} />
+        </button>
+        <button
+          type="button"
           onClick={props.onAddProject}
           title={t('app.addProject')}
           data-testid="add-project"
@@ -412,7 +436,7 @@ export function Sidebar(props: SidebarProps) {
         data-disconnected={props.disconnected === true}
         className={`flex-1 overflow-y-auto px-2 pt-2 pb-3 ${props.disconnected ? 'vp-disconnected' : ''}`}
       >
-        {projects.length === 0 && (
+        {namedCount === 0 && projects.length === 0 && (
           <p data-testid="sidebar-empty" className="px-2 py-6 text-vp-base leading-relaxed text-ink-2">
             {/* Not the fresh-install line when everything is only archived:
                 "add a project to get started" over five archived projects and
@@ -420,11 +444,12 @@ export function Sidebar(props: SidebarProps) {
             {props.archived.length > 0 ? t('archive.allArchived') : t('app.noProjects')}
           </p>
         )}
-        {projects.map((p, index) => (
+        {ordered.map((p, index) => (
           <section
             key={p.id}
-            ref={(el) => drag.register(p.id, el)}
+            ref={(el) => (p.ephemeral ? undefined : drag.register(p.id, el))}
             data-testid="project-group"
+            data-ephemeral={p.ephemeral ? 'true' : undefined}
             className={`${pack.section} transition-opacity duration-200 ease-vp ${
               drag.draggingId === p.id ? 'opacity-40' : ''
             }`}
@@ -435,15 +460,25 @@ export function Sidebar(props: SidebarProps) {
             {drag.overIndex === index && drag.draggingId !== null && (
               <div className="mx-2 mb-1 h-0.5 rounded-full bg-accent" />
             )}
-            <div className={`group flex items-center gap-1 ${pack.header}`}>
-              <span
-                {...drag.handleProps(p.id)}
-                data-testid="project-grip"
-                title={t('project.reorder')}
-                className="vp-tap -ml-1 cursor-grab rounded-md p-0.5 text-ink-2 vp-reveal active:cursor-grabbing"
+            {p.ephemeral && index === namedCount && (
+              <p
+                data-testid="ephemeral-group"
+                className="mt-3 border-t border-hairline px-2 pt-2 pb-1 text-vp-sm uppercase tracking-wide text-ink-3"
               >
-                <GripVertical size={12} />
-              </span>
+                {t('ephemeral.group')}
+              </p>
+            )}
+            <div className={`group flex items-center gap-1 ${pack.header}`}>
+              {p.ephemeral ? null : (
+                <span
+                  {...drag.handleProps(p.id)}
+                  data-testid="project-grip"
+                  title={t('project.reorder')}
+                  className="vp-tap -ml-1 cursor-grab rounded-md p-0.5 text-ink-2 vp-reveal active:cursor-grabbing"
+                >
+                  <GripVertical size={12} />
+                </span>
+              )}
                 <InlineName
                   value={projectLabel(p)}
                   onCommit={(next) => props.onRenameProject(p, next)}
@@ -459,12 +494,21 @@ export function Sidebar(props: SidebarProps) {
               >
                 <TerminalIcon size={13} />
               </button>
-              {/* You can add a project by typing a path into a prompt, and the
-                  first thing anybody does is type one. A path that is wrong but
-                  happens to exist gives you a project you could not remove from
-                  here at all — the endpoint, the CLI and even the client method
-                  were all there, and nothing in the panel called it. */}
-              {overlay || props.touch ? (
+              {p.ephemeral ? (
+                // The one delete in the panel that means the directory too.
+                // Beside the archive/remove pair a named project gets, so
+                // nobody learns "X removes things" and swings it at work that
+                // was meant to keep.
+                <button
+                  type="button"
+                  onClick={() => props.onDisposeProject(p)}
+                  data-testid="project-dispose"
+                  title={t('ephemeral.dispose')}
+                  className="vp-control vp-tap vp-reveal hover:text-danger"
+                >
+                  <Trash2 size={13} />
+                </button>
+              ) : overlay || props.touch ? (
                 // On a touch screen every control is 44px and always drawn, and
                 // three of them beside a project's name left "vi…": archive and
                 // remove go into one menu, which also stops the destructive

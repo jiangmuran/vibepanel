@@ -163,6 +163,8 @@ export interface Project {
   /** Always null in PanelState.projects: archived ones are in `archived`. */
   archivedAt: number | null
   archivedAuto: boolean
+  /** A throwaway workspace: the panel made the directory and removes it. */
+  ephemeral: boolean
 }
 
 /**
