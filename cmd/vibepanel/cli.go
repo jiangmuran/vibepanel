@@ -139,7 +139,7 @@ func projectViaAPI(ctx context.Context, sub string, rest []string) (handled bool
 	case "add":
 		fs.StringVar(&name, "name", "", "display name (defaults to the directory's base name)")
 		fs.StringVar(&path, "path", "", "project directory")
-	case "archive", "restore", "rm":
+	case "archive", "restore", "rm", "dispose":
 		fs.StringVar(&pid, "id", "", "project id (or give the project as the argument)")
 	case "order":
 		fs.BoolVar(&auto, "auto", false, "back to sorting by activity")
@@ -265,7 +265,7 @@ func projectViaAPI(ctx context.Context, sub string, rest []string) (handled bool
 		}
 		fmt.Printf("ordered %d project(s); the rest keep their places after them\n", len(ids))
 		return true, nil, nil
-	case "archive", "restore", "rm":
+	case "archive", "restore", "rm", "dispose":
 		ref := pid
 		if ref == "" && len(args) == 1 {
 			ref = args[0]
@@ -297,11 +297,17 @@ func projectViaAPI(ctx context.Context, sub string, rest []string) (handled bool
 			err = c.do(ctx, http.MethodPost, "/api/projects/"+target.ID+"/restore", map[string]any{}, nil)
 		case "rm":
 			err = c.do(ctx, http.MethodDelete, "/api/projects/"+target.ID, nil, nil)
+		case "dispose":
+			// The one delete that removes the directory; the panel refuses a
+			// project that is not a throwaway, and the refusal arrives here
+			// as the error that it is.
+			err = c.do(ctx, http.MethodDelete, "/api/ephemeral/"+target.ID, nil, nil)
 		}
 		if err != nil {
 			return true, nil, err
 		}
-		fmt.Printf("%s: %s (%s)\n", map[string]string{"archive": "archived", "restore": "restored", "rm": "deleted"}[sub], target.Name, target.ID)
+		what := map[string]string{"archive": "archived", "restore": "restored", "rm": "deleted", "dispose": "thrown away, directory and all"}[sub]
+		fmt.Printf("%s: %s (%s)\n", what, target.Name, target.ID)
 		return true, nil, nil
 	}
 	return false, rest, nil
@@ -314,6 +320,7 @@ func sessionViaAPI(ctx context.Context, sub string, rest []string) (handled bool
 	asJSON := fs.Bool("json", false, "print the panel's answer as JSON")
 	var project, title, sid, profile, level, choices, caption string
 	var cols, rows int
+	var ephemeral bool
 	enter := false
 	switch sub {
 	case "attach":
@@ -323,6 +330,7 @@ func sessionViaAPI(ctx context.Context, sub string, rest []string) (handled bool
 		fs.StringVar(&choices, "choices", "", "comma-separated buttons for the phone")
 	case "new":
 		fs.StringVar(&project, "project", "", "project (id, name or directory)")
+		fs.BoolVar(&ephemeral, "ephemeral", false, "make a throwaway workspace and start in it (with --project is an error)")
 		fs.StringVar(&title, "title", "", "initial title")
 		fs.StringVar(&profile, "profile", "", "launch profile id or name (the offline path only; the panel's launch picker otherwise)")
 		fs.IntVar(&cols, "cols", 120, "initial grid width")
@@ -346,6 +354,11 @@ func sessionViaAPI(ctx context.Context, sub string, rest []string) (handled bool
 			fmt.Fprintf(os.Stderr, "%s; working on the database and tmux directly\n", err)
 			switch sub {
 			case "new":
+				if ephemeral {
+					// The workspace is the panel's to make and later to throw
+					// away; offline can promise neither half.
+					return true, nil, errors.New("--ephemeral needs the panel running")
+				}
 				out := []string{"--project", project, "--title", title, "--profile", profile,
 					"--cols", strconv.Itoa(cols), "--rows", strconv.Itoa(rows)}
 				if len(args) > 0 {
@@ -379,18 +392,31 @@ func sessionViaAPI(ctx context.Context, sub string, rest []string) (handled bool
 		printState(os.Stdout, st)
 		return true, nil, nil
 	case "new":
-		if project == "" {
-			return true, nil, errors.New("usage: vibepanel session new --project <project> [--title T] [-- command…]")
+		if ephemeral && project != "" {
+			return true, nil, errors.New("--ephemeral makes its own workspace; --project names one: pick one")
+		}
+		if project == "" && !ephemeral {
+			return true, nil, errors.New("usage: vibepanel session new --project <project> [--title T] | --ephemeral [--title T] [-- command…]")
+		}
+		var p store.Project
+		if ephemeral {
+			// Panel-only on purpose: the workspace is the panel's to make and
+			// later to throw away, and an offline fallback could promise half
+			// of that.
+			if err := c.do(ctx, http.MethodPost, "/api/ephemeral", map[string]any{"title": title}, &p); err != nil {
+				return true, nil, err
+			}
+		} else {
+			p, err = c.project(ctx, project)
+			if err != nil {
+				if errors.Is(err, errPanelDown) || errors.Is(err, errNoAccount) {
+					return down(err)
+				}
+				return true, nil, err
+			}
 		}
 		if cols <= 0 || rows <= 0 || cols > 500 || rows > 200 {
 			return true, nil, errors.New("--cols and --rows are a grid: 1-500 by 1-200")
-		}
-		p, err := c.project(ctx, project)
-		if err != nil {
-			if errors.Is(err, errPanelDown) || errors.Is(err, errNoAccount) {
-				return down(err)
-			}
-			return true, nil, err
 		}
 		body := map[string]any{"projectId": p.ID, "title": title, "command": args, "cols": cols, "rows": rows}
 		var s store.Session
@@ -400,7 +426,12 @@ func sessionViaAPI(ctx context.Context, sub string, rest []string) (handled bool
 		if *asJSON {
 			return true, nil, printJSON(s)
 		}
-		fmt.Printf("created session %s (tmux %s) in %s\n", s.ID, s.TmuxName, p.Path)
+		if ephemeral {
+			fmt.Printf("created session %s (tmux %s) in throwaway workspace %s\n", s.ID, s.TmuxName, p.Path)
+			fmt.Printf("throw it away with: vibepanel project dispose %s\n", p.ID)
+		} else {
+			fmt.Printf("created session %s (tmux %s) in %s\n", s.ID, s.TmuxName, p.Path)
+		}
 		return true, nil, nil
 	case "rename":
 		if len(args) != 2 {
@@ -918,7 +949,7 @@ func cmdAudit(args []string) error {
 	return tw.Flush()
 }
 
-const settingsUsage = `usage: vibepanel settings <archive-idle|timezone|share-origin|share-password> <value>
+const settingsUsage = `usage: vibepanel settings <archive-idle|ephemeral-idle|timezone|share-origin|share-password> <value>
 
   archive-idle <days>                archive a project idle for that many days; 0 never
   timezone <zone>                    the panel's time zone, e.g. Asia/Shanghai
@@ -968,6 +999,23 @@ func cmdSettings(args []string) error {
 			return err
 		}
 		fmt.Printf("projects idle for %d day(s) are archived\n", days)
+		return nil
+	case "ephemeral-idle":
+		if len(args) != 2 {
+			return errors.New(settingsUsage)
+		}
+		hours, err := strconv.Atoi(args[1])
+		if err != nil || hours < 0 {
+			return errors.New("ephemeral-idle takes a number of hours")
+		}
+		if err := c.do(ctx, http.MethodPut, "/api/settings/ephemeral-idle", map[string]any{"hours": hours}, nil); err != nil {
+			return err
+		}
+		if hours == 0 {
+			fmt.Println("throwaway workspaces stay until thrown away by hand")
+		} else {
+			fmt.Printf("throwaway workspaces idle for %d hour(s) are thrown away, directory and all\n", hours)
+		}
 		return nil
 	case "timezone":
 		if len(args) != 2 {

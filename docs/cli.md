@@ -60,8 +60,10 @@ scripts.
 | `project pin\|unpin <p>` | |
 | `project order <p> <p> … \| --auto` | a manual order for the ones named, the rest after them; `--auto` is by activity again |
 | `project archive\|restore\|rm <p>` | `rm` kills the project's sessions first |
+| `project dispose <p>` | a throwaway workspace: sessions ended, **directory removed**; refuses anything else |
 | `session ls` | every session with its state, grouped by project |
 | `session new --project <p> [--title T] [--cols N --rows N] [-- cmd…]` | a session; no command runs the project's default |
+| `session new --ephemeral [--title T] [-- cmd…]` | makes a throwaway workspace and starts in it; prints where and how to throw it away |
 | `session rename <s> <title>` | the title is then manual: the next poll does not overwrite it |
 | `session pin\|unpin <s>` | |
 | `session state <s> working\|waiting\|done` | set the state by hand |
@@ -80,6 +82,7 @@ scripts.
 | `token ls\|create <name>\|revoke <id\|name>` | API tokens; `create` prints the token once |
 | `audit [-n 50]` | the activity log, oldest first |
 | `settings archive-idle <days>` | archive a project idle that long; 0 never |
+| `settings ephemeral-idle <hours>` | throw away an untouched workspace after this long; 0 never |
 | `settings timezone <zone>` | |
 | `settings share-origin <origin\|clear\|check <origin>\|setup <origin>>` | dedicated `scheme://host[:port]` origin for share links, `clear` for the panel's address, `check` live DNS/TLS reachability (an `https://` domain name only), or `setup` for one-click HTTPS, which saves the origin only once the check passes. Setting one prints the command that undoes it; the panel refuses a name it knows as its own |
 | `settings share-password <status\|set\|apply-all\|clear>` | manage the panel-wide shared share-link password (`set` reads from hidden prompt or stdin; no `--password` flag; `apply-all` protects existing public links) |
