@@ -29344,3 +29344,31 @@ idle/count policy are deliberately left for a second pass; the decisions
 One environmental fix on the way: the share-origin test asserted its stub
 IP came first in the known-host list, which a tailscale interface that
 came up on this machine disproved. Containment, not order.
+
+
+## 2026-12-05 — Ephemeral workspaces, finished
+
+The second half of #57, on top of the morning's first half.
+
+The idle sweep disposes of untouched workspaces past a set number of
+hours — 0, off, by default, for the same reason the archive rule is off
+by default and one stronger: this one deletes directories. It shares
+disposeEphemeral with the button, so there is one meaning of throwing
+away, and the touch conditions are the archive rule's, extracted into
+one `idleTouch`, so "quiet" means the same thing to both. Fixed choices
+(0/6/12/24/48/72), radios beside the archive rule, CLI to set it.
+
+The CLI: `session new --ephemeral` (panel-only on purpose — offline
+could promise neither half of a lifecycle the panel owns), `project
+dispose`, `settings ephemeral-idle`. The first end-to-end run caught both
+real bugs this note is glad about: the flag registered in the wrong
+switch (dispose reached the run arm without reaching the flag arm, and
+died in the offline dispatcher), and `--ephemeral` would have fallen
+back to offline and started a session in a project nobody made.
+
+The design for both ends is on the issue: borrowed things should not
+look owned. What shipped today is the ✨ entry, the pre-ticked switch,
+the grouped list, the destructive confirm and the quiet labels; what is
+sequenced next is the good part — hold-to-dispose with a filling ring,
+and a five-second undo whose toast defers the directory removal while
+the sessions end at once.
