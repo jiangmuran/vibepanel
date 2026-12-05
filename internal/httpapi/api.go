@@ -2695,6 +2695,8 @@ func (s *Server) pollOnce(ctx context.Context) error {
 			// is checked here too only so a renamed tab costs no statement.
 			if err := s.DB.SetSessionTitle(ctx, row.ID, title, store.TitleAuto); err != nil {
 				fail(row, "title", err)
+			} else {
+				s.nameWorkspaceFromSession(ctx, row.ProjectID, session.TruncateTitle(title))
 			}
 		}
 		// ExitStatus rather than DeadStatus: a killed process leaves the latter

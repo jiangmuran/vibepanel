@@ -7,7 +7,6 @@ import {
   ChevronLeft,
   Clock,
   GripVertical,
-  Hourglass,
   ListOrdered,
   PanelLeft,
   Pause,
@@ -17,6 +16,7 @@ import {
   Plus,
   RotateCcw,
   Terminal as TerminalIcon,
+  Timer,
   Trash2,
   X,
 } from 'lucide-react'
@@ -416,7 +416,7 @@ export function Sidebar(props: SidebarProps) {
           data-testid="add-ephemeral"
           className="vp-control"
         >
-          <Hourglass size={15} />
+          <Timer size={15} />
         </button>
         <button
           type="button"

@@ -171,8 +171,8 @@ func TestAnEphemeralWorkspaceStaysOutOfTheGames(t *testing.T) {
 	}
 	var p store.Project
 	_ = json.Unmarshal(body, &p)
-	if p.Name != "ephemeral" {
-		t.Errorf("default name: %q", p.Name)
+	if p.Name == "ephemeral" || len(p.Name) == 0 {
+		t.Errorf("default name: %q, want the creation time, not a word five times over", p.Name)
 	}
 
 	// Pinning and positioning are no-ops on the row, not errors that suggest
@@ -276,5 +276,65 @@ func TestTheIdleSweepThrowsAwayOnlyQuietWorkspaces(t *testing.T) {
 	}
 	if !found {
 		t.Error("the sweep left no audit row naming the reason")
+	}
+}
+
+// The workspace takes its first session's title once one arrives, and only
+// while its name is still the default: the agent names the task, the
+// workspace follows, and nothing anybody named by hand is stomped.
+func TestAWorkspaceTakesItsFirstSessionTitle(t *testing.T) {
+	_, srv := newTestServer(t)
+	srv.Cfg.EphemeralDir = t.TempDir()
+
+	dir := filepath.Join(srv.Cfg.EphemeralRoot(), "vp-aaaabbbbccccdddd")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	created, err := srv.DB.CreateEphemeralProject(context.Background(), "aaaabbbbccccdddd", "", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The create route names a workspace from the same clock that stamps it;
+	// here the stamp is already in the row, so align to it rather than to a
+	// second boundary the test cannot control.
+	p, err := srv.DB.GetProject(context.Background(), created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Name == "" {
+		if err := srv.DB.RenameProject(context.Background(), p.ID, ephemeralDefaultName(p.CreatedAt)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// While default: the title lands.
+	srv.nameWorkspaceFromSession(context.Background(), p.ID, "try the regex lib")
+	after, err := srv.DB.GetProject(context.Background(), p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Name != "try the regex lib" {
+		t.Fatalf("name after the first title: %q", after.Name)
+	}
+
+	// Not default any more: a second title does not stomp it.
+	srv.nameWorkspaceFromSession(context.Background(), p.ID, "something else")
+	after, err = srv.DB.GetProject(context.Background(), p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Name != "try the regex lib" {
+		t.Fatalf("name was stomped: %q", after.Name)
+	}
+
+	// A named project is never touched by the hook.
+	named, err := srv.DB.CreateProject(context.Background(), "1111222233334444", "mine", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.nameWorkspaceFromSession(context.Background(), named.ID, "a title")
+	after, err = srv.DB.GetProject(context.Background(), named.ID)
+	if err != nil || after.Name != "mine" {
+		t.Fatalf("a named project was renamed: %q %v", after.Name, err)
 	}
 }

@@ -62,7 +62,7 @@ func (s *Server) handleCreateEphemeral(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(req.Title)
 	if name == "" {
-		name = "ephemeral"
+		name = ephemeralDefaultName(time.Now().Unix())
 	}
 	p, err := s.DB.CreateEphemeralProject(ctx, pid, name, dir)
 	if err != nil {
@@ -126,6 +126,32 @@ func (s *Server) disposeEphemeral(ctx context.Context, p store.Project, who, ip,
 	}
 	s.audit(ctx, "ephemeral.destroyed", who, ip, detail)
 	return nil
+}
+
+// ephemeralDefaultName is what a workspace is called until a session in it
+// has a title: when it was made, which is enough to tell two apart and is
+// not a name anybody has to undo ("ephemeral" x5 was the alternative, and
+// nobody should have to rename a thing they never named). Comparable from
+// CreatedAt alone, so "still default" is a test rather than a flag.
+func ephemeralDefaultName(createdAt int64) string {
+	return time.Unix(createdAt, 0).Format("01-02 15:04")
+}
+
+// nameWorkspaceFromSession gives a throwaway workspace its first session's
+// title, once one arrives -- the agent names the task, the workspace follows
+// it, and only while the name is still the default, so a person's rename (or
+// a title given at creation) is never stomped.
+func (s *Server) nameWorkspaceFromSession(ctx context.Context, projectID, title string) {
+	if title == "" {
+		return
+	}
+	p, err := s.DB.GetProject(ctx, projectID)
+	if err != nil || !p.Ephemeral || p.Name != ephemeralDefaultName(p.CreatedAt) {
+		return
+	}
+	if err := s.DB.RenameProject(ctx, p.ID, title); err != nil {
+		s.Log.Debug("name ephemeral workspace", "project", p.ID, "err", err)
+	}
 }
 
 // handleDestroyEphemeral throws a workspace away: its sessions are ended the
