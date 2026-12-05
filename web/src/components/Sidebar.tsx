@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   Clock,
   GripVertical,
+  Hourglass,
   ListOrdered,
   PanelLeft,
   Pause,
@@ -15,7 +16,6 @@ import {
   PinOff,
   Plus,
   RotateCcw,
-  Sparkles,
   Terminal as TerminalIcon,
   Trash2,
   X,
@@ -416,7 +416,7 @@ export function Sidebar(props: SidebarProps) {
           data-testid="add-ephemeral"
           className="vp-control"
         >
-          <Sparkles size={15} />
+          <Hourglass size={15} />
         </button>
         <button
           type="button"
