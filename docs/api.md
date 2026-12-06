@@ -298,13 +298,15 @@ row flagged `ephemeral`. Starting an agent in it is the ordinary
 ends every session in it, removes the directory and the row — the one route in
 the panel that deletes a directory on purpose — and refuses a project that is
 not flagged ephemeral. Ephemeral workspaces are never archived by the idle
-rule and take no part in reorder or pinning. `PUT /api/settings/ephemeral-idle`
-takes `{"hours": 0|6|12|24|48|72}`; past the set number of untouched hours a
-workspace is disposed of by the hourly sweep — sessions ended, directory
-removed, one `ephemeral.destroyed` row that says so. 0 is off; unset is 24.
-Ending a workspace's last agent session (`DELETE /api/sessions/{id}`, or the
-Resources page's end-project) disposes of it the same way, scratch terminals
-included. `POST /api/ephemeral/{id}/keep` takes `{"name": "..."}` (optional;
+rule and take no part in reorder or pinning. Ending a workspace's last agent
+session (`DELETE /api/sessions/{id}`, or the Resources page's end-project)
+deletes nothing: the scratch terminals beside it end, and its
+`lastActiveAt` is set, which starts the clock. `PUT /api/settings/ephemeral-idle`
+takes `{"hours": 0|1|6|12|24|48|72|168}`, how long an ended workspace is kept;
+past it the hourly sweep removes the directory and the row, with one
+`ephemeral.destroyed` row that says so. A workspace with an agent still running
+in it is never swept. 0 keeps ended workspaces until deleted; unset is 24.
+`POST /api/ephemeral/{id}/keep` takes `{"name": "..."}` (optional;
 the first agent session's title otherwise) and makes the workspace an ordinary
 project: the flag goes, the directory stays where it is, and no rule above
 applies to it again. 409 for a project that is not ephemeral.

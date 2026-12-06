@@ -1294,32 +1294,55 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
     await guard(() => api.deleteProject(p.id))
   }
 
+  // The same confirm for a temporary session as for any other: ending one
+  // deletes nothing. Its directory stays for the kept hours, drawn as an
+  // ended row in the sidebar (markEnded in ephemeral.go).
   const killSession = async (s: Session) => {
-    // The last agent in a temporary workspace takes the directory with it
-    // (disposeIfEmpty on the server), so this confirm is the one that has to
-    // say so -- and say where the way to keep the files is.
-    const ws = state.projects.find((p) => p.id === s.projectId)
-    const lastTemp =
-      ws?.ephemeral === true && !mainSessions.some((o) => o.projectId === ws.id && o.id !== s.id)
-    const yes = await askConfirm(
-      lastTemp
-        ? {
-            title: t('temp.endTitle', { name: labelOf(s) }),
-            body: t('temp.endBody', { path: ws.path }),
-            confirm: t('temp.end'),
-            cancel: t('ask.cancel'),
-            destructive: true,
-          }
-        : {
-            title: t('ask.killTitle', { name: labelOf(s) }),
-            body: t('ask.killBody'),
-            confirm: t('ask.kill'),
-            cancel: t('ask.cancel'),
-            destructive: true,
-          },
-    )
+    const yes = await askConfirm({
+      title: t('ask.killTitle', { name: labelOf(s) }),
+      body: t('ask.killBody'),
+      confirm: t('ask.kill'),
+      cancel: t('ask.cancel'),
+      destructive: true,
+    })
     if (!yes) return
     void guard(() => api.deleteSession(s.id))
+  }
+
+  // How long an ended temporary session is kept, for the rows that say when
+  // they go. Read again whenever the settings dialog closes, which is the one
+  // place it changes.
+  const [tempKeepHours, setTempKeepHours] = useState<number | null>(null)
+  useEffect(() => {
+    if (settingsAt !== null) return
+    let live = true
+    api
+      .settings()
+      .then((cfg) => live && setTempKeepHours(cfg.ephemeralIdleHours))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [settingsAt])
+
+  const keepTemp = (p: Project) =>
+    void guard(async () => {
+      const kept = await api.keepEphemeral(p.id)
+      showToast({ kind: 'success', key: 'temp.kept', params: { name: kept.name } })
+    })
+
+  // The one delete in the temporary flow, so the one confirm: it names the
+  // directory, because that is what goes.
+  const deleteTemp = async (p: Project) => {
+    const yes = await askConfirm({
+      title: t('temp.deleteTitle', { name: projectLabel({ ...p, ephemeral: false }) }),
+      body: t('temp.deleteBody', { path: p.path }),
+      confirm: t('temp.delete'),
+      cancel: t('ask.cancel'),
+      destructive: true,
+    })
+    if (!yes) return
+    void guard(() => api.disposeEphemeral(p.id))
   }
 
   // No confirmation: unlike killing, restarting a dead session destroys
@@ -1564,6 +1587,16 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
             // The drawer covers the screen a phone's picker opens on.
             if (narrow) setDrawerOpen(false)
           }}
+          tempKeepHours={tempKeepHours}
+          onReopenTemp={(p) => {
+            // The ordinary picker for that workspace: a session started in
+            // it is an ordinary session, and the workspace is running again.
+            setLaunchTemp(false)
+            setLaunchFor(p)
+            if (narrow) setDrawerOpen(false)
+          }}
+          onKeepTemp={keepTemp}
+          onDeleteTemp={(p) => void deleteTemp(p)}
           onAddProject={addProject}
           onNewSession={newSession}
           onRenameProject={(p, name) => void guard(() => api.patchProject(p.id, { name }))}
@@ -1618,7 +1651,9 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
           aria-label={t('app.closeProjects')}
           onClick={() => setDrawerOpen(false)}
           data-testid="drawer-scrim"
-          className="vp-scrim-in absolute inset-0 z-10 bg-black/30"
+          // Above the terminal's own z-20 controls (the take-control pill),
+          // which otherwise drew on top of the drawer and its scrim on a phone.
+          className="vp-scrim-in absolute inset-0 z-[25] bg-black/30"
         />
       )}
 
@@ -1765,12 +1800,8 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
           <TempBar
             project={currentProject}
             narrow={narrow}
-            onKeep={() =>
-              void guard(async () => {
-                const kept = await api.keepEphemeral(currentProject.id)
-                showToast({ kind: 'success', key: 'temp.kept', params: { name: kept.name } })
-              })
-            }
+            keepHours={tempKeepHours}
+            onKeep={() => keepTemp(currentProject)}
           />
         )}
 

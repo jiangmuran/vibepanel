@@ -414,7 +414,7 @@ func (s *Server) handleResourceEndProject(w http.ResponseWriter, r *http.Request
 	}
 	s.audit(ctx, "resources.project_end", who, s.clientIP(r), fmt.Sprintf("%s: %d", p.Name, ended))
 	if failed == nil {
-		s.disposeIfEmpty(ctx, p.ID, who, s.clientIP(r))
+		s.markEnded(ctx, p.ID)
 	}
 	if ended > 0 {
 		s.notifyState()

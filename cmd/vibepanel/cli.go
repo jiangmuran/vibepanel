@@ -435,7 +435,7 @@ func sessionViaAPI(ctx context.Context, sub string, rest []string) (handled bool
 		}
 		if ephemeral {
 			fmt.Printf("created temporary session %s (tmux %s) in %s\n", s.ID, s.TmuxName, p.Path)
-			fmt.Printf("the directory is deleted when the session ends (vibepanel session kill %s)\n", s.ID)
+			fmt.Println("after the session ends the directory is kept for the hours set (settings ephemeral-idle), then deleted")
 		} else {
 			fmt.Printf("created session %s (tmux %s) in %s\n", s.ID, s.TmuxName, p.Path)
 		}
@@ -1019,9 +1019,9 @@ func cmdSettings(args []string) error {
 			return err
 		}
 		if hours == 0 {
-			fmt.Println("throwaway workspaces stay until thrown away by hand")
+			fmt.Println("ended temporary sessions are kept until deleted by hand")
 		} else {
-			fmt.Printf("throwaway workspaces idle for %d hour(s) are thrown away, directory and all\n", hours)
+			fmt.Printf("an ended temporary session's directory is deleted %d hour(s) after it ended\n", hours)
 		}
 		return nil
 	case "timezone":

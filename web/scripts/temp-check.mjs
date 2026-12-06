@@ -7,8 +7,10 @@
 // says what temporary means and has nothing to tick; that a picker opened
 // from a project has no switch either; that the session lands in one group at
 // the top and its workspace is never drawn as a project; that the bar above
-// the terminal names the rule; that ending the last session says the
-// directory goes and then it does; that "keep" turns it into a project; the
+// the terminal names the rule; that ending the last session keeps the
+// directory and draws an ended row saying when it goes, that the row opens
+// it again in the same directory and deletes it now behind a confirm naming
+// the directory; that "keep" turns it into a project; the
 // pasted-files setting; and all of it on a phone in both themes and both
 // languages. The directory is asked of the filesystem, not of the panel.
 import { chromium } from 'playwright'
@@ -136,8 +138,8 @@ async function startTemp(page, area) {
     note('FAIL', area, 'the temporary picker does not say what temporary means')
   } else {
     // Read from the server's setting, not assumed: the default is a day.
-    await page.waitForFunction(() => /24/.test(document.querySelector('[data-testid="temp-explain"]')?.textContent ?? ''), null, { timeout: 3000 })
-      .catch(() => note('FAIL', area, `the explanation does not name the 24-hour rule: ${JSON.stringify(explain.innerText())}`))
+    await page.waitForFunction(() => /a day|1 天/.test(document.querySelector('[data-testid="temp-explain"]')?.textContent ?? ''), null, { timeout: 3000 })
+      .catch(async () => note('FAIL', area, `the explanation does not say a day: ${JSON.stringify(await explain.innerText())}`))
   }
   if ((await picker.locator('input[type="checkbox"]').count()) !== 0) {
     note('FAIL', area, 'the temporary picker still has something to tick')
@@ -232,8 +234,8 @@ try {
     const bar = page.locator('[data-testid="temp-bar"]')
     if (!(await bar.isVisible().catch(() => false))) {
       note('FAIL', area, 'no bar above the temporary session')
-    } else if (!/24/.test(await bar.innerText())) {
-      note('FAIL', area, `the bar does not name the idle rule: ${JSON.stringify(await bar.innerText())}`)
+    } else if (!/a day|1 天/.test(await bar.innerText())) {
+      note('FAIL', area, `the bar does not say how long it is kept: ${JSON.stringify(await bar.innerText())}`)
     }
     // The workspace's row name is a timestamp nobody chose; nothing on
     // screen may call it that.
@@ -241,20 +243,63 @@ try {
     if (stamp) note('FAIL', area, `the workspace's internal name is on screen: ${stamp[0]}`)
     await page.screenshot({ path: join(SHOTS, `${area}-session.png`) })
 
-    // ── End it: the confirm says the directory goes, then it does ──────────
+    // ── End it: nothing is deleted, the row says when it will be ─────────
+    const projectId = (await json('/api/state')).sessions.find((x) => x.id === sid)?.projectId
     const row = page.locator(`[data-testid="temp-group"] [data-session-id="${sid}"]`)
     await row.hover()
     await row.locator('[data-testid="kill-session"]').click()
+    await page.locator('[data-testid="confirm-yes"]').waitFor({ timeout: 3000 })
+    await page.locator('[data-testid="confirm-yes"]').click()
+    await sleep(1200)
+    if (workspaces().length !== wsBefore + 1) note('FAIL', area, 'ending the last session removed the directory')
+    const endedRow = page.locator(`[data-testid="temp-ended"][data-project-id="${projectId}"]`)
+    if (!(await endedRow.isVisible().catch(() => false))) {
+      note('FAIL', area, 'no ended row for the workspace whose session ended')
+    } else {
+      const when = await endedRow.locator('[data-testid="temp-ended-when"]').innerText()
+      if (!/24/.test(when)) note('FAIL', area, `the ended row does not say it goes in 24 hours: ${JSON.stringify(when)}`)
+      await fitsWidth(page, '[data-testid="temp-group"]', area)
+    }
+    await page.screenshot({ path: join(SHOTS, `${area}-ended.png`) })
+
+    // ── Open it again: the ordinary picker, a session in the same directory ─
+    await endedRow.locator('[data-testid="temp-reopen"]').click()
+    const again = page.locator('[data-testid="launch-picker"]')
+    await again.waitFor({ timeout: 5000 })
+    if (await page.locator('[data-testid="temp-explain"]').isVisible().catch(() => false)) {
+      note('FAIL', area, 'opening an ended session again explains a fresh directory')
+    }
+    const seen = new Set((await json('/api/state')).sessions.map((x) => x.id))
+    await again.locator('[data-testid="launch-option"]').first().click()
+    let reopened = null
+    for (let i = 0; i < 40 && !reopened; i++) {
+      await sleep(250)
+      reopened = (await json('/api/state')).sessions.find((x) => !seen.has(x.id) && !x.scratch) ?? null
+    }
+    if (!reopened || reopened.projectId !== projectId) {
+      note('FAIL', area, `opening it again did not start in the same workspace: ${JSON.stringify(reopened)}`)
+    } else {
+      await sleep(600)
+      if (await endedRow.isVisible().catch(() => false)) note('FAIL', area, 'the ended row is still drawn beside its new session')
+      if ((await groupEl.locator(`[data-session-id="${reopened.id}"]`).count()) !== 1) {
+        note('FAIL', area, 'the reopened session is not in the temporary group')
+      }
+      await api(`/api/sessions/${reopened.id}`, { method: 'DELETE' })
+      await sleep(1000)
+    }
+
+    // ── Delete it now: the one confirm, naming the directory ─────────────
+    await endedRow.locator('[data-testid="temp-delete"]').click()
     const body = page.locator('[data-testid="confirm-body"]')
     await body.waitFor({ timeout: 3000 })
     await sleep(400)
     if (!(await body.innerText()).includes(ROOT)) {
-      note('FAIL', area, `ending the last temporary session does not name the directory: ${JSON.stringify(await body.innerText())}`)
+      note('FAIL', area, `deleting does not name the directory: ${JSON.stringify(await body.innerText())}`)
     }
-    await page.screenshot({ path: join(SHOTS, `${area}-end-confirm.png`) })
+    await page.screenshot({ path: join(SHOTS, `${area}-delete-confirm.png`) })
     await page.locator('[data-testid="confirm-yes"]').click()
     await sleep(1200)
-    if (workspaces().length !== wsBefore) note('FAIL', area, 'the directory survived its last session')
+    if (workspaces().length !== wsBefore) note('FAIL', area, 'the directory survived delete now')
     if (await groupEl.isVisible().catch(() => false)) note('FAIL', area, 'the empty temporary group is still drawn')
 
     // ── Keep one ───────────────────────────────────────────────────────────
@@ -328,7 +373,19 @@ try {
     await sleep(500)
     await fitsWidth(p, '[data-testid="temp-group"]', area)
     await p.screenshot({ path: join(SHOTS, `${area}-drawer.png`) })
+    // Ended, on a phone: the row and its three buttons fit the drawer.
+    const pid = (await json('/api/state')).sessions.find((x) => x.id === sid)?.projectId
     await api(`/api/sessions/${sid}`, { method: 'DELETE' })
+    await sleep(1000)
+    const ended = p.locator(`[data-testid="temp-ended"][data-project-id="${pid}"]`)
+    if (!(await ended.isVisible().catch(() => false))) note('FAIL', area, 'no ended row in the drawer')
+    else {
+      await fitsWidth(p, '[data-testid="temp-group"]', area)
+      const del = await ended.locator('[data-testid="temp-delete"]').boundingBox()
+      if (!del || del.height < 40) note('FAIL', area, `the delete button is ${del?.height}px tall on a phone`)
+    }
+    await p.screenshot({ path: join(SHOTS, `${area}-drawer-ended.png`) })
+    await api(`/api/ephemeral/${pid}`, { method: 'DELETE' })
     await phone.close()
   }
   // The two kept ones stay -- keeping is the point -- and nothing else does.

@@ -21,10 +21,11 @@ import (
 // started in it through the ordinary session routes, and nothing a person
 // has to remember to clean up. To the person it is a temporary *session* --
 // the sidebar draws its sessions under one fixed group and never the
-// workspace as a project -- and its lifetime is its sessions': ending the
-// last one removes the directory (disposeIfEmpty), forgetting it does after
-// the idle hours (on by default), and "keep" is the way out for an
-// experiment that turned into work. The workspace is a project with a flag rather than a new kind
+// workspace as a project. Ending the last session ends the workspace
+// (markEnded) but deletes nothing: the directory is kept for the set hours
+// (a day by default) and then removed by the sweep, and until then the
+// sidebar shows it with three ways out -- start an agent in it again, keep
+// it as a project, or delete it now. The workspace is a project with a flag rather than a new kind
 // of thing -- sessions, notes, the chat bridge and the terminal all work on
 // it unchanged -- and the flag's whole job is what differs: the sidebar
 // groups these apart, the idle rule and the reorder game leave them alone,
@@ -216,19 +217,20 @@ func (s *Server) nameWorkspaceFromSession(ctx context.Context, projectID, title 
 	}
 }
 
-// disposeIfEmpty throws a workspace away once its last agent session has
-// ended -- "I'm done with this" is closing the session, not a second trip to
-// a trash can. Scratch terminals do not hold it open: they are the shells
-// beside the agent, invisible in the sidebar, and a workspace kept alive by
-// a shell nobody can see is the forgotten directory again. The confirm on
-// the close button says the directory goes.
+// markEnded records that a temporary workspace's last agent session has
+// ended, and nothing else. The directory stays: it is kept for the set hours
+// and the sweep (ephemeralExpiredOnce) removes it after that, counting from
+// now -- last_active_at is the clock the sweep reads.
 //
-// Called after a session was ended through the panel; a project that is not
-// a throwaway, or still has an agent, is left alone. Errors are logged, not
+// The first version deleted the directory right here, which made closing a
+// session the one click in the panel that destroyed files, behind a confirm
+// that was the only thing between a person and their afternoon's work. Ended
+// now means "you are done with the agent", and the files wait for a day in
+// case you were not done with them.
+//
+// Called after a session was ended through the panel. Errors are logged, not
 // returned: the session the caller asked to end has ended.
-func (s *Server) disposeIfEmpty(ctx context.Context, projectID, who, ip string) {
-	s.ephemeralMu.Lock()
-	defer s.ephemeralMu.Unlock()
+func (s *Server) markEnded(ctx context.Context, projectID string) {
 	p, err := s.DB.GetProject(ctx, projectID)
 	if err != nil || !p.Ephemeral {
 		return
@@ -239,12 +241,23 @@ func (s *Server) disposeIfEmpty(ctx context.Context, projectID, who, ip string) 
 		return
 	}
 	for _, r := range rest {
-		if !r.Scratch {
+		if !r.Scratch && !r.Exited {
 			return
 		}
 	}
-	if err := s.disposeEphemeralLocked(ctx, p.ID, who, ip, "last session ended"); err != nil {
-		s.Log.Warn("ephemeral: dispose after last session", "project", p.ID, "err", err)
+	// The shells beside the agent go with it, as they would have gone with
+	// the directory: invisible in the sidebar, one left running for the kept
+	// day would be a process nobody can see. Starting an agent in the
+	// workspace again gives it new ones.
+	for _, r := range rest {
+		if r.Scratch {
+			if err := s.tearDownSession(ctx, r.ID, r.TmuxName); err != nil {
+				s.Log.Warn("ephemeral: end scratch shell", "session", r.ID, "err", err)
+			}
+		}
+	}
+	if err := s.DB.TouchProject(ctx, p.ID); err != nil {
+		s.Log.Warn("ephemeral: mark ended", "project", p.ID, "err", err)
 	}
 }
 
@@ -347,25 +360,24 @@ func (s *Server) handleDestroyEphemeral(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ephemeralIdleKey is the sweep's setting; 0 means the sweep is off.
+// ephemeralIdleKey is how many hours an ended temporary workspace is kept
+// before the sweep deletes it; 0 keeps it until deleted by hand. The key's
+// name is from when it counted idle hours of running workspaces too.
 //
-// On by default, at a day. It shipped off, on the reasoning that a directory
-// disappearing overnight is something a person should have chosen -- and the
-// person had chosen it, by pressing the button that says temporary. Off
-// meant every forgotten experiment stayed forever, which is the clutter the
-// feature exists to remove. What makes a day safe rather than surprising is
-// that the session says so (the bar above the terminal names the rule), that
-// any output, state change, note or todo restarts the clock, and that "keep"
-// takes a workspace out of the rule entirely.
+// A day by default. What makes that safe rather than surprising is that the
+// sidebar shows every ended workspace with the time it goes, beside "delete
+// now" and "keep as project", and that a running agent is never swept.
 const (
 	ephemeralIdleKey     = "ephemeral.idle_hours"
 	ephemeralIdleDefault = "24"
 )
 
-// ephemeralIdleChoices are the offered values, fixed for the reason
+// ephemeralIdleChoices are the accepted values, fixed for the reason
 // archiveIdleChoices is: a setting that can delete directories should not be
-// able to do something surprising by a typo.
-var ephemeralIdleChoices = []int{0, 6, 12, 24, 48, 72}
+// able to do something surprising by a typo. The settings page offers
+// 1, 24, 168 and 0; 6, 12, 48 and 72 were the choices before and stay valid
+// so nobody's setting is reset by an upgrade.
+var ephemeralIdleChoices = []int{0, 1, 6, 12, 24, 48, 72, 168}
 
 func (s *Server) ephemeralIdleHours(ctx context.Context) int {
 	raw, _ := s.DB.GetSetting(ctx, ephemeralIdleKey, ephemeralIdleDefault)
@@ -393,7 +405,7 @@ func (s *Server) handlePutEphemeralIdle(w http.ResponseWriter, r *http.Request) 
 		allowed = allowed || req.Hours == c
 	}
 	if !allowed {
-		writeErr(w, http.StatusBadRequest, "hours must be one of 0, 6, 12, 24, 48, 72")
+		writeErr(w, http.StatusBadRequest, "hours must be one of 0, 1, 6, 12, 24, 48, 72, 168")
 		return
 	}
 	if err := s.DB.SetSetting(r.Context(), ephemeralIdleKey, strconv.Itoa(req.Hours)); err != nil {
@@ -406,84 +418,38 @@ func (s *Server) handlePutEphemeralIdle(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]int{"hours": req.Hours})
 }
 
-// ephemeralEmptyGrace is how long a workspace may exist with no agent
-// session before the sweep takes it: the CLI makes the workspace and then
-// starts in it, two requests apart.
-const ephemeralEmptyGrace = 10 * time.Minute
-
-// ephemeralEmptyOnce disposes of temporary workspaces with no agent session.
-// Whatever the idle setting says: "off keeps them until you end them", and
-// one with nothing in it has been ended. Returns how many.
-func (s *Server) ephemeralEmptyOnce(ctx context.Context, now time.Time) int {
-	empty, err := s.DB.EmptyEphemeralProjects(ctx, now.Add(-ephemeralEmptyGrace).Unix())
-	if err != nil {
-		return 0
-	}
-	n := 0
-	for _, p := range empty {
-		dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		s.disposeIfEmptyNow(dctx, p.ID, &n)
-		cancel()
-	}
-	if n > 0 {
-		s.notifyState()
-	}
-	return n
-}
-
-// disposeIfEmptyNow is disposeIfEmpty for the sweep: the same recheck under
-// the lock, counting what it removed.
-func (s *Server) disposeIfEmptyNow(ctx context.Context, projectID string, n *int) {
-	s.ephemeralMu.Lock()
-	defer s.ephemeralMu.Unlock()
-	rest, err := s.DB.ListProjectSessions(ctx, projectID)
-	if err != nil {
-		return
-	}
-	for _, r := range rest {
-		if !r.Scratch {
-			return
-		}
-	}
-	if err := s.disposeEphemeralLocked(ctx, projectID, "", "", "empty"); err == nil {
-		*n++
-	} else if ctx.Err() == nil && !errors.Is(err, errNotEphemeral) && !errors.Is(err, store.ErrNotFound) {
-		s.Log.Warn("dispose empty workspace", "project", projectID, "err", err)
-	}
-}
-
-// ephemeralIdleOnce disposes of the throwaway workspaces nothing has touched
-// for the set number of hours. Returns how many it threw away.
-func (s *Server) ephemeralIdleOnce(ctx context.Context, now time.Time) int {
+// ephemeralExpiredOnce deletes the ended temporary workspaces nothing has
+// touched for the kept hours. Returns how many.
+func (s *Server) ephemeralExpiredOnce(ctx context.Context, now time.Time) int {
 	hours := s.ephemeralIdleHours(ctx)
 	if hours <= 0 {
 		return 0
 	}
 	cutoff := now.Add(-time.Duration(hours) * time.Hour).Unix()
-	idle, err := s.DB.IdleEphemeralProjects(ctx, cutoff)
+	expired, err := s.DB.ExpiredEphemeralProjects(ctx, cutoff)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("idle ephemeral workspaces", "err", err)
+			s.Log.Warn("expired ephemeral workspaces", "err", err)
 		}
 		return 0
 	}
 	n := 0
-	for _, p := range idle {
+	for _, p := range expired {
 		dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		err := func() error {
 			s.ephemeralMu.Lock()
 			defer s.ephemeralMu.Unlock()
-			// The verdict, not the candidate list's: see EphemeralStillIdle.
-			still, err := s.DB.EphemeralStillIdle(dctx, p.ID, cutoff)
+			// The verdict, not the candidate list's: see EphemeralStillExpired.
+			still, err := s.DB.EphemeralStillExpired(dctx, p.ID, cutoff)
 			if err != nil || !still {
 				return err
 			}
-			return s.disposeEphemeralLocked(dctx, p.ID, "", "", "idle "+strconv.Itoa(hours)+"h")
+			return s.disposeEphemeralLocked(dctx, p.ID, "", "", "kept "+strconv.Itoa(hours)+"h after it ended")
 		}()
 		cancel()
 		if err != nil {
 			if ctx.Err() == nil {
-				s.Log.Warn("dispose idle workspace", "project", p.ID, "err", err)
+				s.Log.Warn("dispose expired workspace", "project", p.ID, "err", err)
 			}
 			continue
 		}

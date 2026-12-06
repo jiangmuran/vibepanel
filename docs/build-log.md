@@ -29548,3 +29548,41 @@ total size is now checked before anything is read (`MAX_UPLOAD_BYTES`, the
 same number as the server's `maxUploadBytes`), and an over-limit drop says so
 without reading or sending. A file that is gone reads as size 0, so the check
 never hides the unreadable case.
+
+## 2026-12-06 — Ending a temporary session no longer deletes anything
+
+「别删除了 在24小时后删除 可以手动彻底删除/保留」. The first redo made
+closing the last session of a temporary workspace delete its directory,
+behind a confirm that named the path. That made the most common click in the
+panel -- ending a session -- the one that destroyed files, and the confirm was
+the only thing between a person and an afternoon's work in that directory.
+
+Now ending the last agent session *ends* the workspace and deletes nothing
+(`markEnded`): its scratch shells end with it, and `last_active_at` is set,
+which is the clock. The sidebar keeps it in the temporary group as an ended
+row -- the last session's title, 「已结束 · 24 小时后删除」 -- with three
+buttons: open again (the ordinary picker for that workspace; the new session
+runs in the same directory), keep as project, and delete now, which is the one
+confirm left and names the directory. The setting is how long an ended
+workspace is kept: an hour, a day (default), a week, or until deleted; the old
+6/12/48/72 values stay accepted so nobody's setting is reset.
+
+The sweep's rule changed with it, and is now one sentence: an ended workspace
+goes once nothing has touched it for the kept hours. **A running agent is never
+swept** -- the old idle rule killed agents that had been quiet for a day, which
+is not what "temporary" told anybody. Not running means no session with
+`exited = 0 AND scratch = 0`: a scratch shell does not hold a workspace open,
+and neither does an agent whose process exited and whose row nobody closed.
+The separate empty-workspace sweep is gone; an empty workspace is an ended one
+and is drawn as such.
+
+Mutation-tested: dropping the running-agent clause, counting an exited agent
+or a scratch shell as running, not touching the clock at the end, not ending
+the scratch shells, letting an exited agent hold the end open, and dropping
+the sweep's recheck each turn a test red. temp-check walks end → ended row →
+open again → end → delete now, on desktop in both themes and on a phone,
+where the ended row's buttons are measured at the 44px floor.
+
+Found on the way: on a phone the terminal's take-control pill (z-20) drew
+over the drawer and its scrim (z-20 and z-10, earlier in the DOM). The drawer
+is z-30 and its scrim z-[25] now.

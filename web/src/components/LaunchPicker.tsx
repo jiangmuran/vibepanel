@@ -6,6 +6,7 @@ import { envCount, profileLabel } from './profiles'
 import { joinArgv } from '../shell'
 import { safeText } from './text'
 import { api } from '../protocol/api'
+import { keptSpan } from './tempTime'
 import { t, useLang } from '../i18n'
 
 /**
@@ -101,9 +102,8 @@ export function LaunchPicker({
           <div data-testid="temp-explain" className="shrink-0 border-b border-hairline px-4 py-2.5 text-vp-sm leading-relaxed text-ink-2">
             <p>{t('temp.pickWhere')}</p>
             <p>
-              {t('temp.pickGone')}
               {idleHours !== null &&
-                (idleHours > 0 ? t('temp.pickIdle', { n: idleHours }) : t('temp.pickIdleOff'))}
+                (idleHours > 0 ? t('temp.pickGone', { span: keptSpan(idleHours) }) : t('temp.pickGoneOff'))}
             </p>
             <p>{t('temp.pickKeep')}</p>
           </div>

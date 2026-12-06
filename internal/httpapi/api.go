@@ -2189,13 +2189,9 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreErr(w, err)
 		return
 	}
-	// A temporary session's workspace goes with its last agent: closing it is
-	// how a person says they are done (ephemeral.go).
-	who := ""
-	if u, ok := currentUserFrom(r); ok {
-		who = u.Username
-	}
-	s.disposeIfEmpty(opCtx, rec.ProjectID, who, s.clientIP(r))
+	// A temporary session's workspace starts its kept hours when its last
+	// agent ends; nothing is deleted here (ephemeral.go, markEnded).
+	s.markEnded(opCtx, rec.ProjectID)
 	s.notifyState()
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -2488,8 +2484,7 @@ func (s *Server) Poll(ctx context.Context) {
 			return
 		case <-idle.C:
 			s.archiveIdleOnce(ctx, time.Now())
-			s.ephemeralIdleOnce(ctx, time.Now())
-			s.ephemeralEmptyOnce(ctx, time.Now())
+			s.ephemeralExpiredOnce(ctx, time.Now())
 			s.pastedPruneOnce(ctx, time.Now())
 		case <-archive.C:
 			// Here rather than in a goroutine of its own, for the same reason

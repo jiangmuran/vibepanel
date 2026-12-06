@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { isEnter } from './enter'
 import { Menu } from './Menu'
 import { DisconnectedBar } from './Disconnected'
@@ -17,6 +17,8 @@ import {
   RotateCcw,
   Terminal as TerminalIcon,
   FlaskConical,
+  FolderPlus,
+  Trash2,
   X,
 } from 'lucide-react'
 
@@ -29,6 +31,7 @@ import { ProjectMark } from './ProjectMark'
 import { EXIT_VANISHED } from '../protocol/wire'
 import { t, useLang } from '../i18n'
 import { safeText } from './text'
+import { goesIn } from './tempTime'
 
 export interface SidebarProps {
   projects: Project[]
@@ -67,6 +70,17 @@ export interface SidebarProps {
   onAddProject: () => void
   /** Opens the picker for a temporary session: an agent in a fresh directory. */
   onNewEphemeral: () => void
+  /**
+   * How long an ended temporary session is kept, in hours (0: until deleted),
+   * null until the setting has been read. The ended rows say when they go.
+   */
+  tempKeepHours: number | null
+  /** Starts an agent again in an ended temporary session's directory. */
+  onReopenTemp: (project: Project) => void
+  /** Makes an ended temporary session an ordinary project. */
+  onKeepTemp: (project: Project) => void
+  /** Deletes an ended temporary session and its directory now. */
+  onDeleteTemp: (project: Project) => void
   /**
    * Opens the launch picker for this project rather than creating a session.
    *
@@ -212,6 +226,34 @@ export function Sidebar(props: SidebarProps) {
         .flatMap((p) => (byProjectOf(sessions).get(p.id) ?? []).map((sess) => ({ s: sess, p }))),
     [projects, sessions],
   )
+  // Temporary sessions that have ended: the workspace is still there, kept
+  // for the set hours, and has no session left to draw it. Each gets a row
+  // of its own in the same group, saying when it goes, with the three ways
+  // out -- start an agent in it again, keep it, delete it now. Most recently
+  // ended first.
+  const ended = useMemo(() => {
+    const live = byProjectOf(sessions)
+    return projects
+      .filter((p) => p.ephemeral && !live.has(p.id))
+      .sort((a, b) => b.lastActiveAt - a.lastActiveAt)
+  }, [projects, sessions])
+  // The clock the ended rows count down against, a minute at a time and only
+  // while there is one: "23 hours" read off a render from yesterday would be
+  // the one number on the row that is wrong.
+  const [now, setNow] = useState(() => Date.now())
+  const counting = ended.length > 0
+  useEffect(() => {
+    if (!counting) return
+    // At once as well: the first ended row can appear long after this
+    // component mounted, and the state still holds that moment.
+    const tick = () => setNow(Date.now())
+    const first = window.setTimeout(tick, 0)
+    const id = window.setInterval(tick, 60_000)
+    return () => {
+      window.clearTimeout(first)
+      window.clearInterval(id)
+    }
+  }, [counting])
 
   // Which session's name is being edited, when the pencil rather than a
   // double click or a long press opened it. Double click and long press work
@@ -243,7 +285,7 @@ export function Sidebar(props: SidebarProps) {
             <PanelLeft size={15} />
           </button>
         </div>
-        {temps.length > 0 && (() => {
+        {(temps.length > 0 || ended.length > 0) && (() => {
           const list = temps.map((x) => x.s)
           const state = summarise(list)
           const active = list.some((x) => x.id === props.selected)
@@ -252,7 +294,7 @@ export function Sidebar(props: SidebarProps) {
               type="button"
               data-testid="rail-temp"
               onClick={props.onToggle}
-              title={`${t('temp.group')} — ${list.length}`}
+              title={`${t('temp.group')} — ${list.length + ended.length}`}
               className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-vp transition-colors duration-200 ease-vp ${
                 active ? 'bg-surface-2 text-ink' : 'text-ink-2 hover:bg-surface-2'
               }`}
@@ -403,8 +445,64 @@ export function Sidebar(props: SidebarProps) {
   const rowControls = (isSelected: boolean) => !(overlay || props.touch) || isSelected
 
   const shell = overlay
-    ? 'vp-drawer-in absolute inset-y-0 left-0 z-20 w-72 border-r border-hairline-strong shadow-2xl vp-solid'
+    ? 'vp-drawer-in absolute inset-y-0 left-0 z-30 w-72 border-r border-hairline-strong shadow-2xl vp-solid'
     : 'w-64 shrink-0 border-r border-hairline vp-blur'
+
+  // An ended temporary session: its name, that it has ended and when its
+  // directory goes, and three buttons. Always drawn, on a phone too -- unlike
+  // a session row's pin and kill these are the row's whole point, and an
+  // ended row has nothing to select first.
+  const renderEnded = (p: Project) => {
+    const when = props.tempKeepHours === null ? null : goesIn(p.lastActiveAt, props.tempKeepHours, now)
+    return (
+      <div
+        key={p.id}
+        data-testid="temp-ended"
+        data-project-id={p.id}
+        className={`flex items-center gap-1.5 rounded-md ${pack.row} text-ink-2`}
+      >
+        <div className="min-w-0 flex-1">
+          <div className={`${rank.row} truncate`} title={p.path}>
+            {safeText(projectLabel({ ...p, ephemeral: false }))}
+          </div>
+          <div className="truncate text-vp-xs text-ink-3" data-testid="temp-ended-when">
+            {t('temp.ended')}
+            {props.tempKeepHours !== null && <>{' · '}{when ?? t('temp.stays')}</>}
+          </div>
+        </div>
+        <button
+          type="button"
+          data-testid="temp-reopen"
+          onClick={() => props.onReopenTemp(p)}
+          title={t('temp.reopenHint')}
+          aria-label={t('temp.reopen')}
+          className="vp-control shrink-0"
+        >
+          <RotateCcw size={14} />
+        </button>
+        <button
+          type="button"
+          data-testid="temp-keep-ended"
+          onClick={() => props.onKeepTemp(p)}
+          title={t('temp.keepHint')}
+          aria-label={t('temp.keep')}
+          className="vp-control shrink-0"
+        >
+          <FolderPlus size={14} />
+        </button>
+        <button
+          type="button"
+          data-testid="temp-delete"
+          onClick={() => props.onDeleteTemp(p)}
+          title={t('temp.deleteNow')}
+          aria-label={t('temp.deleteNow')}
+          className="vp-control shrink-0 hover:text-danger-ink"
+        >
+          <Trash2 size={14} />
+        </button>
+      </div>
+    )
+  }
 
   // One session's row, the same whether it sits under a project or in the
   // temporary group: a temporary session is an ordinary session in every way
@@ -653,7 +751,7 @@ export function Sidebar(props: SidebarProps) {
         data-disconnected={props.disconnected === true}
         className={`flex-1 overflow-y-auto px-2 pt-2 pb-3 ${props.disconnected ? 'vp-disconnected' : ''}`}
       >
-        {named.length === 0 && temps.length === 0 && (
+        {named.length === 0 && temps.length === 0 && ended.length === 0 && (
           <p data-testid="sidebar-empty" className="px-2 py-6 text-vp-base leading-relaxed text-ink-2">
             {/* Not the fresh-install line when everything is only archived:
                 "add a project to get started" over five archived projects and
@@ -661,13 +759,16 @@ export function Sidebar(props: SidebarProps) {
             {props.archived.length > 0 ? t('archive.allArchived') : t('app.noProjects')}
           </p>
         )}
-        {temps.length > 0 && (
+        {(temps.length > 0 || ended.length > 0) && (
           <section data-testid="temp-group" className={pack.section}>
             <div className={`flex items-center gap-1.5 text-ink-2 ${pack.header}`}>
               <FlaskConical size={12} aria-hidden="true" className="shrink-0" />
               <span className={`${rank.group} min-w-0 flex-1 truncate font-semibold`}>{t('temp.group')}</span>
             </div>
-            <div className={pack.kids}>{temps.map(({ s, p }) => renderRow(s, p))}</div>
+            <div className={pack.kids}>
+              {temps.map(({ s, p }) => renderRow(s, p))}
+              {ended.map((p) => renderEnded(p))}
+            </div>
           </section>
         )}
         {named.map((p, index) => (

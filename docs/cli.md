@@ -82,7 +82,7 @@ scripts.
 | `token ls\|create <name>\|revoke <id\|name>` | API tokens; `create` prints the token once |
 | `audit [-n 50]` | the activity log, oldest first |
 | `settings archive-idle <days>` | archive a project idle that long; 0 never |
-| `settings ephemeral-idle <hours>` | throw away an untouched workspace after this long; 0 never |
+| `settings ephemeral-idle <hours>` | how long an ended temporary session's directory is kept (1, 6, 12, 24, 48, 72 or 168); 0 until deleted |
 | `settings timezone <zone>` | |
 | `settings share-origin <origin\|clear\|check <origin>\|setup <origin>>` | dedicated `scheme://host[:port]` origin for share links, `clear` for the panel's address, `check` live DNS/TLS reachability (an `https://` domain name only), or `setup` for one-click HTTPS, which saves the origin only once the check passes. Setting one prints the command that undoes it; the panel refuses a name it knows as its own |
 | `settings share-password <status\|set\|apply-all\|clear>` | manage the panel-wide shared share-link password (`set` reads from hidden prompt or stdin; no `--password` flag; `apply-all` protects existing public links) |

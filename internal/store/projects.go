@@ -294,54 +294,48 @@ func (d *DB) IdleProjects(ctx context.Context, cutoff int64) ([]Project, error) 
 		ORDER BY p.created_at`, cutoff)
 }
 
-// ephemeralIdle is the sweep's predicate, ?1 the cutoff and ?2 the waiting
-// state. The archive rule's touch conditions, plus one of its own: an agent
-// that is alive and waiting on the person is never swept, however long it
-// has waited. It stopped to ask something; deleting its directory is not an
-// answer. (The state is a parameter, not a literal: internal/session is the
-// one definition of the enum, red line 3.)
-const ephemeralIdle = `p.ephemeral = 1
+// ephemeralExpired is the sweep's predicate, ?1 the cutoff. A temporary
+// workspace is deleted only once it has *ended* -- no agent session still
+// running in it -- and then only after nothing has touched it for the kept
+// hours: the archive rule's touch conditions, and last_active_at, which
+// ending the last session sets (TouchProject), so the clock starts at the end.
+//
+// A running agent is never swept, however long it has been quiet. The first
+// version swept those too, and "this was killed while I was away" is not
+// what temporary was meant to mean: the person is told the directory is
+// kept for a day after the session ends, and that is the whole rule. A
+// scratch shell does not count as running -- it is the terminal beside the
+// agent and goes with the workspace -- and an agent whose process has exited
+// is not running either, so a forgotten dead session still runs out.
+const ephemeralExpired = `p.ephemeral = 1
 		  AND p.last_active_at < ?1
 		  AND p.created_at < ?1
 		  AND ` + idleTouch + `
 		  AND NOT EXISTS (
 		      SELECT 1 FROM sessions s
-		      WHERE s.project_id = p.id AND s.exited = 0 AND s.state = ?2)`
+		      WHERE s.project_id = p.id AND s.exited = 0 AND s.scratch = 0)`
 
-// IdleEphemeralProjects returns the temporary workspaces the sweep may
-// dispose of. A candidate list: EphemeralStillIdle is the verdict, asked at
+// ExpiredEphemeralProjects returns the temporary workspaces the sweep may
+// delete. A candidate list: EphemeralStillExpired is the verdict, asked at
 // the moment of disposal.
-func (d *DB) IdleEphemeralProjects(ctx context.Context, cutoff int64) ([]Project, error) {
+func (d *DB) ExpiredEphemeralProjects(ctx context.Context, cutoff int64) ([]Project, error) {
 	return d.queryProjects(ctx, `
 		SELECT `+projectColumns+` FROM projects p
-		WHERE `+ephemeralIdle+`
-		ORDER BY p.created_at`, cutoff, string(session.StateWaiting))
+		WHERE `+ephemeralExpired+`
+		ORDER BY p.created_at`, cutoff)
 }
 
-// EphemeralStillIdle re-asks the sweep's question about one workspace. The
-// list was read before a sweep that can spend thirty seconds per workspace;
-// a session that printed in between, or a keep, takes it off the list.
-func (d *DB) EphemeralStillIdle(ctx context.Context, id string, cutoff int64) (bool, error) {
+// EphemeralStillExpired re-asks the sweep's question about one workspace.
+// The list was read before a sweep that can spend thirty seconds per
+// workspace; a session started in it in between, or a keep, takes it off.
+func (d *DB) EphemeralStillExpired(ctx context.Context, id string, cutoff int64) (bool, error) {
 	var n int
-	err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM projects p WHERE p.id = ?3 AND `+ephemeralIdle,
-		cutoff, string(session.StateWaiting), id).Scan(&n)
+	err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM projects p WHERE p.id = ?2 AND `+ephemeralExpired,
+		cutoff, id).Scan(&n)
 	if err != nil {
-		return false, fmt.Errorf("store: ephemeral still idle: %w", err)
+		return false, fmt.Errorf("store: ephemeral still expired: %w", err)
 	}
 	return n > 0, nil
-}
-
-// EmptyEphemeralProjects returns temporary workspaces with no agent session,
-// made before cutoff. Nothing draws one -- the sidebar shows a workspace
-// through its sessions -- so one left empty (a start that failed and whose
-// cleanup failed too, an end-all that stopped halfway) is a directory nobody
-// can reach. The cutoff is the grace for the CLI's create-then-start.
-func (d *DB) EmptyEphemeralProjects(ctx context.Context, cutoff int64) ([]Project, error) {
-	return d.queryProjects(ctx, `
-		SELECT `+projectColumns+` FROM projects p
-		WHERE p.ephemeral = 1 AND p.created_at < ?1
-		  AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.project_id = p.id AND s.scratch = 0)
-		ORDER BY p.created_at`, cutoff)
 }
 
 // ProjectsSharingPath returns the other projects whose directory is path,

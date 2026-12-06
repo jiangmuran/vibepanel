@@ -2,17 +2,21 @@ import { useEffect, useState } from 'react'
 
 import { api } from '../../protocol/api'
 import { t } from '../../i18n'
+import { keptSpan } from '../tempTime'
 import { Section } from './parts'
 
-/** The values the server accepts; see ephemeralIdleChoices in ephemeral.go. */
-const CHOICES = [0, 6, 12, 24, 48, 72] as const
+/**
+ * The values offered. The server accepts a few more (ephemeralIdleChoices in
+ * ephemeral.go), the choices before this list; one of those stays on screen
+ * while it is the setting, so the page never shows nothing selected.
+ */
+const CHOICES = [1, 24, 168, 0] as const
 
 /**
- * When a temporary session nobody ended cleans itself up.
+ * How long an ended temporary session is kept before its directory goes.
  *
- * A day by default (ephemeral.go says why it is not off). Radios for the
- * reason ArchiveSettings gives -- six values, the whole set fits, and a
- * select is a click more.
+ * A day by default. Radios for the reason ArchiveSettings gives -- four
+ * values, the whole set fits, and a select is a click more.
  */
 export function EphemeralSettings() {
   const [hours, setHours] = useState<number | null>(null)
@@ -41,7 +45,7 @@ export function EphemeralSettings() {
       <p className="mb-2 text-vp-base leading-relaxed text-ink-2">{t('ephemeral.idleHint')}</p>
       <fieldset>
         <div className="flex flex-wrap gap-x-4 gap-y-1">
-          {CHOICES.map((n) => (
+          {(hours !== null && !(CHOICES as readonly number[]).includes(hours) ? [hours, ...CHOICES] : CHOICES).map((n) => (
             <label key={n} className="flex items-center gap-1.5 text-vp-base text-ink">
               <input
                 type="radio"
@@ -51,7 +55,7 @@ export function EphemeralSettings() {
                 onChange={() => save(n)}
                 data-testid={`ephemeral-idle-${n}`}
               />
-              <span>{n === 0 ? t('archive.idleOff') : t('ephemeral.idleHours', { n })}</span>
+              <span>{n === 0 ? t('temp.stays') : keptSpan(n)}</span>
             </label>
           ))}
         </div>

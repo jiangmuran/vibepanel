@@ -1,13 +1,13 @@
-import { useEffect, useState } from 'react'
 import { FlaskConical } from 'lucide-react'
 
 import type { Project } from '../protocol/wire'
-import { api } from '../protocol/api'
 import { t, useLang } from '../i18n'
+import { keptSpan } from './tempTime'
 
 /**
  * The line above a temporary session's terminal: that it is temporary, where
- * its directory is, when that directory goes, and the one way to keep it.
+ * its directory is, how long it is kept after the session ends, and the one
+ * way to keep it for good.
  *
  * A bar rather than a toast at start, because the question "will this be
  * deleted?" comes up while working in it, not in the two seconds after the
@@ -18,25 +18,16 @@ import { t, useLang } from '../i18n'
 export function TempBar({
   project,
   narrow,
+  keepHours,
   onKeep,
 }: {
   project: Project
   narrow: boolean
+  /** ephemeral.idle_hours: 0 keeps it until deleted, null not read yet. */
+  keepHours: number | null
   onKeep: () => void
 }) {
   useLang()
-  const [idleHours, setIdleHours] = useState<number | null>(null)
-
-  useEffect(() => {
-    let live = true
-    api
-      .settings()
-      .then((s) => live && setIdleHours(s.ephemeralIdleHours))
-      .catch(() => {})
-    return () => {
-      live = false
-    }
-  }, [project.id])
 
   return (
     <div
@@ -47,8 +38,8 @@ export function TempBar({
       <span className="min-w-0 flex-1 truncate">
         <span className="font-medium text-ink">{t('temp.group')}</span>
         {' · '}
-        {t('temp.barEnd')}
-        {idleHours !== null && idleHours > 0 && <>{' · '}{t('temp.barIdle', { n: idleHours })}</>}
+        {keepHours !== null &&
+          (keepHours > 0 ? t('temp.barEnd', { span: keptSpan(keepHours) }) : t('temp.barEndOff'))}
         {!narrow && (
           <>
             {' · '}
