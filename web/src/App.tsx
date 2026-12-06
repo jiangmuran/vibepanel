@@ -9,7 +9,7 @@ import {
   Settings as SettingsIcon,
 } from 'lucide-react'
 
-import { api, SERVER_FILES, UnauthorizedError } from './protocol/api'
+import { api, errorText, SERVER_FILES, UnauthorizedError } from './protocol/api'
 import { PanelSocket } from './protocol/socket'
 import type { SocketStatus } from './protocol/socket'
 import type {
@@ -1045,7 +1045,7 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
         onSignOut()
         return
       }
-      setError(e instanceof Error ? e.message : String(e))
+      setError(errorText(e))
     }
   }
 

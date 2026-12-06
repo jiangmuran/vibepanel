@@ -232,9 +232,13 @@ export function Sidebar(props: SidebarProps) {
   // out -- start an agent in it again, keep it, delete it now. Most recently
   // ended first.
   const ended = useMemo(() => {
-    const live = byProjectOf(sessions)
+    // Ended means no agent still running, not no row: an agent that exited
+    // on its own keeps its row (the scrollback, a restart), and the workspace
+    // is counting down all the same. Without the countdown that one was
+    // deleted with nothing on screen saying it would be.
+    const running = byProjectOf(sessions.filter((s) => !s.exited))
     return projects
-      .filter((p) => p.ephemeral && !live.has(p.id))
+      .filter((p) => p.ephemeral && !running.has(p.id))
       .sort((a, b) => b.lastActiveAt - a.lastActiveAt)
   }, [projects, sessions])
   // The clock the ended rows count down against, a minute at a time and only

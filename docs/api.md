@@ -301,7 +301,8 @@ not flagged ephemeral. Ephemeral workspaces are never archived by the idle
 rule and take no part in reorder or pinning. Ending a workspace's last agent
 session (`DELETE /api/sessions/{id}`, or the Resources page's end-project)
 deletes nothing: the scratch terminals beside it end, and its
-`lastActiveAt` is set, which starts the clock. `PUT /api/settings/ephemeral-idle`
+`lastActiveAt` is set, which starts the clock; so does an agent that exits or
+is gone on its own. `PUT /api/settings/ephemeral-idle`
 takes `{"hours": 0|1|6|12|24|48|72|168}`, how long an ended workspace is kept;
 past it the hourly sweep removes the directory and the row, with one
 `ephemeral.destroyed` row that says so. A workspace with an agent still running
@@ -310,6 +311,11 @@ in it is never swept. 0 keeps ended workspaces until deleted; unset is 24.
 the first agent session's title otherwise) and makes the workspace an ordinary
 project: the flag goes, the directory stays where it is, and no rule above
 applies to it again. 409 for a project that is not ephemeral.
+A workspace whose directory's parent is no longer one of the panel's roots
+(the default, or a directory carrying its marker) is never deleted: the sweep
+and `DELETE` both make it an ordinary project instead, with an
+`ephemeral.kept` row, and `DELETE` answers 409 with code
+`ephemeral_outside_root`.
 
 `reorder` takes `{"ids": [...]}` in the order you want and switches the panel to
 manual ordering.
@@ -910,8 +916,10 @@ and `problem`, why the setting was skipped. `PUT /api/settings/storage/{kind}`,
 default) and answers with the same view. A directory is taken over only when
 it is missing, empty, or already the panel's -- it gets a `.vibepanel-root`
 marker, and both places delete in theirs -- and is refused otherwise with code
-`storage_not_ours`; one overlapping the other kind, or a `temp` inside the data
-directory, is `storage_overlap`. A setting whose directory has lost its marker
+`storage_not_ours`; one overlapping the other kind or any project's directory
+(either way round), or a `temp` inside the data directory, is
+`storage_overlap`. The pasted sweep asks about projects again before it
+removes anything, and skips a directory that overlaps one. A setting whose directory has lost its marker
 (a disk not mounted) falls back to the default. Nothing already there moves.
 One `storage.changed` audit row.
 

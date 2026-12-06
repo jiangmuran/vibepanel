@@ -102,6 +102,26 @@ func (s *Server) handleCreateEphemeral(w http.ResponseWriter, r *http.Request) {
 // ephemeral root, so it is not ours to remove.
 var errEphemeralOutsideRoot = errors.New("outside the ephemeral root")
 
+// codeEphemeralOutsideRoot is the refusal's code, for the screen's words.
+const codeEphemeralOutsideRoot = "ephemeral_outside_root"
+
+// keepOutsideRoot turns a temporary workspace the panel may not delete into
+// an ordinary project. That happens when the root it was made in stops being
+// the panel's: the marker removed by hand, or --ephemeral-root changed. The
+// refusal is right, and on its own it was a dead end -- a row the sweep
+// tried and logged every hour, a delete that answered 409, and a sidebar
+// counting down to a deletion that would never come. As a project it says
+// what it is: a directory somebody has to deal with. Nothing is deleted.
+func (s *Server) keepOutsideRoot(ctx context.Context, p store.Project, who, ip string) {
+	if err := s.DB.KeepEphemeralProject(ctx, p.ID, ""); err != nil {
+		if ctx.Err() == nil {
+			s.Log.Warn("keep workspace outside the root", "project", p.ID, "err", err)
+		}
+		return
+	}
+	s.audit(ctx, "ephemeral.kept", who, ip, p.Name+": its directory is outside the panel's temporary locations, kept as a project")
+}
+
 // disposeEphemeral is what throwing away means: its sessions are ended the
 // way every end works, then the row goes, then the directory -- only a
 // directory under the ephemeral root that no other project points at -- and
@@ -247,6 +267,22 @@ func (s *Server) nameWorkspaceFromSession(ctx context.Context, projectID, title 
 //
 // Called after a session was ended through the panel. Errors are logged, not
 // returned: the session the caller asked to end has ended.
+// endedOnItsOwn is markEnded for an agent nobody ended through the panel:
+// it exited, or its process was gone after a reboot. Without it the kept
+// hours counted from the workspace's last output, so an agent that had been
+// quiet for a day and then exited was swept at the next hourly pass, never
+// having shown a countdown. Off the poller's goroutine, because ending the
+// shells beside it is tmux work.
+func (s *Server) endedOnItsOwn(projectID string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		s.ephemeralMu.Lock()
+		defer s.ephemeralMu.Unlock()
+		s.markEnded(ctx, projectID)
+	}()
+}
+
 func (s *Server) markEnded(ctx context.Context, projectID string) {
 	p, err := s.DB.GetProject(ctx, projectID)
 	if err != nil || !p.Ephemeral {
@@ -367,7 +403,10 @@ func (s *Server) handleDestroyEphemeral(w http.ResponseWriter, r *http.Request) 
 		if errors.Is(err, errEphemeralOutsideRoot) {
 			s.audit(opCtx, "ephemeral.destroyed", who, s.clientIP(r),
 				"refused: "+p.Name+"'s directory is outside the ephemeral root")
-			writeErr(w, http.StatusConflict, "that workspace's directory is outside the ephemeral root; remove it by hand")
+			s.keepOutsideRoot(opCtx, p, who, s.clientIP(r))
+			s.notifyState()
+			writeErrCode(w, http.StatusConflict, codeEphemeralOutsideRoot,
+				"that workspace's directory is outside the panel's temporary locations; it is kept as a project, remove the directory by hand")
 			return
 		}
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -451,6 +490,7 @@ func (s *Server) ephemeralExpiredOnce(ctx context.Context, now time.Time) int {
 		return 0
 	}
 	n := 0
+	changed := false
 	for _, p := range expired {
 		dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		err := func() error {
@@ -461,7 +501,17 @@ func (s *Server) ephemeralExpiredOnce(ctx context.Context, now time.Time) int {
 			if err != nil || !still {
 				return err
 			}
-			return s.disposeEphemeralLocked(dctx, p.ID, "", "", "kept "+strconv.Itoa(hours)+"h after it ended")
+			err = s.disposeEphemeralLocked(dctx, p.ID, "", "", "kept "+strconv.Itoa(hours)+"h after it ended")
+			if errors.Is(err, errEphemeralOutsideRoot) {
+				s.keepOutsideRoot(dctx, p, "", "")
+				changed = true
+				return nil
+			}
+			if err == nil {
+				changed = true
+				n++
+			}
+			return err
 		}()
 		cancel()
 		if err != nil {
@@ -470,9 +520,8 @@ func (s *Server) ephemeralExpiredOnce(ctx context.Context, now time.Time) int {
 			}
 			continue
 		}
-		n++
 	}
-	if n > 0 {
+	if changed {
 		s.notifyState()
 	}
 	return n

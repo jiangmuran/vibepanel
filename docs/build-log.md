@@ -29678,3 +29678,38 @@ mount name), 64 cores on two sockets with one pinned at a 4% total, 128 cores
 on one, and one disk with eight cores, which must look as before -- at two
 widths, both themes and languages. It also asks the real server's list for
 the data directory and the project it made. Mutation-tested on both sides.
+
+### Review of the three, and what it changed
+
+An independent read of the diff found no way to delete what is not the
+panel's through the routes it traced, and five things worth fixing:
+
+- **A storage location could be a project.** An empty, freshly added project
+  directory passes "missing or empty", and the pasted sweep would then remove
+  its week-old top-level files -- `go.mod`, `README`. A location now may not be
+  a project's directory, inside one or around one, and the sweep asks again
+  before removing anything, for a project added there later.
+- **A dead network mount could stall the panel.** The hourly file sweeps ran
+  on the main loop beside tmux polling, and a stat in a mount whose server is
+  gone does not return. They run on a goroutine of their own now, one at a
+  time; the storage page waits two seconds per statfs and shows the place
+  without its disk past that.
+- **A workspace outside the roots was a dead end.** Remove the marker by
+  hand, or change `--ephemeral-root`, and the delete was rightly refused --
+  every hour by the sweep, with a 409 from the button, and a countdown on the
+  row that would never arrive. Such a workspace becomes an ordinary project
+  instead: nothing deleted, and it says what it is.
+- **An agent that ended on its own did not always start the clock.** A state
+  change touches the project, so most exits did; an agent long since done
+  whose process was then gone (a reboot) did not, and was swept at the next
+  pass. The poller starts the clock on an exit and on a vanished process,
+  and the sidebar shows the countdown when no agent is running rather than
+  when no session row is left.
+- **A chat disk alarm could lose its recovery.** Before the disk list is
+  first read, the data disk is known by the data directory's path; after, by
+  its mount point. Keyed by mount, an alarm firing across that switch never
+  said it recovered. The data disk's alarm is keyed by its role, and a disk
+  that stops being listed is forgotten silently.
+
+Each has a test that fails with its guard removed. The two timeouts do not:
+a statfs that hangs needs a mount that hangs.

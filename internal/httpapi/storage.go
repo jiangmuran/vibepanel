@@ -178,10 +178,33 @@ func (s *Server) ensureRoot(ctx context.Context, kind string, perm os.FileMode) 
 
 // withFS fills in the disk a root is on.
 func withFS(root StorageRoot) StorageRoot {
-	if fs, ok := sysmon.FilesystemOf(root.Dir); ok {
-		root.FS = &fs
-	}
+	root.FS = fsOf(root.Dir)
 	return root
+}
+
+// fsOfBudget is how long the settings page waits for one statfs. A location
+// on a network mount whose server has gone away blocks in statfs, and the
+// page is where somebody goes to move it off that mount: it has to open.
+const fsOfBudget = 2 * time.Second
+
+// fsOf is sysmon.FilesystemOf with a deadline; nil past it, and the page
+// shows the place without its disk. A call stuck in the kernel cannot be
+// cancelled, so its goroutine is left to finish when the mount answers.
+func fsOf(path string) *sysmon.Filesystem {
+	done := make(chan *sysmon.Filesystem, 1)
+	go func() {
+		if fs, ok := sysmon.FilesystemOf(path); ok {
+			done <- &fs
+			return
+		}
+		done <- nil
+	}()
+	select {
+	case fs := <-done:
+		return fs
+	case <-time.After(fsOfBudget):
+		return nil
+	}
 }
 
 // StorageView is the settings page's section: every place the panel writes.
@@ -205,15 +228,11 @@ type StorageView struct {
 func (s *Server) storageView(ctx context.Context) StorageView {
 	var v StorageView
 	v.Data.Dir = s.Cfg.DataDir
-	if fs, ok := sysmon.FilesystemOf(s.Cfg.DataDir); ok {
-		v.Data.FS = &fs
-	}
+	v.Data.FS = fsOf(s.Cfg.DataDir)
 	v.Temp = withFS(s.storageRoot(ctx, "temp"))
 	v.Pasted = withFS(s.storageRoot(ctx, "pasted"))
 	v.Pages.PagesRoot = s.pagesRoot(ctx)
-	if fs, ok := sysmon.FilesystemOf(v.Pages.Dir); ok {
-		v.Pages.FS = &fs
-	}
+	v.Pages.FS = fsOf(v.Pages.Dir)
 	return v
 }
 
@@ -288,7 +307,41 @@ func (s *Server) storageConflict(ctx context.Context, kind, dir string) string {
 			return "that directory is already used for " + other
 		}
 	}
+	if p, ok := s.projectOverlapping(ctx, dir); ok {
+		return "that directory overlaps the project " + p
+	}
 	return ""
+}
+
+// projectOverlapping names a project whose directory is dir, is inside it
+// or contains it. An empty project directory passes takeOver's "missing or
+// empty" test, and the pasted sweep then removes every week-old top-level
+// file in it: the project's go.mod and README. Archived projects count; a
+// temporary workspace does not, being the panel's own and under the temp
+// root already.
+func (s *Server) projectOverlapping(ctx context.Context, dir string) (string, bool) {
+	projects, err := s.DB.ListAllProjects(ctx)
+	if err != nil {
+		// Unknown is not "no overlap": the callers are about to take a
+		// directory over or delete files in it.
+		return "(the project list could not be read)", true
+	}
+	cands := []string{filepath.Clean(dir)}
+	if real, err := filepath.EvalSymlinks(dir); err == nil && real != cands[0] {
+		cands = append(cands, real)
+	}
+	for _, p := range projects {
+		if p.Ephemeral {
+			continue
+		}
+		pp := filepath.Clean(p.Path)
+		for _, d := range cands {
+			if within(d, pp) || within(pp, d) {
+				return p.Name, true
+			}
+		}
+	}
+	return "", false
 }
 
 // within says whether path is dir or inside it, lexically.

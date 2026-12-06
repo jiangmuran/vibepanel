@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -179,5 +180,44 @@ func TestThePastedSweepFollowsTheMove(t *testing.T) {
 	code, body := doJSON(t, ts, http.MethodGet, "/api/settings/storage", "")
 	if code != http.StatusOK || json.Unmarshal(body, &view) != nil || view.Data.Dir != srv.Cfg.DataDir || view.Pasted.Dir != moved {
 		t.Fatalf("storage view = %d: %s", code, body)
+	}
+}
+
+// A storage location may not be a project's directory, inside one or around
+// one. An empty project passes "missing or empty", and the pasted sweep then
+// removed its week-old top-level files. Asked at the sweep too, for a
+// project added at that directory afterwards.
+func TestAStorageLocationIsNeverAProject(t *testing.T) {
+	ts, srv := newTestServer(t)
+	ctx := context.Background()
+	proj := filepath.Join(t.TempDir(), "newproj")
+	if err := os.Mkdir(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := doJSON(t, ts, http.MethodPost, "/api/projects", fmt.Sprintf(`{"path":%q,"name":"newproj"}`, proj)); code != http.StatusCreated {
+		t.Fatalf("project = %d: %s", code, body)
+	}
+	for _, dir := range []string{proj, filepath.Join(proj, "pasted"), filepath.Dir(proj)} {
+		code, body := doJSON(t, ts, http.MethodPut, "/api/settings/storage/pasted", fmt.Sprintf(`{"dir":%q}`, dir))
+		if code != http.StatusBadRequest || !strings.Contains(string(body), codeStorageOverlap) {
+			t.Fatalf("%s = %d: %s", dir, code, body)
+		}
+	}
+
+	// Chosen first, the project added there later: the sweep leaves it.
+	later := filepath.Join(t.TempDir(), "pasted")
+	if code, body := doJSON(t, ts, http.MethodPut, "/api/settings/storage/pasted", fmt.Sprintf(`{"dir":%q}`, later)); code != http.StatusOK {
+		t.Fatalf("move = %d: %s", code, body)
+	}
+	if code, body := doJSON(t, ts, http.MethodPost, "/api/projects", fmt.Sprintf(`{"path":%q,"name":"later"}`, later)); code != http.StatusCreated {
+		t.Fatalf("project = %d: %s", code, body)
+	}
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	gomod := filepath.Join(later, "go.mod")
+	_ = os.WriteFile(gomod, []byte("module x"), 0o600)
+	_ = os.Chtimes(gomod, old, old)
+	srv.pastedPruneOnce(ctx, time.Now())
+	if _, err := os.Stat(gomod); err != nil {
+		t.Fatal("the pasted sweep deleted a project's file")
 	}
 }

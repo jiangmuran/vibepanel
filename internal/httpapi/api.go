@@ -273,7 +273,14 @@ type Server struct {
 	// fate -- dispose, keep, a session started in one, the sweeps -- so each
 	// sees the row as it is rather than as it was. ephemeral.go.
 	ephemeralMu sync.Mutex
-	outputSeen  map[string]time.Time
+	// fileSweeping is set while the hourly file sweeps run. They run off the
+	// main loop, because they touch the owner's chosen directories and a
+	// directory on a network mount that has gone away blocks in stat; on the
+	// loop that would stop the tmux polling with it. One at a time: an hour
+	// later the previous one may still be stuck, and a second would stick
+	// beside it.
+	fileSweeping atomic.Bool
+	outputSeen   map[string]time.Time
 
 	// archivedOutput remembers the last_output_at each session had when its
 	// scrollback was last captured, so a session that has printed nothing since
@@ -2484,8 +2491,13 @@ func (s *Server) Poll(ctx context.Context) {
 			return
 		case <-idle.C:
 			s.archiveIdleOnce(ctx, time.Now())
-			s.ephemeralExpiredOnce(ctx, time.Now())
-			s.pastedPruneOnce(ctx, time.Now())
+			if s.fileSweeping.CompareAndSwap(false, true) {
+				go func() {
+					defer s.fileSweeping.Store(false)
+					s.ephemeralExpiredOnce(ctx, time.Now())
+					s.pastedPruneOnce(ctx, time.Now())
+				}()
+			}
 		case <-archive.C:
 			// Here rather than in a goroutine of its own, for the same reason
 			// the audit trim is: this loop already exists to do periodic work
@@ -2561,6 +2573,9 @@ func (s *Server) markVanished(ctx context.Context, row store.Session) error {
 		return err
 	}
 	s.pluginEventRaised(pluginEvent{Name: "session.gone", SessionID: row.ID, ProjectID: row.ProjectID})
+	if !row.Exited && !row.Scratch {
+		s.endedOnItsOwn(row.ProjectID)
+	}
 	if row.State == session.StateDone {
 		return nil
 	}
@@ -2725,6 +2740,8 @@ func (s *Server) pollOnce(ctx context.Context) error {
 		if info.Dead != row.Exited || (info.Dead && info.ExitStatus() != row.ExitStatus) {
 			if err := s.DB.SetSessionExit(ctx, row.ID, info.Dead, info.ExitStatus()); err != nil {
 				fail(row, "exit", err)
+			} else if info.Dead && !row.Exited && !row.Scratch {
+				s.endedOnItsOwn(row.ProjectID)
 			}
 		}
 		// A Codex with no hook reporting: what its own rollout file says. Here,

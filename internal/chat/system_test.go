@@ -235,3 +235,46 @@ func TestEachDiskAlertsOnItsOwn(t *testing.T) {
 		}
 	}
 }
+
+// The data directory's disk keeps its alarm across the first read of the
+// disk list, when its name changes from the data directory's path to its
+// mount point. Keyed by mount, the alarm firing before was orphaned and
+// never said it recovered. And a disk that stops being listed is forgotten,
+// so it coming back full is news again.
+func TestADiskAlarmSurvivesTheFirstReadAndForgetsAGoneDisk(t *testing.T) {
+	r := newRig(t, Capabilities{Proactive: true})
+	r.peer("me", store.PeerPaired, store.ModeNormal)
+	cpu := 5.0
+	sample := sysmon.Sample{
+		CPUReadable: true, CPUPercent: &cpu, Cores: 8, MemTotal: 16 * gib, MemAvailable: 12 * gib,
+		DiskTotal: 500 * gib, DiskFree: 5 * gib, DiskPath: "/data",
+	}
+	r.b.SetMonitor(func(context.Context) (sysmon.Sample, map[string]sysmon.Usage) { return sample, nil })
+	r.b.checkAlerts(r.ctx)
+	if got := alertsSent(r); len(got) != 1 || !strings.Contains(got[0], "/data") {
+		t.Fatalf("before the list: %q", got)
+	}
+	sample.DiskFree = 400 * gib
+	sample.Disks = []sysmon.Disk{{Filesystem: sysmon.Filesystem{Mount: "/", Total: 500 * gib, Free: 400 * gib}, Roles: []string{"data"}}}
+	r.b.checkAlerts(r.ctx)
+	if got := alertsSent(r); len(got) != 2 || !strings.Contains(got[1], "机器恢复：磁盘 /") {
+		t.Fatalf("after the list: %q", got)
+	}
+
+	full := sysmon.Disk{Filesystem: sysmon.Filesystem{Mount: "/mnt/usb", Total: 100 * gib, Free: 1 * gib}, Projects: 1}
+	sample.Disks = append(sample.Disks, full)
+	r.b.checkAlerts(r.ctx)
+	sample.Disks = sample.Disks[:1]
+	r.b.checkAlerts(r.ctx)
+	sample.Disks = append(sample.Disks, full)
+	r.b.checkAlerts(r.ctx)
+	n := 0
+	for _, a := range alertsSent(r) {
+		if strings.Contains(a, "/mnt/usb") {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatalf("a disk that went and came back full alerted %d times, want 2: %q", n, alertsSent(r))
+	}
+}

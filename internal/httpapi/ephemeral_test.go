@@ -637,3 +637,100 @@ func TestAnExitedAgentDoesNotHoldTheWorkspaceOpen(t *testing.T) {
 		t.Fatal("an exited agent kept the workspace from ending")
 	}
 }
+
+// An agent that ends by itself starts the kept hours, as one ended through
+// the panel does. A state change already touches the project, so the case
+// this is for is the one without one: an agent long since done whose process
+// is then gone (a reboot). Its clock was its last activity, so it was swept
+// at the next pass without ever showing a countdown.
+func TestAnAgentThatEndsOnItsOwnStartsTheClock(t *testing.T) {
+	ts, srv := newTestServer(t)
+	srv.Cfg.EphemeralDir = t.TempDir()
+	ctx := context.Background()
+	p := newWorkspace(t, ts)
+	sess := startIn(t, ts, p.ID, "finished", false)
+	if err := srv.pollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", config.Config{DataDir: srv.Cfg.DataDir}.DBPath()+"?_txlock=immediate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE sessions SET state = 'done' WHERE id = ?`, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	ageProject(t, srv, p.ID)
+	if err := srv.Tmux.Kill(ctx, sess.TmuxName); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.pollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got, err := srv.DB.GetProject(ctx, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if time.Since(time.Unix(got.LastActiveAt, 0)) < time.Minute {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the agent was gone and the workspace's kept hours did not start")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := srv.ephemeralExpiredOnce(ctx, time.Now()); n != 0 {
+		t.Fatalf("a workspace whose agent just ended was swept (%d)", n)
+	}
+}
+
+// A workspace in a directory that is no longer one of the panel's roots --
+// the marker removed by hand, the root flag changed -- is not deleted, and
+// does not stay a temporary workspace counting down to a deletion that
+// cannot happen: it becomes an ordinary project, by the sweep or the button.
+func TestAWorkspaceOutsideTheRootsBecomesAProject(t *testing.T) {
+	ts, srv := newTestServer(t)
+	srv.Cfg.EphemeralDir = t.TempDir()
+	ctx := context.Background()
+	stray := t.TempDir()
+	mk := func(id string) store.Project {
+		dir := filepath.Join(stray, "vp-"+id)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "work.txt"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p, err := srv.DB.CreateEphemeralProject(ctx, id, id, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	swept := mk("1111222233334444")
+	ageProject(t, srv, swept.ID)
+	if n := srv.ephemeralExpiredOnce(ctx, time.Now()); n != 0 {
+		t.Fatalf("the sweep reported %d deleted", n)
+	}
+	got, err := srv.DB.GetProject(ctx, swept.ID)
+	if err != nil || got.Ephemeral {
+		t.Fatalf("after the sweep: %+v %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(swept.Path, "work.txt")); err != nil {
+		t.Fatal("the sweep deleted a directory outside the roots")
+	}
+
+	pressed := mk("5555666677778888")
+	code, body := doJSON(t, ts, http.MethodDelete, "/api/ephemeral/"+pressed.ID, "")
+	if code != http.StatusConflict || !strings.Contains(string(body), codeEphemeralOutsideRoot) {
+		t.Fatalf("delete = %d: %s", code, body)
+	}
+	if got, err := srv.DB.GetProject(ctx, pressed.ID); err != nil || got.Ephemeral {
+		t.Fatalf("after the refused delete: %+v %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(pressed.Path, "work.txt")); err != nil {
+		t.Fatal("the button deleted a directory outside the roots")
+	}
+}

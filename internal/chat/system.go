@@ -221,12 +221,15 @@ func (b *Bridge) checkAlerts(ctx context.Context) {
 	// Every disk the panel has something on, each its own alarm: a project
 	// disk filling up while the data directory's has room was the one this
 	// used to miss.
+	seen := map[string]bool{}
 	for _, d := range disksOf(sample) {
 		if d.Total == 0 {
 			continue
 		}
 		pct := percentUsed(d.Total-d.Free, d.Total)
-		a := get("disk:" + d.Mount)
+		key := diskAlarmKey(d)
+		seen[key] = true
+		a := get(key)
 		switch {
 		case !a.firing && pct >= float64(cfg.DiskPercent):
 			a.firing = true
@@ -234,6 +237,16 @@ func (b *Bridge) checkAlerts(ctx context.Context) {
 		case a.firing && pct < float64(cfg.DiskPercent-diskClearBelow):
 			a.firing = false
 			events = append(events, event{kind: "disk", firing: false, pct: pct, where: d.Mount, free: d.Free})
+		}
+	}
+	// A disk the panel no longer has anything on -- a project removed, a
+	// mount gone -- is forgotten without a word. "Recovered" would be a claim
+	// about a disk nobody measured; kept, a firing alarm would wait for a
+	// recovery that never comes, and the disk coming back full would not be
+	// news.
+	for k := range b.alarms {
+		if strings.HasPrefix(k, "disk:") && !seen[k] {
+			delete(b.alarms, k)
 		}
 	}
 	b.mu.Unlock()
@@ -408,6 +421,19 @@ func uptime(seconds int64, lang string) string {
 // disksOf is the sample's disks, or the data directory's alone when the list
 // has not been read yet (the sampler fills it in the background) or the
 // sample came from somewhere that does not fill it.
+// diskAlarmKey names a disk's alarm. The data directory's disk by its role,
+// not its mount: before the list is read the fallback below knows only the
+// data directory's path, and keyed by mount an alarm firing across that
+// first refresh changed key, was orphaned, and never said it recovered.
+func diskAlarmKey(d sysmon.Disk) string {
+	for _, r := range d.Roles {
+		if r == "data" {
+			return "disk:data"
+		}
+	}
+	return "disk:" + d.Mount
+}
+
 func disksOf(s sysmon.Sample) []sysmon.Disk {
 	if len(s.Disks) > 0 {
 		return s.Disks
@@ -415,5 +441,5 @@ func disksOf(s sysmon.Sample) []sysmon.Disk {
 	if s.DiskTotal == 0 {
 		return nil
 	}
-	return []sysmon.Disk{{Filesystem: sysmon.Filesystem{Mount: s.DiskPath, Total: s.DiskTotal, Free: s.DiskFree}}}
+	return []sysmon.Disk{{Filesystem: sysmon.Filesystem{Mount: s.DiskPath, Total: s.DiskTotal, Free: s.DiskFree}, Roles: []string{"data"}}}
 }
