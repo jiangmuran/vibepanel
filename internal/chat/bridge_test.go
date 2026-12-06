@@ -253,6 +253,7 @@ func newRig(t *testing.T, caps Capabilities) *rig {
 	// The store stamps rows with the real clock, and the bridge's rule that a
 	// message must be no older than the state change compares the two, so
 	// the rig's clock is the real one, frozen at the start.
+	pasted := t.TempDir()
 	r := &rig{t: t, ctx: ctx, db: db, ad: ad, term: newTerm(), now: time.Now().Truncate(time.Second)}
 	r.b = New(Deps{
 		DB: db, Term: r.term, Box: box, Now: func() time.Time {
@@ -268,7 +269,7 @@ func newRig(t *testing.T, caps Capabilities) *rig {
 			r.audit = append(r.audit, event+" "+detail)
 			r.amu.Unlock()
 		},
-		PastedDir: t.TempDir(),
+		PastedDir: func() string { return pasted },
 	})
 	r.b.Start(ctx)
 	if err := r.b.WriteChannel(ctx, kind, true, ChannelConfig{Values: map[string]string{}}); err != nil {
@@ -889,7 +890,7 @@ func TestAnInboundPictureLandsNextToTheSessionAsAPath(t *testing.T) {
 	}})
 	r.settleFrom(before)
 	got := r.term.pasted("vp_s1")
-	if len(got) != 1 || !strings.HasSuffix(strings.TrimSpace(got[0]), ".png") || !strings.HasPrefix(got[0], r.b.d.PastedDir) {
+	if len(got) != 1 || !strings.HasSuffix(strings.TrimSpace(got[0]), ".png") || !strings.HasPrefix(got[0], r.b.d.PastedDir()) {
 		t.Fatalf("pasted %q", got)
 	}
 	if len(r.term.pressed("vp_s1")) != 0 {

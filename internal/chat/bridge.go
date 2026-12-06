@@ -70,7 +70,10 @@ type Deps struct {
 	Audit func(ctx context.Context, event, detail string)
 	// PastedDir is where an inbound picture is saved before its path is
 	// typed into a session.
-	PastedDir string
+	//
+	// A function, because the owner can move it in the settings while the
+	// bridge runs (httpapi/storage.go).
+	PastedDir func() string
 	// Usage answers the "usage" command with whatever the panel knows about
 	// today's tokens; nil means only the bridge's own counters are shown.
 	Usage func(ctx context.Context, lang string) string

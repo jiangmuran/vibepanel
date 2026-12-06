@@ -15,7 +15,7 @@
 // languages. The directory is asked of the filesystem, not of the panel.
 import { chromium } from 'playwright'
 import { spawn, execSync } from 'node:child_process'
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -98,7 +98,8 @@ async function api(path, init = {}) {
   return res
 }
 const json = async (path, init) => (await api(path, init)).json()
-const workspaces = () => (existsSync(ROOT) ? readdirSync(ROOT) : [])
+// Not the marker that says the directory is the panel's (storage.go).
+const workspaces = (root = ROOT) => (existsSync(root) ? readdirSync(root).filter((n) => !n.startsWith('.')) : [])
 
 async function signIn(page) {
   await page.goto(BASE, { waitUntil: 'domcontentloaded' })
@@ -336,6 +337,77 @@ try {
     if ((await json('/api/settings')).pasteKeepDays !== 1) note('FAIL', 'paste', 'choosing a day did not reach the server')
     await page.locator('[data-testid="paste-keep-1"]').scrollIntoViewIfNeeded()
     await page.screenshot({ path: join(SHOTS, 'paste-setting.png') })
+    await ctx.close()
+  }
+
+  // ── Where things go: the storage section, and moving temporary sessions ──
+  for (const [w, h, area] of [[1280, 860, 'storage-desktop'], [390, 844, 'storage-phone']]) {
+    const ctx = await browser.newContext({
+      serviceWorkers: 'block',
+      viewport: { width: w, height: h },
+      ...(w < 500 ? { hasTouch: true, isMobile: true, locale: 'zh-CN', colorScheme: 'dark' } : {}),
+    })
+    const page = await ctx.newPage()
+    page.on('pageerror', (e) => pageErrors.push(String(e)))
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+    await page.locator('[data-testid="login-form"]').waitFor({ timeout: 10000 })
+    await page.locator('[data-testid="auth-username"]').fill(USERNAME)
+    await page.locator('[data-testid="auth-password"]').fill(PASSWORD)
+    await page.locator('[data-testid="auth-submit"]').click()
+    await page.locator('[data-testid="settings-open"]').first().waitFor({ timeout: 10000 })
+    await sleep(500)
+    await page.locator('[data-testid="settings-open"]').first().click()
+    await page.locator('[data-testid="settings-group-panel"]').click()
+    const section = page.locator('[data-section="storage"]')
+    await section.waitFor({ timeout: 5000 }).catch(() => {})
+    await section.scrollIntoViewIfNeeded().catch(() => {})
+    // This machine has its fake home and data directory on one disk, so the
+    // disk is said once; the per-row lines are for a machine where they
+    // differ, and the Go tests and the monitor's check cover that shape.
+    const one = page.locator('[data-testid="storage-one-disk"]')
+    const text = await one.innerText().catch(() => '')
+    if (!/GiB|MiB/.test(text)) note('FAIL', area, `the storage section does not say which disk: ${JSON.stringify(text)}`)
+    if ((await page.locator('[data-testid$="-disk"][data-testid^="storage-"]:not([data-testid="storage-one-disk"])').count()) !== 0) {
+      note('FAIL', area, 'one disk is repeated on every row')
+    }
+    await fitsWidth(page, '[data-section="storage"]', area)
+    await sleep(300)
+    await page.screenshot({ path: join(SHOTS, `${area}.png`) })
+
+    if (w >= 500) {
+      // A directory with somebody's files in it is refused, and says so.
+      const busy = join(FAKE_HOME, 'Downloads')
+      mkdirSync(busy, { recursive: true })
+      writeFileSync(join(busy, 'holiday.jpg'), 'x')
+      await page.locator('[data-testid="storage-temp-change"]').click()
+      await page.locator('[data-testid="storage-temp-input"]').fill(busy)
+      await page.locator('[data-testid="storage-temp-save"]').click()
+      const error = page.locator('[data-testid="storage-temp-error"]')
+      await error.waitFor({ timeout: 3000 }).catch(() => {})
+      if (!(await error.isVisible().catch(() => false))) note('FAIL', area, 'a directory with files in it was not refused on screen')
+      if (existsSync(join(busy, '.vibepanel-root'))) note('FAIL', area, 'a refused directory was marked')
+      await page.screenshot({ path: join(SHOTS, `${area}-refused.png`) })
+
+      // A new one is taken over, and the next temporary session is made in it.
+      const moved = join(FAKE_HOME, 'big disk', 'temp')
+      await page.locator('[data-testid="storage-temp-input"]').fill(moved)
+      await page.locator('[data-testid="storage-temp-save"]').click()
+      await sleep(800)
+      const shown = await page.locator('[data-testid="storage-temp-dir"]').innerText().catch(() => '')
+      if (shown !== moved) note('FAIL', area, `the temporary-session row shows ${JSON.stringify(shown)} after the move`)
+      if (!existsSync(join(moved, '.vibepanel-root'))) note('FAIL', area, 'the new directory was not marked as the panel\'s')
+      await page.screenshot({ path: join(SHOTS, `${area}-moved.png`) })
+      await page.keyboard.press('Escape')
+      await sleep(400)
+      const before = workspaces(moved).length
+      const sid = await startTemp(page, `${area}-start`)
+      if (workspaces(moved).length !== before + 1) note('FAIL', area, `no workspace under the moved root: ${workspaces(moved).join(', ')}`)
+      const pid = (await json('/api/state')).sessions.find((x) => x.id === sid)?.projectId
+      await api(`/api/sessions/${sid}`, { method: 'DELETE' })
+      await api(`/api/ephemeral/${pid}`, { method: 'DELETE' })
+      if (workspaces(moved).length !== before) note('FAIL', area, 'delete now left the workspace under the moved root')
+      await api('/api/settings/storage/temp', { method: 'PUT', body: JSON.stringify({ dir: '' }) })
+    }
     await ctx.close()
   }
 

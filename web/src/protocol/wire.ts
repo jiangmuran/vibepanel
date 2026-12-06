@@ -1567,6 +1567,35 @@ export interface SharePagesRoot {
   problem: string
 }
 
+/** A disk, as sysmon.Filesystem sends it. */
+export interface DiskInfo {
+  /** Mount point; the path itself where there is no mount table. */
+  mount: string
+  device: string
+  fsType: string
+  total: number
+  free: number
+}
+
+/** Where one movable kind of thing goes (internal/httpapi/storage.go). */
+export interface StorageRoot {
+  kind: 'temp' | 'pasted'
+  dir: string
+  setting: string
+  default: string
+  source: 'setting' | 'default'
+  problem: string
+  fs: DiskInfo | null
+}
+
+/** GET /api/settings/storage: every place the panel writes. */
+export interface StorageView {
+  data: { dir: string; fs: DiskInfo | null }
+  temp: StorageRoot
+  pasted: StorageRoot
+  pages: SharePagesRoot & { fs: DiskInfo | null }
+}
+
 export interface SharePageCatalogue {
   templates: SharePageTemplate[]
   sections: string[]

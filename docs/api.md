@@ -869,6 +869,8 @@ see looks like.
 ### `POST /api/clipboard`
 ### `PUT /api/settings/paste`
 ### `PUT /api/settings/paste-keep`
+### `GET /api/settings/storage`
+### `PUT /api/settings/storage/{kind}`
 ### `PUT /api/settings/timezone`
 ### `PUT /api/settings/archive`
 ### `GET /api/notes`
@@ -896,6 +898,22 @@ panel's pasted directory older than that are removed by the hourly sweep, one
 `paste.pruned` audit row per sweep that removed anything. 0 keeps them; unset
 is 7. Only regular files directly in the directory; a link or a subdirectory
 is left alone.
+
+`GET /api/settings/storage` is every place the panel writes and the disk each
+is on: `data` (the data directory; a flag, not movable here), `temp`
+(temporary sessions), `pasted` and `pages` (share pages, moved through
+`PUT /api/settings/pages/root`). Each carries `dir`, and `fs` with `mount`,
+`device`, `fsType`, `total` and `free` in bytes, or `null`; `temp` and
+`pasted` also carry `setting`, `default`, `source` (`setting` or `default`)
+and `problem`, why the setting was skipped. `PUT /api/settings/storage/{kind}`,
+`kind` `temp` or `pasted`, takes `{"dir": "..."}` (absolute; `""` for the
+default) and answers with the same view. A directory is taken over only when
+it is missing, empty, or already the panel's -- it gets a `.vibepanel-root`
+marker, and both places delete in theirs -- and is refused otherwise with code
+`storage_not_ours`; one overlapping the other kind, or a `temp` inside the data
+directory, is `storage_overlap`. A setting whose directory has lost its marker
+(a disk not mounted) falls back to the default. Nothing already there moves.
+One `storage.changed` audit row.
 
 `PUT /api/settings/archive` takes `{"days": n}`, one of `0`, `14`, `30`, `60`
 or `90`, and archives a project nothing has touched for that many days; `0`,

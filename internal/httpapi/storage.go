@@ -1,0 +1,297 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/jiangmuran/vibepanel/internal/sysmon"
+)
+
+// Where the panel writes, and on which disk.
+//
+// Three places had three mechanisms: the data directory was a flag, the
+// temporary-session root a flag or an environment variable and nothing else,
+// the pasted files a path joined in code, and share pages a setting with a
+// fallback chain. A machine with a second, bigger disk could move none of the
+// first three from the settings page, and nothing said which disk anything
+// was on. These are the two that can now be moved there -- temporary sessions
+// and pasted files, the ones that grow -- resolved the way share pages are:
+// the owner's directory when it is usable, the default otherwise, and the
+// reason shown when the owner's was skipped.
+//
+// **A chosen directory must be empty or already the panel's.** Both of these
+// places have something that deletes in them: the pasted sweep removes files
+// older than a week, and a temporary workspace's directory is removed a day
+// after it ends. Pointed at ~/Downloads, the first would be a week-old purge
+// of somebody's downloads. So the panel takes a directory over only when there
+// is nothing in it, and marks it with storageMarker; a directory with the
+// marker is one the panel made its own, and is the only kind it deletes in.
+// The marker also says the disk is there: an unmounted disk leaves an empty
+// mount point behind, with no marker in it, and the panel falls back to the
+// default rather than filling the root filesystem under the mount point.
+//
+// Moving a place does not move what is already there. Pasted files in the old
+// place stay until they are pruned (the default directory is always pruned;
+// see pastedPruneOnce); a temporary workspace's directory is wherever it was
+// made, and its own parent is the root it is checked against.
+
+// storageMarker is the file that says a directory is the panel's.
+const storageMarker = ".vibepanel-root"
+
+// storageMarkerText is its content: a person who finds the file should learn
+// what the directory is without having to search for the name.
+const storageMarkerText = `This directory is managed by vibepanel.
+
+Temporary sessions are made in it and deleted a while after they end, or
+pasted files are kept in it and deleted after the days set in the panel.
+Delete this file and the panel stops using the directory.
+`
+
+// StorageKinds are the places that can be moved, by the name the route uses.
+var storageKinds = map[string]string{
+	"temp":   "storage.temp",
+	"pasted": "storage.pasted",
+}
+
+// StorageRoot is where one kind of thing goes now, and why.
+type StorageRoot struct {
+	Kind string `json:"kind"`
+	// Dir is where it goes right now.
+	Dir string `json:"dir"`
+	// Setting is the owner's choice, "" when there is none.
+	Setting string `json:"setting"`
+	// Default is where it goes without a setting.
+	Default string `json:"default"`
+	// Source is "setting" or "default".
+	Source string `json:"source"`
+	// Problem says why the setting was skipped, "" when it was not.
+	Problem string `json:"problem"`
+	// FS is the disk Dir is on; nil when it could not be read.
+	FS *sysmon.Filesystem `json:"fs"`
+}
+
+func (s *Server) storageDefault(kind string) string {
+	if kind == "temp" {
+		return s.Cfg.EphemeralRoot()
+	}
+	return filepath.Join(s.Cfg.DataDir, "pasted")
+}
+
+// storageRoot resolves one kind. Cheap enough for every use: a settings read
+// and two stats. It does not create the default -- that is the caller's, on
+// first use -- so reading the settings page makes nothing.
+func (s *Server) storageRoot(ctx context.Context, kind string) StorageRoot {
+	out := StorageRoot{Kind: kind, Default: s.storageDefault(kind), Source: "default"}
+	out.Dir = out.Default
+	out.Setting, _ = s.DB.GetSetting(ctx, storageKinds[kind], "")
+	if out.Setting != "" {
+		if err := ownedRoot(out.Setting); err != nil {
+			out.Problem = fmt.Sprintf("%s: %v", out.Setting, err)
+		} else {
+			out.Dir, out.Source = out.Setting, "setting"
+		}
+	}
+	return out
+}
+
+// The refusals the settings page says in the person's language (errorText).
+const (
+	codeStorageNotOurs = "storage_not_ours"
+	codeStorageOverlap = "storage_overlap"
+)
+
+// errNotOurs says a chosen directory has something in it and no marker.
+var errNotOurs = errors.New("not empty, and not a directory the panel made")
+
+// ownedRoot says whether dir is a directory the panel took over and can
+// still see: there, a directory, carrying the marker.
+func ownedRoot(dir string) error {
+	fi, err := os.Stat(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return errors.New("missing (a disk not mounted?)")
+		}
+		return err
+	}
+	if !fi.IsDir() {
+		return errors.New("not a directory")
+	}
+	if !hasMarker(dir) {
+		return errors.New("the panel's marker file is gone (a disk not mounted?)")
+	}
+	return nil
+}
+
+func hasMarker(dir string) bool {
+	fi, err := os.Lstat(filepath.Join(dir, storageMarker))
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// takeOver makes dir the panel's: created when missing, refused when it has
+// anything in it that is not the panel's, proved writable, and marked.
+func takeOver(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if !hasMarker(dir) {
+		f, err := os.Open(dir)
+		if err != nil {
+			return err
+		}
+		_, err = f.Readdirnames(1)
+		f.Close()
+		if err == nil {
+			return errNotOurs
+		}
+		if !errors.Is(err, io.EOF) {
+			return err
+		}
+	}
+	if err := usableDir(dir); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, storageMarker), []byte(storageMarkerText), 0o644)
+}
+
+// ensureRoot is the resolved directory for a writer, made on first use. The
+// default is the panel's by construction and is marked when it is made, so
+// that a later setting pointing back at it finds it the panel's.
+func (s *Server) ensureRoot(ctx context.Context, kind string, perm os.FileMode) (string, error) {
+	root := s.storageRoot(ctx, kind)
+	if err := os.MkdirAll(root.Dir, perm); err != nil {
+		return "", err
+	}
+	if root.Source == "default" && !hasMarker(root.Dir) {
+		_ = os.WriteFile(filepath.Join(root.Dir, storageMarker), []byte(storageMarkerText), 0o644)
+	}
+	return root.Dir, nil
+}
+
+// withFS fills in the disk a root is on.
+func withFS(root StorageRoot) StorageRoot {
+	if fs, ok := sysmon.FilesystemOf(root.Dir); ok {
+		root.FS = &fs
+	}
+	return root
+}
+
+// StorageView is the settings page's section: every place the panel writes.
+type StorageView struct {
+	// Data is the data directory: the database, secrets, the tmux config.
+	// Shown, not movable from here -- it is a flag, because the database is
+	// open while the panel runs.
+	Data struct {
+		Dir string             `json:"dir"`
+		FS  *sysmon.Filesystem `json:"fs"`
+	} `json:"data"`
+	Temp   StorageRoot `json:"temp"`
+	Pasted StorageRoot `json:"pasted"`
+	// Pages is where new share pages go (pagesroot.go), with its disk.
+	Pages struct {
+		PagesRoot
+		FS *sysmon.Filesystem `json:"fs"`
+	} `json:"pages"`
+}
+
+func (s *Server) storageView(ctx context.Context) StorageView {
+	var v StorageView
+	v.Data.Dir = s.Cfg.DataDir
+	if fs, ok := sysmon.FilesystemOf(s.Cfg.DataDir); ok {
+		v.Data.FS = &fs
+	}
+	v.Temp = withFS(s.storageRoot(ctx, "temp"))
+	v.Pasted = withFS(s.storageRoot(ctx, "pasted"))
+	v.Pages.PagesRoot = s.pagesRoot(ctx)
+	if fs, ok := sysmon.FilesystemOf(v.Pages.Dir); ok {
+		v.Pages.FS = &fs
+	}
+	return v
+}
+
+func (s *Server) handleGetStorage(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.storageView(r.Context()))
+}
+
+// handlePutStorage moves one kind, or with "" puts it back at the default.
+// A directory that cannot be taken over is refused rather than stored, for
+// the reason handlePutPagesRoot gives.
+func (s *Server) handlePutStorage(w http.ResponseWriter, r *http.Request) {
+	kind := chi.URLParam(r, "kind")
+	key, ok := storageKinds[kind]
+	if !ok {
+		writeErr(w, http.StatusNotFound, "no such storage location")
+		return
+	}
+	var req struct {
+		Dir string `json:"dir"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	dir := strings.TrimSpace(expandHome(strings.TrimSpace(req.Dir)))
+	if dir != "" {
+		if !filepath.IsAbs(dir) {
+			writeErr(w, http.StatusBadRequest, "the directory must be an absolute path")
+			return
+		}
+		dir = filepath.Clean(dir)
+		if msg := s.storageConflict(r.Context(), kind, dir); msg != "" {
+			writeErrCode(w, http.StatusBadRequest, codeStorageOverlap, msg)
+			return
+		}
+		if err := takeOver(dir); err != nil {
+			code := ""
+			if errors.Is(err, errNotOurs) {
+				code = codeStorageNotOurs
+			}
+			writeErrCode(w, http.StatusBadRequest, code, fmt.Sprintf("%s: %v", dir, err))
+			return
+		}
+	}
+	if err := s.DB.SetSetting(r.Context(), key, dir); err != nil {
+		s.writeStoreErr(w, err)
+		return
+	}
+	if u, ok := currentUserFrom(r); ok {
+		detail := dir
+		if detail == "" {
+			detail = "(default)"
+		}
+		s.audit(r.Context(), "storage.changed", u.Username, s.clientIP(r), kind+": "+detail)
+	}
+	writeJSON(w, http.StatusOK, s.storageView(r.Context()))
+}
+
+// storageConflict refuses the directories that would mix one place with
+// another: a temporary root inside the data directory (the viewer refuses
+// writes there, see config.Validate), and two kinds sharing a directory,
+// where one's sweep would be reading the other's files.
+func (s *Server) storageConflict(ctx context.Context, kind, dir string) string {
+	if kind == "temp" && within(dir, s.Cfg.DataDir) {
+		return "temporary sessions cannot go inside the data directory"
+	}
+	for other := range storageKinds {
+		if other == kind {
+			continue
+		}
+		o := s.storageRoot(ctx, other).Dir
+		if within(dir, o) || within(o, dir) {
+			return "that directory is already used for " + other
+		}
+	}
+	return ""
+}
+
+// within says whether path is dir or inside it, lexically.
+func within(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}

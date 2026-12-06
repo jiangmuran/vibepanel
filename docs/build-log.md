@@ -29586,3 +29586,48 @@ where the ended row's buttons are measured at the 44px floor.
 Found on the way: on a phone the terminal's take-control pill (z-20) drew
 over the drawer and its scrim (z-20 and z-10, earlier in the DOM). The drawer
 is z-30 and its scrim z-[25] now.
+
+## 2026-12-06 — Storage: where the panel writes, and on which disk
+
+「现在的目录结构 你是不是硬编码/写在不同地方了 要是用户有多块盘怎么办」. Yes:
+four places, four mechanisms. The data directory was a flag; the
+temporary-session root a flag or an environment variable, never a setting;
+the pasted files a path joined in code; share pages the one with a setting and
+a fallback chain. Nothing said which disk anything was on, and a machine with
+a second, bigger disk could move none of the first three from the panel.
+
+Settings → This panel → Storage now lists all four with the disk each is on
+(mount point, device, free of total; said once when they share a disk, which
+is the usual machine). Temporary sessions and pasted files -- the two that
+grow -- can be moved there (`internal/httpapi/storage.go`), resolved the way
+share pages are: the setting when usable, the default otherwise, and the
+reason shown.
+
+**A chosen directory must be empty or already the panel's.** Both places
+delete: the pasted sweep removes week-old files, and an ended temporary
+workspace's directory goes after a day. Pointed at ~/Downloads, the first is a
+purge of somebody's downloads. So the panel takes over only a missing or empty
+directory and writes a `.vibepanel-root` marker into it; one with files and no
+marker is refused (`storage_not_ours`, translated on the page). The marker
+doubles as "the disk is there": an unmounted disk leaves an empty mount point,
+and the panel falls back to the default rather than writing into the root
+filesystem underneath it. The sweep skips the marker.
+
+Moving a place moves nothing already there. A temporary workspace is deleted
+where it was made: every workspace is made directly in its root, so its own
+parent is the root it is checked against -- the configured default, or a
+marked directory -- which needed no migration. Pasted files left in the
+default directory are still pruned after a move. The chat bridge reads the
+pasted directory per picture instead of once at start.
+
+`internal/sysmon/fs.go` is the new "which disk is this path on": the mount
+table's longest matching mount point (escapes undone; "/bootstrap" is not
+under "/boot"), statfs for the size, and the nearest existing ancestor for a
+directory not made yet. The monitor's multi-disk work builds on it.
+
+Mutation-tested: taking over a directory with files, not requiring the marker
+at use, temp inside the data dir, two kinds overlapping, the sweep removing
+the marker, not pruning the default after a move, accepting any parent as a
+root, and not writing the marker each turn a test red. temp-check drives the
+section in a browser: refused on screen, moved, the next temporary session
+made under the new root and deleted there, at desktop and phone width.

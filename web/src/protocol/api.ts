@@ -31,6 +31,7 @@ import type {
   SharePageDraft,
   SharePageRow,
   SharePagesRoot,
+  StorageView,
   SharePageData,
   SharePageDataNamespace,
   SharePageSecret,
@@ -724,6 +725,9 @@ export const api = {
       body: JSON.stringify({ days }),
     }),
 
+  storage: () => request<StorageView>('/api/settings/storage'),
+  saveStorage: (kind: 'temp' | 'pasted', dir: string) =>
+    request<StorageView>(`/api/settings/storage/${kind}`, { method: 'PUT', body: JSON.stringify({ dir }) }),
   saveEphemeralIdle: (hours: number) =>
     request<{ hours: number }>('/api/settings/ephemeral-idle', {
       method: 'PUT',

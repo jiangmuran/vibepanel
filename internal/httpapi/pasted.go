@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -22,10 +23,11 @@ import (
 // default: a pasted path matters while an agent reads it, which is minutes,
 // and a week covers a session picked up again after a weekend.
 
-// pastedDir is the panel's own directory for pasted and dropped files. The
-// upload handler, the chat bridge and the sweep all name it here.
-func (s *Server) pastedDir() string {
-	return filepath.Join(s.Cfg.DataDir, "pasted")
+// pastedDir is the panel's own directory for pasted and dropped files, where
+// the storage setting puts it (storage.go). The upload handler, the chat
+// bridge and the sweep all name it here.
+func (s *Server) pastedDir(ctx context.Context) string {
+	return s.storageRoot(ctx, "pasted").Dir
 }
 
 const (
@@ -88,7 +90,21 @@ func (s *Server) pastedPruneOnce(ctx context.Context, now time.Time) int {
 	if days <= 0 {
 		return 0
 	}
-	dir := s.pastedDir()
+	// The current directory, and the default as well when the files have
+	// been moved: what was pasted before the move is still the panel's, and
+	// would otherwise stay there forever. A chosen directory is only ever one
+	// the panel took over (storage.go), so the sweep is in the panel's files
+	// either way.
+	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
+	root := s.storageRoot(ctx, "pasted")
+	n := s.prunePasted(ctx, root.Dir, cutoff, days)
+	if root.Dir != root.Default {
+		n += s.prunePasted(ctx, root.Default, cutoff, days)
+	}
+	return n
+}
+
+func (s *Server) prunePasted(ctx context.Context, dir string, cutoff time.Time, days int) int {
 	// The directory itself, not only its entries: one somebody pointed at
 	// ~/Downloads with a symlink is a directory the panel did not make, and
 	// "older than a week" there is half of somebody's files.
@@ -99,10 +115,14 @@ func (s *Server) pastedPruneOnce(ctx context.Context, now time.Time) int {
 	if err != nil {
 		return 0
 	}
-	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
 	n := 0
 	var bytes int64
 	for _, e := range entries {
+		// The marker that says the directory is the panel's is a regular
+		// file older than a week, and the one file here not to remove.
+		if strings.HasPrefix(e.Name(), ".vibepanel-") {
+			continue
+		}
 		path := filepath.Join(dir, e.Name())
 		fi, err := os.Lstat(path)
 		if err != nil || !fi.Mode().IsRegular() || !fi.ModTime().Before(cutoff) {

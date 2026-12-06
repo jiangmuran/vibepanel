@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { EnvSettings } from './EnvSettings'
 import { TimeZone } from './TimeZone'
+import { StorageSettings } from './StorageSettings'
 import { RestartPanel } from './RestartPanel'
 import { TourAgain } from './TourAgain'
 import { KeyboardSettings } from './KeyboardSettings'
@@ -179,6 +180,7 @@ export function PanelGroup({
           </div>
         </Section>
       )}
+      <StorageSettings />
       <TimeZone info={info} />
       <EnvSettings />
       <RestartPanel />

@@ -15,7 +15,7 @@ import (
 func TestThePastedDirectoryIsPrunedByAge(t *testing.T) {
 	ts, srv := newTestServer(t)
 	ctx := context.Background()
-	dir := srv.pastedDir()
+	dir := srv.pastedDir(context.Background())
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -94,10 +94,10 @@ func TestALinkedPastedDirectoryIsLeftAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = os.Chtimes(f, old, old)
-	if err := os.MkdirAll(filepath.Dir(srv.pastedDir()), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(srv.pastedDir(context.Background())), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(elsewhere, srv.pastedDir()); err != nil {
+	if err := os.Symlink(elsewhere, srv.pastedDir(context.Background())); err != nil {
 		t.Fatal(err)
 	}
 	if n := srv.pastedPruneOnce(context.Background(), time.Now()); n != 0 {

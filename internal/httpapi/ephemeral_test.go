@@ -60,7 +60,13 @@ func TestAnEphemeralWorkspaceComesAndGoesWhole(t *testing.T) {
 	if !p.Ephemeral || p.Name != "try the regex lib" {
 		t.Fatalf("project: %+v", p)
 	}
-	entries, _ := os.ReadDir(root)
+	all, _ := os.ReadDir(root)
+	var entries []os.DirEntry
+	for _, e := range all {
+		if e.Name() != storageMarker {
+			entries = append(entries, e)
+		}
+	}
 	if len(entries) != 1 || !strings.HasSuffix(entries[0].Name(), "-"+p.ID[:6]) || filepath.Join(root, entries[0].Name()) != p.Path {
 		t.Fatalf("root holds %v, want one MMDD-HHMM-%s directory at %s", entries, p.ID[:6], p.Path)
 	}

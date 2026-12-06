@@ -40,6 +40,8 @@ func (s *Server) registerSettingsRoutes(r chi.Router) {
 	r.Put("/settings/archive", s.handlePutArchiveIdle)
 	r.Put("/settings/ephemeral-idle", s.handlePutEphemeralIdle)
 	r.Put("/settings/paste-keep", s.handlePutPasteKeep)
+	r.Get("/settings/storage", s.handleGetStorage)
+	r.Put("/settings/storage/{kind}", s.handlePutStorage)
 	r.Get("/settings/env", s.handleGetEnv)
 	r.Put("/settings/env", s.handlePutEnv)
 	r.Get("/settings/tune", s.handleTuneStatus)

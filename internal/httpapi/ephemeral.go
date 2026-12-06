@@ -56,9 +56,11 @@ func (s *Server) handleCreateEphemeral(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	root := s.Cfg.EphemeralRoot()
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		writeErr(w, http.StatusInternalServerError, "cannot create the ephemeral root "+root+": "+err.Error())
+	// Where the storage setting puts temporary sessions (storage.go), made
+	// on first use.
+	root, err := s.ensureRoot(ctx, "temp", 0o755)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "cannot create the temporary-session directory "+root+": "+err.Error())
 		return
 	}
 	pid := id.New()
@@ -68,7 +70,7 @@ func (s *Server) handleCreateEphemeral(w http.ResponseWriter, r *http.Request) {
 	// of the id to tell two apart within a minute; the full id when that is
 	// not enough.
 	dir := filepath.Join(root, time.Now().Format("0102-1504")+"-"+pid[:6])
-	err := os.Mkdir(dir, 0o755)
+	err = os.Mkdir(dir, 0o755)
 	if errors.Is(err, os.ErrExist) {
 		dir = filepath.Join(root, pid)
 		err = os.Mkdir(dir, 0o755)
@@ -119,6 +121,16 @@ func (s *Server) disposeEphemeral(ctx context.Context, projectID, who, ip, reaso
 	return s.disposeEphemeralLocked(ctx, projectID, who, ip, reason)
 }
 
+// ownedTempRoot says whether dir (symlinks resolved) is a directory the panel
+// makes temporary workspaces in: the configured default, or one it took over
+// and marked.
+func (s *Server) ownedTempRoot(dir string) bool {
+	if def, err := filepath.EvalSymlinks(s.Cfg.EphemeralRoot()); err == nil && def == dir {
+		return true
+	}
+	return hasMarker(dir)
+}
+
 // errNotEphemeral says the row is not (or no longer) a temporary workspace.
 var errNotEphemeral = errors.New("not an ephemeral workspace")
 
@@ -132,15 +144,20 @@ func (s *Server) disposeEphemeralLocked(ctx context.Context, projectID, who, ip,
 	}
 	// Decided before anything is ended: a refusal should leave the workspace
 	// exactly as it was.
-	root, rerr := filepath.EvalSymlinks(s.Cfg.EphemeralRoot())
+	//
+	// The root is the directory's own parent, because the panel makes every
+	// workspace directly in the root it used, and the root can be moved in
+	// the settings since (storage.go): one made before the move is still
+	// under the old root. That parent must be a root the panel owns -- the
+	// configured default, or a directory carrying the panel's marker, which
+	// only a directory it took over empty has -- so a row whose path is
+	// anything else, a project somebody owns among them, is refused.
 	dir, derr := filepath.EvalSymlinks(p.Path)
 	removeDir := false
 	switch {
-	case rerr != nil:
-		// No root, nothing we made: the row can still go.
 	case derr != nil && !os.IsNotExist(derr):
 		return derr
-	case derr == nil && !underDir(dir, root):
+	case derr == nil && !s.ownedTempRoot(filepath.Dir(dir)):
 		return errEphemeralOutsideRoot
 	case derr == nil:
 		removeDir = true

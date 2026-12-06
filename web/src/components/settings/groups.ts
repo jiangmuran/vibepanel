@@ -89,6 +89,7 @@ export const SETTINGS_SECTIONS = [
   'recent',
   'update',
   'status',
+  'storage',
   'env',
   'restart',
   'keys',
@@ -143,6 +144,9 @@ export const SECTION_GROUP: Record<SettingsSection, SettingsGroup> = {
   recent: 'resources',
   update: 'panel',
   status: 'panel',
+  // Facts about the installation, like status above it: where it writes and
+  // on which disk. Two of the places can be moved here.
+  storage: 'panel',
   // Above the restart button on purpose: these take effect on the next start,
   // and the two controls are one sentence.
   timezone: 'panel',

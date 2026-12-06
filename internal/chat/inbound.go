@@ -1141,7 +1141,11 @@ func (b *Bridge) image(ctx context.Context, ch *channel, p store.ChatPeer, in In
 		sessionID, how = t.SessionID, t.How
 	}
 	row, h, err := b.sessionAndHandle(ctx, sessionID)
-	if err != nil || b.d.PastedDir == "" {
+	pasted := ""
+	if b.d.PastedDir != nil {
+		pasted = b.d.PastedDir()
+	}
+	if err != nil || pasted == "" {
 		b.reply(ctx, ch, p, msg(lang, "gone", h))
 		return
 	}
@@ -1158,15 +1162,15 @@ func (b *Bridge) image(ctx context.Context, ch *channel, p store.ChatPeer, in In
 		b.reply(ctx, ch, p, msg(lang, "imageFailed"))
 		return
 	}
-	if err := os.MkdirAll(b.d.PastedDir, 0o700); err != nil {
+	if err := os.MkdirAll(pasted, 0o700); err != nil {
 		return
 	}
-	pruneImages(b.d.PastedDir)
+	pruneImages(pasted)
 	ext := ".png"
 	if len(img) > 2 && img[0] == 0xff && img[1] == 0xd8 {
 		ext = ".jpg"
 	}
-	path := filepath.Join(b.d.PastedDir, fmt.Sprintf("chat-%d%s", b.d.Now().UnixNano(), ext))
+	path := filepath.Join(pasted, fmt.Sprintf("chat-%d%s", b.d.Now().UnixNano(), ext))
 	if err := os.WriteFile(path, img, 0o600); err != nil {
 		return
 	}

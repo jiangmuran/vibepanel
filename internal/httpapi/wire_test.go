@@ -585,10 +585,11 @@ func TestEveryAuditEventIsAccountedFor(t *testing.T) {
 		"ephemeral.idle_set":  true,
 		"ephemeral.kept":      true,
 		// The pasted directory's age rule and what it removed.
-		"paste.keep_set": true,
-		"paste.pruned":   true,
-		"chat.consent":   true,
-		"chat.alerts":    true,
+		"paste.keep_set":  true,
+		"storage.changed": true,
+		"paste.pruned":    true,
+		"chat.consent":    true,
+		"chat.alerts":     true,
 		// Hiding a project and bringing it back, by hand or by the idle rule,
 		// and the setting that turns the rule on. One prefix, so a GROUP BY
 		// answers "what happened to my projects".
