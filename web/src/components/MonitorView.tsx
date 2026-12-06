@@ -34,12 +34,14 @@ import type {
   Session,
   SessionState,
   SessionUsage,
+  SystemDisk,
   SystemSample,
   UsageSample,
 } from '../protocol/wire'
 import { t, useLang, type Key } from '../i18n'
 import { formatBytes, formatRate, meterText, meterWidth } from './panels/meter'
 import { historyLength } from './panels/Trend'
+import { disksOf, usedPct } from './panels/disks'
 import {
   clampPct,
   formatUptime,
@@ -397,50 +399,152 @@ function splitRateParts(bytesPerSec: number): { num: string; unit: string } {
   return { num: formatted.slice(0, sp), unit: formatted.slice(sp + 1) }
 }
 
-function CoreMicroStrip({ cores }: { cores: number[] }) {
+/**
+ * Every disk the panel has something on, fullest first, when there is more
+ * than one. Each says what of the panel's is on it -- the data directory,
+ * temporary sessions, a count of projects -- because "which disk is that"
+ * is answered by what is on it, not by a device name.
+ */
+function DiskList({ disks }: { disks: SystemDisk[] }) {
+  const sorted = [...disks].sort((a, b) => (usedPct(b) ?? 0) - (usedPct(a) ?? 0))
+  return (
+    <div className="mt-2 space-y-2.5" data-testid="monitor-disks">
+      {sorted.map((d) => {
+        const pct = usedPct(d)
+        const what = [
+          ...d.roles.map((r) => roleText(r)),
+          ...(d.projects > 0 ? [d.projects === 1 ? t('monitor.projectOn') : t('monitor.projectsOn', { n: d.projects })] : []),
+        ].join(' · ')
+        return (
+          <div key={d.mount} data-testid="monitor-disk" data-mount={d.mount} className="min-w-0">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="min-w-0 truncate font-mono text-vp-sm text-ink" title={d.device ? `${d.mount} · ${d.device}` : d.mount}>
+                {safeText(d.mount)}
+              </span>
+              <span className="tabular shrink-0 text-vp-base font-semibold text-ink">{meterText(pct === null ? null : clampPct(pct))}</span>
+            </div>
+            <div className="mt-1 vp-bar h-1.5">
+              <span
+                className="vp-bar-fill"
+                style={{
+                  width: `${meterWidth(pct === null ? null : clampPct(pct))}%`,
+                  background: pressureTone(pct === null ? null : clampPct(pct), 80, 92),
+                }}
+              />
+            </div>
+            {/* Its own line, and wrapping rather than truncated: what is on
+                the disk is the part that says which disk it is, and beside
+                the free space and rates it was cut to "te…". */}
+            {what && (
+              <div className="mt-0.5 text-vp-xs leading-snug text-ink-2" data-testid="monitor-disk-what">
+                {what}
+              </div>
+            )}
+            <div className="tabular truncate text-vp-xs text-ink-3">
+              {t('monitor.free', { size: formatBytes(d.free) })}
+              {d.readRate !== null && d.writeRate !== null && (
+                <> · ↓{formatRate(d.readRate)} ↑{formatRate(d.writeRate)}</>
+              )}
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function roleText(role: string): string {
+  switch (role) {
+    case 'data':
+      return t('monitor.roleData')
+    case 'temp':
+      return t('monitor.roleTemp')
+    case 'pasted':
+      return t('monitor.rolePasted')
+    case 'pages':
+      return t('monitor.rolePages')
+    default:
+      return role
+  }
+}
+
+function CoreMicroStrip({ cores, packages }: { cores: number[]; packages?: number[] }) {
   const [hoverCore, setHoverCore] = useState<number | null>(null)
   if (cores.length === 0) return null
-  // Cap visual columns at 32 by pairing adjacent logical threads on large servers
-  // so every bar keeps a clean silhouette with whitespace around it.
-  const shown =
-    cores.length <= 32
-      ? cores.map((v, i) => ({ label: String(i), pct: clampPct(v) }))
-      : Array.from({ length: Math.ceil(cores.length / 2) }, (_, i) => {
-          const a = cores[i * 2] ?? 0
-          const b = cores[i * 2 + 1] ?? a
-          return { label: `${i * 2}-${Math.min(cores.length - 1, i * 2 + 1)}`, pct: clampPct((a + b) / 2) }
-        })
+  const pct = cores.map((v) => clampPct(v))
+  const busiest = pct.reduce((best, v, i) => (v > (pct[best] ?? 0) ? i : best), 0)
+  const label =
+    hoverCore !== null
+      ? `${t('monitor.coreN', { n: String(hoverCore) })} · ${Math.round(pct[hoverCore] ?? 0)}%`
+      : cores.length > 1
+        ? t('monitor.busiest', { n: String(busiest), pct: Math.round(pct[busiest] ?? 0) })
+        : null
 
-  const active = hoverCore !== null ? shown[hoverCore] : null
+  // Grouped by physical package on a machine with more than one: two
+  // sockets are two things, and one of them running flat out is worth seeing
+  // as that. The order inside a group is the kernel's.
+  const groups: Array<{ pkg: number | null; idx: number[] }> = []
+  if (packages && packages.length === cores.length) {
+    const by = new Map<number, number[]>()
+    packages.forEach((p, i) => by.set(p, [...(by.get(p) ?? []), i]))
+    for (const [pkg, idx] of [...by.entries()].sort((a, b) => a[0] - b[0])) groups.push({ pkg, idx })
+  } else {
+    groups.push({ pkg: null, idx: cores.map((_, i) => i) })
+  }
 
   return (
-    <div className="mt-2.5 border-t border-hairline pt-2">
+    <div className="mt-2.5 border-t border-hairline pt-2" data-testid="monitor-cores" data-count={cores.length}>
       <div className="mb-1 flex items-center justify-between text-vp-xs text-ink-2">
         <span>{t('monitor.coresGrid')}</span>
-        {active && (
-          <span className="tabular text-ink">
-            {t('monitor.coreN', { n: active.label })} · {Math.round(active.pct)}%
-          </span>
-        )}
+        {label && <span className="tabular text-ink">{label}</span>}
       </div>
-      <div
-        className="flex h-5 items-end gap-1"
-        onPointerLeave={() => setHoverCore(null)}
-        aria-hidden="true"
-      >
-        {shown.map((c, idx) => (
-          <div
-            key={c.label}
-            onPointerEnter={() => setHoverCore(idx)}
-            className="flex h-full min-w-0 flex-1 items-end overflow-hidden rounded-full bg-surface-2"
-          >
-            <span
-              className="w-full rounded-full transition-[height] duration-300 ease-vp"
-              style={{
-                height: `${Math.max(10, c.pct)}%`,
-                background: pressureTone(c.pct, 75, 92),
-              }}
-            />
+      <div className="space-y-1.5" onPointerLeave={() => setHoverCore(null)} aria-hidden="true">
+        {groups.map(({ pkg, idx }) => (
+          <div key={pkg ?? 'all'}>
+            {pkg !== null && <div className="mb-0.5 text-vp-xs text-ink-3">{t('monitor.package', { n: pkg })}</div>}
+            {idx.length <= 32 ? (
+              // Bars, up to 32: each one has room to be read as a height.
+              <div className="flex h-5 items-end gap-1">
+                {idx.map((i) => (
+                  <div
+                    key={i}
+                    data-testid="monitor-core"
+                    onPointerEnter={() => setHoverCore(i)}
+                    className="flex h-full min-w-0 flex-1 items-end overflow-hidden rounded-full bg-surface-2"
+                  >
+                    <span
+                      className="w-full rounded-full transition-[height] duration-300 ease-vp"
+                      style={{ height: `${Math.max(10, pct[i] ?? 0)}%`, background: pressureTone(pct[i] ?? 0, 75, 92) }}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              // Past 32, a grid of cells, one per core, coloured by load.
+              // It averaged pairs here, and a pinned core next to an idle
+              // one became a 50% bar: the single-threaded job this view
+              // exists to show was the thing it hid. A cell keeps every core
+              // and still fits 128 in four rows. The colour is not alone:
+              // the label above names the busiest, and hovering says each.
+              <div className="grid gap-[3px]" style={{ gridTemplateColumns: 'repeat(32, minmax(0, 1fr))' }}>
+                {idx.map((i) => {
+                  const v = pct[i] ?? 0
+                  return (
+                    <div
+                      key={i}
+                      data-testid="monitor-core"
+                      onPointerEnter={() => setHoverCore(i)}
+                      className="aspect-square rounded-md bg-surface-2"
+                    >
+                      <span
+                        className="block h-full w-full rounded-md"
+                        style={{ background: pressureTone(v, 75, 92), opacity: 0.15 + (0.85 * v) / 100 }}
+                      />
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </div>
         ))}
       </div>
@@ -1084,6 +1188,7 @@ export function MonitorView({
     const mem = memoryParts(sample, resources)
     const swapUsed = Math.max(0, sample.swapTotal - sample.swapFree)
     const swapPct = sample.swapTotal > 0 ? clampPct((swapUsed / sample.swapTotal) * 100) : null
+    const disks = disksOf(sample)
     const diskUsed = Math.max(0, sample.diskTotal - sample.diskFree)
     const diskPct = sample.diskTotal > 0 ? clampPct((diskUsed / sample.diskTotal) * 100) : null
 
@@ -1220,7 +1325,7 @@ export function MonitorView({
               )}
 
               {sample.corePercents && sample.corePercents.length > 0 && (
-                <CoreMicroStrip cores={sample.corePercents} />
+                <CoreMicroStrip cores={sample.corePercents} packages={sample.corePackages} />
               )}
 
               {(sample.load1 > 0 || sample.load5 > 0 || sample.load15 > 0) && (
@@ -1362,7 +1467,11 @@ export function MonitorView({
                   <HardDrive size={13} className="shrink-0 text-ink-3" aria-hidden="true" />
                   {t('monitor.disk')}
                 </span>
-                {sample.diskPath ? (
+                {disks.length > 1 ? (
+                  <span className="rounded-md bg-surface-2 px-1.5 py-0.5 text-vp-xs text-ink-2">
+                    {t('monitor.disks', { n: disks.length })}
+                  </span>
+                ) : sample.diskPath ? (
                   <span
                     className="max-w-36 truncate rounded-md bg-surface-2 px-1.5 py-0.5 font-mono text-vp-xs text-ink-2"
                     title={`${t('monitor.mount')}: ${safeText(sample.diskPath)}`}
@@ -1372,6 +1481,10 @@ export function MonitorView({
                 ) : null}
               </div>
 
+              {disks.length > 1 ? (
+                <DiskList disks={disks} />
+              ) : (
+              <>
               <div className="mt-2 flex items-baseline justify-between gap-2">
                 <span className="text-vp-2xl font-semibold tracking-tight text-ink">
                   {meterText(diskPct)}
@@ -1406,6 +1519,8 @@ export function MonitorView({
                     </span>
                   )}
                 </div>
+              )}
+              </>
               )}
             </div>
 

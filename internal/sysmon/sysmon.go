@@ -74,6 +74,19 @@ type Sample struct {
 	NetRxBytes uint64 `json:"netRxBytes"`
 	NetTxBytes uint64 `json:"netTxBytes"`
 
+	// Disks is every disk the panel has something on: its data directory, the
+	// places it writes (Settings -> Storage) and every project. DiskTotal,
+	// DiskFree and DiskPath above stay the data directory's alone, for the
+	// readers that ask about the panel's own disk (the startup check, the
+	// chat bridge's status line). See disks.go.
+	Disks []Disk `json:"disks"`
+
+	// CorePackages is the physical CPU package of each entry in
+	// CorePercents, present only on a machine with more than one: two
+	// sockets are two things to look at, and a single number over both hides
+	// one of them running flat out.
+	CorePackages []int `json:"corePackages,omitempty"`
+
 	PSICPU *float64 `json:"psiCpu"`
 	PSIMem *float64 `json:"psiMem"`
 	PSIIO  *float64 `json:"psiIo"`
@@ -91,6 +104,14 @@ type Sampler struct {
 	// DiskPath is the filesystem reported. Defaults to the data directory,
 	// which is the one that filling up would actually break the panel.
 	DiskPath string
+
+	// Places names what the disks list is about. Nil means the data
+	// directory alone.
+	Places func() []Place
+
+	disk     diskState
+	pkgOnce  sync.Once
+	packages []int
 
 	mu        sync.Mutex
 	prevCPU   cpuTimes
@@ -298,6 +319,11 @@ func (s *Sampler) Sample() Sample {
 	out.PSIMem = readPSI("memory")
 	out.PSIIO = readPSI("io")
 	out.Uptime = readUptime()
+	out.Disks = s.Disks()
+	s.pkgOnce.Do(func() { s.packages = readPackages(runtime.NumCPU()) })
+	if len(s.packages) > 0 && len(s.packages) == len(out.CorePercents) {
+		out.CorePackages = append([]int(nil), s.packages...)
+	}
 
 	if s.DiskPath != "" {
 		var st syscall.Statfs_t

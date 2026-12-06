@@ -789,6 +789,15 @@ export interface SystemSample {
   diskTotal: number
   diskFree: number
   diskPath: string
+  /**
+   * Every disk the panel has something on (internal/sysmon/disks.go): the
+   * data directory, the places in Settings -> Storage, every project. The
+   * three fields above stay the data directory's alone. Empty for the first
+   * few seconds after the panel starts.
+   */
+  disks?: SystemDisk[] | null
+  /** The physical package of each core, only when there is more than one. */
+  corePackages?: number[]
   diskIoReadable?: boolean
   diskReadRate?: number | null
   diskWriteRate?: number | null
@@ -1565,6 +1574,17 @@ export interface SharePagesRoot {
   setting: string
   source: 'setting' | 'default' | 'fallback'
   problem: string
+}
+
+/** One disk in the monitor's list. */
+export interface SystemDisk extends DiskInfo {
+  /** Bytes per second; null before two readings, or with no block device. */
+  readRate: number | null
+  writeRate: number | null
+  /** The panel's places on it: 'data', 'temp', 'pasted', 'pages'. */
+  roles: string[]
+  /** How many project directories are on it. */
+  projects: number
 }
 
 /** A disk, as sysmon.Filesystem sends it. */

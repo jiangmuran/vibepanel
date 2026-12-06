@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -294,4 +295,37 @@ func (s *Server) storageConflict(ctx context.Context, kind, dir string) string {
 func within(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// DiskPlaces is what the monitor's disk list is about: the data directory,
+// every place the panel writes, and every project's directory. Read by the
+// sampler's background refresh, never on a request.
+//
+// The share-pages root is the setting or the default as written, not
+// ResolvePagesRoot: that proves the directory writable by writing a file,
+// which is right before a page is made and wrong every five seconds.
+func (s *Server) DiskPlaces() []sysmon.Place {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out := []sysmon.Place{{Path: s.Cfg.DataDir, Role: "data"}}
+	out = append(out,
+		sysmon.Place{Path: s.storageRoot(ctx, "temp").Dir, Role: "temp"},
+		sysmon.Place{Path: s.storageRoot(ctx, "pasted").Dir, Role: "pasted"},
+	)
+	pages, _ := s.DB.GetSetting(ctx, pagesRootKey, "")
+	if pages == "" {
+		pages = s.Cfg.PagesDir()
+	}
+	out = append(out, sysmon.Place{Path: pages, Role: "pages"})
+	if projects, err := s.DB.ListProjects(ctx); err == nil {
+		for _, p := range projects {
+			// A temporary workspace is under the temp root, which is
+			// already listed; counting it as a project too would say a
+			// project is somewhere nobody made one.
+			if !p.Ephemeral {
+				out = append(out, sysmon.Place{Path: p.Path, Role: "project"})
+			}
+		}
+	}
+	return out
 }

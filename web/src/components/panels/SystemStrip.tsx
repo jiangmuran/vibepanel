@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../../protocol/api'
 import type { SystemSample } from '../../protocol/wire'
 import { formatBytes } from './meter'
+import { disksOf, fullest, pinnedCore, shortMount, usedPct } from './disks'
 import { Trend } from './Trend'
 import { t, useLang } from '../../i18n'
 
@@ -51,7 +52,8 @@ export function SystemStrip() {
           setSample(next)
           setHistory((h) => {
             const memPct = next.memTotal > 0 ? ((next.memTotal - next.memAvailable) / next.memTotal) * 100 : 0
-            const diskPct = next.diskTotal > 0 ? ((next.diskTotal - next.diskFree) / next.diskTotal) * 100 : 0
+            // The fullest disk's, whichever it is at the time (disks.ts).
+            const diskPct = fullest(next)?.pct ?? 0
             const push = (series: number[] | undefined, v: number) =>
               [...(series ?? []), v].slice(-HISTORY)
             return {
@@ -82,7 +84,9 @@ export function SystemStrip() {
   if (!sample) return null
 
   const memUsed = sample.memTotal - sample.memAvailable
-  const diskUsed = sample.diskTotal - sample.diskFree
+  const disks = disksOf(sample)
+  const worst = fullest(sample)
+  const pinned = pinnedCore(sample)
   const netCombined =
     sample.netRxRate !== null && sample.netTxRate !== null ? sample.netRxRate + sample.netTxRate : null
   // Scaled to its own recent peak rather than a fixed 0-100: unlike CPU, memory
@@ -92,12 +96,18 @@ export function SystemStrip() {
   // three axes instead of scaling them to what has been seen.
   const netMax = Math.max(1024, ...(history.net ?? []))
   const netScaled = (history.net ?? []).map((v) => Math.min(100, (v / netMax) * 100))
-  const rows: Array<{ key: string; label: string; pct: number | null; detail: string }> = [
+  const rows: Array<{ key: string; label: string; pct: number | null; detail: string; title?: string }> = [
     {
       key: 'cpu',
       label: t('monitor.cpu'),
       pct: sample.cpuPercent,
-      detail: t('monitor.cores', { n: sample.cores }),
+      // One core flat out while the total reads idle is the thing a total
+      // hides; it takes the detail column over the core count.
+      detail: pinned !== null ? t('monitor.oneCore', { n: Math.round(pinned) }) : t('monitor.cores', { n: sample.cores }),
+      title:
+        pinned !== null
+          ? t('monitor.oneCoreWhy', { n: Math.round(pinned), total: Math.round(sample.cpuPercent ?? 0) })
+          : undefined,
     },
     {
       key: 'mem',
@@ -108,8 +118,22 @@ export function SystemStrip() {
     {
       key: 'disk',
       label: t('monitor.disk'),
-      pct: sample.diskTotal > 0 ? (diskUsed / sample.diskTotal) * 100 : null,
-      detail: t('monitor.free', { size: formatBytes(sample.diskFree) }),
+      // The fullest of them: a full disk is what this row is for, and the
+      // data directory's is not always the one filling up.
+      pct: worst?.pct ?? null,
+      // With more than one disk, which one it is matters more than the
+      // exact space left; the full list is the row's title.
+      detail: !worst
+        ? ''
+        : disks.length > 1
+          ? `${shortMount(worst.disk.mount)} · ${formatBytesCompact(worst.disk.free)}`
+          : t('monitor.free', { size: formatBytes(worst.disk.free) }),
+      title:
+        disks.length > 1
+          ? disks
+              .map((d) => `${d.mount}  ${Math.round(usedPct(d) ?? 0)}%  ${t('monitor.free', { size: formatBytes(d.free) })}`)
+              .join('\n')
+          : undefined,
     },
   ]
 
@@ -119,8 +143,8 @@ export function SystemStrip() {
       className="shrink-0 border-t border-hairline px-3 py-2.5"
       title={t('monitor.strip')}
     >
-      {rows.map(({ key, label, pct, detail }) => (
-        <div key={key} className="flex items-center gap-2 py-[3px]">
+      {rows.map(({ key, label, pct, detail, title }) => (
+        <div key={key} className="flex items-center gap-2 py-[3px]" title={title} data-testid={`system-strip-${key}`}>
           {/* Wide enough for "Memory", which is the longest of the three in
               either language. At w-8 the English label ran into its own bar. */}
           <span className="w-12 shrink-0 truncate text-vp-xs text-ink-2">{label}</span>
@@ -146,15 +170,16 @@ export function SystemStrip() {
           <span className="w-9 shrink-0 text-right tabular text-vp-xs text-ink-2">
             {pct === null ? '—' : `${Math.round(pct)}%`}
           </span>
-          {/* Fixed width and no truncation: these three are the same kind of
-              fact and a column that sometimes ends in an ellipsis reads as a
-              layout that ran out of room rather than as a number.
+          {/* Fixed width: these are the same kind of fact and a column of
+              varying width reads as a layout that ran out of room. Truncated
+              only as a last resort, for a disk whose mount point is a long
+              name; the row's title has it whole.
 
               nowrap as well, and wide enough for the longest of them. "242.7
               GiB 可用" is two characters longer than "18.6 GiB 可用" and it wrapped
               -- one row of the three silently became two lines tall, which is
               worse than an ellipsis because it moves everything under it. */}
-          <span className="w-[88px] shrink-0 text-right tabular whitespace-nowrap text-vp-xs text-ink-2">
+          <span className="w-[88px] shrink-0 truncate text-right tabular whitespace-nowrap text-vp-xs text-ink-2" data-testid={`system-strip-${key}-detail`}>
             {detail}
           </span>
         </div>
@@ -202,4 +227,9 @@ function formatRateCompact(n: number): string {
     i++
   }
   return `${x < 10 ? x.toFixed(1) : Math.round(x)}${units[i]}`
+}
+
+/** Bytes at strip width: "195G", "820M". formatRateCompact without the rate. */
+function formatBytesCompact(n: number): string {
+  return formatRateCompact(n)
 }

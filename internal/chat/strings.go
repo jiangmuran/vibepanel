@@ -278,7 +278,7 @@ var strs = map[string][2]string{
 	"systemCPUWait":     {"CPU 采样中（%d 核）· 负载 %.2f / %.2f / %.2f", "CPU sampling (%d cores) · load %.2f / %.2f / %.2f"},
 	"systemMem":         {"内存 已用 %s / %s（%.0f%%）", "Memory %s / %s used (%.0f%%)"},
 	"systemSwap":        {"交换 已用 %s / %s", "Swap %s / %s used"},
-	"systemDisk":        {"磁盘 已用 %s / %s（%.0f%%），剩 %s", "Disk %s / %s used (%.0f%%), %s free"},
+	"systemDisk":        {"磁盘 %s 已用 %s / %s（%.0f%%），剩 %s", "Disk %s %s / %s used (%.0f%%), %s free"},
 	"systemTop":         {"最占资源的会话：", "Sessions using the most:"},
 	"systemAlertsOff":   {"告警：关", "Alerts: off"},
 	"systemAlertsOn": {
@@ -288,12 +288,12 @@ var strs = map[string][2]string{
 	"systemAlertsMuted": {"（你静音到 %s）", " (muted for you until %s)"},
 	"alertCPU":          {"▲ 机器告警：CPU %.0f%%，已持续 %d 分钟。", "▲ Machine alert: CPU at %.0f%% for %d minutes."},
 	"alertMem":          {"▲ 机器告警：内存已用 %.0f%%，只剩 %s。", "▲ Machine alert: memory %.0f%% used, %s left."},
-	"alertDisk":         {"▲ 机器告警：磁盘已用 %.0f%%，只剩 %s（%s）。", "▲ Machine alert: disk %.0f%% used, %s left (%s)."},
+	"alertDisk":         {"▲ 机器告警：磁盘 %s 已用 %.0f%%，只剩 %s。", "▲ Machine alert: disk %s %.0f%% used, %s left."},
 	"alertTopCPU":       {"用得最多：[%d] %s · CPU %.0f%%", "Using the most: [%d] %s · CPU %.0f%%"},
 	"alertTopMem":       {"用得最多：[%d] %s · 内存 %s", "Using the most: [%d] %s · memory %s"},
 	"recoveredCPU":      {"✓ 机器恢复：CPU 降到 %.0f%%。", "✓ Machine recovered: CPU down to %.0f%%."},
 	"recoveredMem":      {"✓ 机器恢复：内存降到 %.0f%%。", "✓ Machine recovered: memory down to %.0f%%."},
-	"recoveredDisk":     {"✓ 机器恢复：磁盘降到 %.0f%%。", "✓ Machine recovered: disk down to %.0f%%."},
+	"recoveredDisk":     {"✓ 机器恢复：磁盘 %s 降到 %.0f%%。", "✓ Machine recovered: disk %s down to %.0f%%."},
 	"alertHint": {
 		"回「系统」看详情，「静音告警 1小时」暂停。", "Reply system for details, mute alerts 1h to pause.",
 	},

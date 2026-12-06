@@ -270,6 +270,9 @@ func cmdServe(args []string) error {
 		},
 		Log: logger,
 	}
+	// The monitor's disks are every disk the panel has something on, which
+	// only the server knows (storage.go, DiskPlaces).
+	srv.Sampler.Places = srv.DiskPlaces
 
 	// Token usage reads the agents' own transcripts out of the home directory
 	// of whoever the panel runs as -- which is the same account that runs the

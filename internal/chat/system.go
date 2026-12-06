@@ -173,6 +173,9 @@ func (b *Bridge) checkAlerts(ctx context.Context) {
 		firing  bool
 		pct     float64
 		minutes int
+		// where and free are a disk's mount point and space left.
+		where string
+		free  uint64
 	}
 	var events []event
 	b.mu.Lock()
@@ -194,11 +197,11 @@ func (b *Bridge) checkAlerts(ctx context.Context) {
 			}
 			if !a.firing && now.Sub(a.over) >= time.Duration(cfg.CPUMinutes)*time.Minute {
 				a.firing = true
-				events = append(events, event{"cpu", true, pct, int(now.Sub(a.over).Minutes())})
+				events = append(events, event{kind: "cpu", firing: true, pct: pct, minutes: int(now.Sub(a.over).Minutes())})
 			}
 		case a.firing && pct < float64(cfg.CPUPercent-cpuClearBelow):
 			a.firing, a.over = false, time.Time{}
-			events = append(events, event{"cpu", false, pct, 0})
+			events = append(events, event{kind: "cpu", firing: false, pct: pct})
 		case pct < float64(cfg.CPUPercent):
 			a.over = time.Time{}
 		}
@@ -209,22 +212,28 @@ func (b *Bridge) checkAlerts(ctx context.Context) {
 		switch {
 		case !a.firing && pct >= float64(cfg.MemPercent):
 			a.firing = true
-			events = append(events, event{"mem", true, pct, 0})
+			events = append(events, event{kind: "mem", firing: true, pct: pct})
 		case a.firing && pct < float64(cfg.MemPercent-memClearBelow):
 			a.firing = false
-			events = append(events, event{"mem", false, pct, 0})
+			events = append(events, event{kind: "mem", firing: false, pct: pct})
 		}
 	}
-	if sample.DiskTotal > 0 {
-		pct := percentUsed(sample.DiskTotal-sample.DiskFree, sample.DiskTotal)
-		a := get("disk")
+	// Every disk the panel has something on, each its own alarm: a project
+	// disk filling up while the data directory's has room was the one this
+	// used to miss.
+	for _, d := range disksOf(sample) {
+		if d.Total == 0 {
+			continue
+		}
+		pct := percentUsed(d.Total-d.Free, d.Total)
+		a := get("disk:" + d.Mount)
 		switch {
 		case !a.firing && pct >= float64(cfg.DiskPercent):
 			a.firing = true
-			events = append(events, event{"disk", true, pct, 0})
+			events = append(events, event{kind: "disk", firing: true, pct: pct, where: d.Mount, free: d.Free})
 		case a.firing && pct < float64(cfg.DiskPercent-diskClearBelow):
 			a.firing = false
-			events = append(events, event{"disk", false, pct, 0})
+			events = append(events, event{kind: "disk", firing: false, pct: pct, where: d.Mount, free: d.Free})
 		}
 	}
 	b.mu.Unlock()
@@ -241,9 +250,9 @@ func (b *Bridge) checkAlerts(ctx context.Context) {
 		case e.kind == "mem":
 			say = append(say, msg(lang, "recoveredMem", e.pct))
 		case e.kind == "disk" && e.firing:
-			say = append(say, msg(lang, "alertDisk", e.pct, sysmon.FormatBytes(sample.DiskFree), sample.DiskPath))
+			say = append(say, msg(lang, "alertDisk", e.where, e.pct, sysmon.FormatBytes(e.free)))
 		default:
-			say = append(say, msg(lang, "recoveredDisk", e.pct))
+			say = append(say, msg(lang, "recoveredDisk", e.where, e.pct))
 		}
 	}
 
@@ -356,9 +365,12 @@ func (b *Bridge) systemReport(ctx context.Context, p store.ChatPeer, lang string
 	if s.SwapTotal > 0 {
 		lines = append(lines, msg(lang, "systemSwap", sysmon.FormatBytes(s.SwapTotal-s.SwapFree), sysmon.FormatBytes(s.SwapTotal)))
 	}
-	if s.DiskTotal > 0 {
-		used := s.DiskTotal - s.DiskFree
-		lines = append(lines, msg(lang, "systemDisk", sysmon.FormatBytes(used), sysmon.FormatBytes(s.DiskTotal), percentUsed(used, s.DiskTotal), sysmon.FormatBytes(s.DiskFree)))
+	for _, d := range disksOf(s) {
+		if d.Total == 0 {
+			continue
+		}
+		used := d.Total - d.Free
+		lines = append(lines, msg(lang, "systemDisk", d.Mount, sysmon.FormatBytes(used), sysmon.FormatBytes(d.Total), percentUsed(used, d.Total), sysmon.FormatBytes(d.Free)))
 	}
 	if top := b.consumers(ctx, usage, false, 3); len(top) > 0 {
 		lines = append(lines, msg(lang, "systemTop"))
@@ -391,4 +403,17 @@ func uptime(seconds int64, lang string) string {
 		return fmt.Sprintf(pick(lang, "%d 小时", "%dh"), int(d.Hours()))
 	}
 	return fmt.Sprintf(pick(lang, "%d 分钟", "%dm"), int(d.Minutes()))
+}
+
+// disksOf is the sample's disks, or the data directory's alone when the list
+// has not been read yet (the sampler fills it in the background) or the
+// sample came from somewhere that does not fill it.
+func disksOf(s sysmon.Sample) []sysmon.Disk {
+	if len(s.Disks) > 0 {
+		return s.Disks
+	}
+	if s.DiskTotal == 0 {
+		return nil
+	}
+	return []sysmon.Disk{{Filesystem: sysmon.Filesystem{Mount: s.DiskPath, Total: s.DiskTotal, Free: s.DiskFree}}}
 }

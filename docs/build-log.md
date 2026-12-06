@@ -29631,3 +29631,50 @@ the marker, not pruning the default after a move, accepting any parent as a
 root, and not writing the marker each turn a test red. temp-check drives the
 section in a browser: refused on screen, moved, the next temporary session
 made under the new root and deleted there, at desktop and phone width.
+
+## 2026-12-06 — The monitor on a machine with more than one disk, and many cores
+
+「考虑多硬盘/多cpu的右下角监控应该怎么设计」. The monitor had one disk, the
+data directory's, and its read and write rates were the whole machine's
+(`/proc/vmstat`). A project on a second disk could fill it with nothing on
+screen. And the per-core view averaged adjacent pairs past 32 cores, so on a
+64-core machine one core pinned at 100% beside an idle one drew a 50% bar --
+the single-threaded job that view exists to show was the thing it hid, the
+same way the total does: one core flat out on eighteen moves it by five
+points.
+
+**The sample now has `disks`**: every filesystem the panel has something on
+-- the data directory, the Storage places, every project's directory --
+grouped by mount, each with its own size, its own read and write rates from
+`/proc/diskstats` (by the mount's major:minor; nil for btrfs subvolumes, zfs
+and network mounts, which diskstats does not list), the panel's places on it
+and a count of projects. A count, not names. It is refreshed every five
+seconds on a goroutine of its own and the request reads the last answer:
+statfs on a network mount whose server has gone away blocks, and a monitor
+that blocks is the panel not answering. `diskTotal`/`diskFree`/`diskPath` stay
+the data directory's for the readers that mean exactly that (doctor's "can
+the panel write"). Share pages and plugins restate their fields, so mount
+points and devices go nowhere new.
+
+**The corner** keeps its four rows and their heights. The disk row shows the
+*fullest* disk, which is not always the data directory's, with its mount's
+last part when there is more than one ("projects · 60G") and every disk in
+the row's title. The CPU row's detail says 「单核 100%」 instead of the core
+count when one core is at 90% or more while the total is under half.
+
+**The full monitor** lists every disk, fullest first, each with what is on
+it (「临时会话 · 5 个项目」 on its own wrapping line, because beside the free
+space it was cut to "te…"), and keeps the one-disk card exactly as it was.
+The per-core view names the busiest core, groups cores by physical package
+on a machine with more than one, and past 32 in a group draws a grid of
+cells, one per core, instead of averaging: 128 cores fit in four rows.
+
+The chat bridge's disk alert is per disk now, naming the mount, and its
+status line lists each disk.
+
+This machine has one disk, so `make monitor-check` answers `/api/system`
+itself: three disks (the fullest not the data directory's, one with a long
+mount name), 64 cores on two sockets with one pinned at a 4% total, 128 cores
+on one, and one disk with eight cores, which must look as before -- at two
+widths, both themes and languages. It also asks the real server's list for
+the data directory and the project it made. Mutation-tested on both sides.

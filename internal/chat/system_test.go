@@ -65,7 +65,7 @@ func TestSystemNamesTheMachineAndWhoIsUsingIt(t *testing.T) {
 	r.b.SetMonitor(m.read)
 	r.say("me", "系统")
 	got := r.ad.last()
-	for _, want := range []string{"已运行 3 天", "CPU 42%（8 核）", "负载 3.50", "内存 已用 12.0 GiB / 16.0 GiB（75%）", "磁盘 已用", "（60%）", fmt.Sprintf("[%d] build · CPU 31%%", h), "告警：开"} {
+	for _, want := range []string{"已运行 3 天", "CPU 42%（8 核）", "负载 3.50", "内存 已用 12.0 GiB / 16.0 GiB（75%）", "磁盘 /data 已用", "（60%）", fmt.Sprintf("[%d] build · CPU 31%%", h), "告警：开"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("report lacks %q:\n%s", want, got)
 		}
@@ -139,7 +139,7 @@ func TestAlertsFireOnceHoldAndRecover(t *testing.T) {
 	m.set(10, 80, 96)
 	r.b.checkAlerts(r.ctx)
 	got := alertsSent(r)
-	if len(got) != 5 || !strings.Contains(got[3], "内存降到 80%") || !strings.Contains(got[4], "磁盘已用 96%") || !strings.Contains(got[4], "/data") {
+	if len(got) != 5 || !strings.Contains(got[3], "内存降到 80%") || !strings.Contains(got[4], "磁盘 /data 已用 96%") {
 		t.Fatalf("memory recovery and disk: %q", got)
 	}
 	if !strings.Contains(got[4], "静音告警") {
@@ -204,5 +204,34 @@ func TestAlertThresholdsAreValidated(t *testing.T) {
 	}
 	if DefaultAlerts().Validate() != nil || ParseAlerts("{bad").CPUMinutes != DefaultAlerts().CPUMinutes {
 		t.Error("defaults")
+	}
+}
+
+// A second disk filling up alerts on its own, named, while the data
+// directory's disk has room: the case one disk-wide alarm could not see.
+func TestEachDiskAlertsOnItsOwn(t *testing.T) {
+	r := newRig(t, Capabilities{Proactive: true})
+	r.peer("me", store.PeerPaired, store.ModeNormal)
+	cpu := 5.0
+	sample := sysmon.Sample{
+		CPUReadable: true, CPUPercent: &cpu, Cores: 8, MemTotal: 16 * gib, MemAvailable: 12 * gib,
+		DiskTotal: 500 * gib, DiskFree: 400 * gib, DiskPath: "/data",
+		Disks: []sysmon.Disk{
+			{Filesystem: sysmon.Filesystem{Mount: "/", Total: 500 * gib, Free: 400 * gib}, Roles: []string{"data"}},
+			{Filesystem: sysmon.Filesystem{Mount: "/mnt/projects", Total: 1000 * gib, Free: 10 * gib}, Projects: 3},
+		},
+	}
+	r.b.SetMonitor(func(context.Context) (sysmon.Sample, map[string]sysmon.Usage) { return sample, nil })
+	r.b.checkAlerts(r.ctx)
+	got := alertsSent(r)
+	if len(got) != 1 || !strings.Contains(got[0], "磁盘 /mnt/projects 已用 99%") {
+		t.Fatalf("alerts: %q", got)
+	}
+	r.say("me", "系统")
+	report := r.ad.last()
+	for _, want := range []string{"磁盘 / 已用", "磁盘 /mnt/projects 已用"} {
+		if !strings.Contains(report, want) {
+			t.Fatalf("report lacks %q:\n%s", want, report)
+		}
 	}
 }

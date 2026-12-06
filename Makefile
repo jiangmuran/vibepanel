@@ -71,6 +71,10 @@ archive-check: build  ## Archiving a project: the sidebar, the list, the picker,
 temp-check: build     ## Temporary sessions: the picker, the group, the bar, end and keep, a phone
 	cd web && npm run check:temp
 
+.PHONY: monitor-check
+monitor-check: build  ## Many disks and many cores: the corner and the monitor, from made-up samples
+	cd web && npm run check:monitor
+
 .PHONY: render-check
 render-check: build   ## Drive the real binary with a real browser
 	cd web && npm run check:render
