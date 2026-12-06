@@ -601,6 +601,20 @@ const DICT = {
     zh: '面板前面的代理拒收了这个文件（413），要调大它的上传上限',
     en: 'A proxy in front of the panel refused a file this size (413); raise its upload limit',
   },
+  // The browser could not read the file at all: a folder, or almost always a
+  // drag out of WinRAR or 7-Zip, whose temporary copy is deleted as soon as
+  // the drop lands (see readIntoMemory). The fix is the person's, so the
+  // sentence says what it is.
+  'upload.unreadable': {
+    zh: '读不到 {name}：文件夹不能上传，压缩包里的文件要先解压再拖进来',
+    en: 'Could not read {name}: folders cannot be uploaded, and a file in an archive has to be extracted first',
+  },
+  // Checked in the page before any file is read: the files go into memory
+  // first (see readIntoMemory), and the server's cap is 256 MiB per upload.
+  'upload.overLimit': {
+    zh: '一次最多上传 256 MiB',
+    en: 'One upload is at most 256 MiB',
+  },
   'upload.progress': { zh: '上传进度', en: 'Upload progress' },
 
   'files.where': { zh: '位置', en: 'Location' },

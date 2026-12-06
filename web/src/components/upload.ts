@@ -1,5 +1,6 @@
-import { api, UploadTransportError } from '../protocol/api'
+import { api, UnreadableFileError, UploadTooLargeError, UploadTransportError } from '../protocol/api'
 import { t } from '../i18n'
+import { safeText } from './text'
 
 /**
  * Every file in a drop or a paste.
@@ -86,6 +87,10 @@ export async function uploadFiles(
  */
 export function uploadErrorText(err: unknown): string {
   if (err instanceof UploadTransportError) return t(`upload.${err.kind}`)
+  // A filename is text the panel did not write: through safeText, like every
+  // other name that reaches the screen.
+  if (err instanceof UploadTooLargeError) return t('upload.overLimit')
+  if (err instanceof UnreadableFileError) return t('upload.unreadable', { name: safeText(err.file) })
   return err instanceof Error ? err.message : t('upload.failed')
 }
 

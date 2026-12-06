@@ -166,7 +166,8 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 
 // maxUploadBytes bounds one request. Generous enough for the screenshots and
 // logs this exists for, small enough that a mistyped path cannot fill the disk
-// before anyone notices.
+// before anyone notices. web/src/protocol/api.ts checks the same number as
+// MAX_UPLOAD_BYTES before it reads a drop into memory; change both.
 const maxUploadBytes = 256 << 20
 
 // previewMaxBytes bounds what one click can pull off the disk.

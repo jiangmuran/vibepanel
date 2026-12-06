@@ -4737,6 +4737,76 @@ browser = await chromium.launch({ headless: true })
     if (!(landed.entries ?? []).some((e) => e.name === 'dropped-note.txt')) {
       note('FAIL', 'files', 'the dropped file is not in the project directory')
     }
+
+    // A drop the way an archive manager makes one: a path on disk that is gone
+    // by the time the page reads it. WinRAR and 7-Zip extract into a staging
+    // folder under %TEMP% as the button is released and delete it as soon as
+    // the drop returns, before any script has run. On Windows Chrome that took
+    // the tab down every time; here the send failed and the panel said it
+    // could not be reached. See readIntoMemory in protocol/api.ts.
+    //
+    // Through CDP rather than a DataTransfer built in the page: the File has to
+    // be backed by a path for any of this to happen, and only the browser makes
+    // one of those. Every other drop in this file is bytes, so the first half,
+    // the same drop with the file still there, was not covered either.
+    {
+      const cdp = await page.context().newCDPSession(page)
+      const box = await zone.boundingBox()
+      const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      const drag = async (file, beforeDrop = () => {}) => {
+        const data = { items: [], files: [file], dragOperationsMask: 1 }
+        await cdp.send('Input.dispatchDragEvent', { type: 'dragEnter', ...at, data })
+        await cdp.send('Input.dispatchDragEvent', { type: 'dragOver', ...at, data })
+        // Chromium keeps the paths it read at dragenter and does not look again
+        // at the drop, which is what makes deleting here the archiver's case
+        // and not a race against the page.
+        beforeDrop()
+        await cdp.send('Input.dispatchDragEvent', { type: 'drop', ...at, data })
+      }
+      const stage = mkdtempSync(join(tmpdir(), 'Rar$DRa'))
+      let crashed = false
+      const onCrash = () => { crashed = true }
+      page.on('crash', onCrash)
+      try {
+        const present = join(projRoot, 'from-disk.txt')
+        rmSync(present, { force: true })
+        writeFileSync(join(stage, 'from-disk.txt'), 'PATH_BACKED_DROP_OK\n')
+        await drag(join(stage, 'from-disk.txt'))
+        let got = ''
+        for (let i = 0; i < 25 && !got; i++) {
+          await sleep(300)
+          if (existsSync(present)) got = readFileSync(present, 'utf8')
+        }
+        if (got !== 'PATH_BACKED_DROP_OK\n') {
+          note('FAIL', 'files', `a file dropped from disk landed as ${JSON.stringify(got)}`)
+        } else {
+          note('PASS', 'files', 'a file dropped from disk lands in the project with its bytes')
+        }
+        rmSync(present, { force: true })
+
+        writeFileSync(join(stage, 'in-archive.txt'), 'x')
+        await drag(join(stage, 'in-archive.txt'), () => rmSync(stage, { recursive: true, force: true }))
+        let said = []
+        for (let i = 0; i < 25; i++) {
+          await sleep(300)
+          said = await page.locator('[data-testid="toast"]').allInnerTexts().catch(() => [])
+          if (crashed || said.some((s) => s.includes('in-archive.txt'))) break
+        }
+        if (crashed) {
+          note('FAIL', 'files', 'dropping a file that was deleted after dragenter crashed the page')
+        } else if (!said.some((s) => s.includes('in-archive.txt') && s.includes('extracted'))) {
+          note('FAIL', 'files',
+            'a dropped file deleted before it was read did not say which file or what to do: ' +
+            JSON.stringify(said))
+        } else {
+          note('PASS', 'files', 'a file gone before it was read is named, with what to do about it')
+        }
+      } finally {
+        page.off('crash', onCrash)
+        rmSync(stage, { recursive: true, force: true })
+        await cdp.detach().catch(() => {})
+      }
+    }
     // A screenshot pasted into the terminal.
     //
     // xterm's paste handling is for text, so an image landed nowhere: ctrl-V

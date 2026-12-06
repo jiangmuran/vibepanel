@@ -29477,3 +29477,74 @@ several to surprise somebody:
   at all.
 
 Each guard was removed in turn and its test watched go red.
+
+## 2026-12-05 — A file dragged out of WinRAR crashed the page
+
+Reported as 「在 Windows 上从 WinRAR 里拖一个文件到 vibepanel 的对话框，
+Chrome 页面稳定崩溃」. Not reproducible on Linux, so what follows is what was
+established from source and from measurement, and where the two stop.
+
+An archive manager has no file to hand over until the drop, so it stages one
+in a folder under `%TEMP%` (`Rar$DRa…` for WinRAR, `7zE…` for 7-Zip). 7-Zip
+extracts as the button is released and deletes the folder as soon as
+`DoDragDrop` returns. Its `PanelDrag.cpp` says so, and says something worse:
+an early `CF_HDROP` request gets the empty staging *directory* rather than the
+files, and "some programs (like Edge in Win10) can use names from
+IDataObject::GetData() call that was called before
+IDropSource::QueryContinueDrag()". Chromium is that program.
+`WebContentsViewAura` reads the paths at dragenter and sends those to the page
+at the drop without asking again, and the page's drop handler runs after the
+OLE drop has returned. WinRAR is closed source; what it does was measured
+instead (below). So by the time a script sees the File, it can be a path to
+something that no longer exists, that does not exist yet, or that was never a
+file.
+
+A dropped File put into a FormData goes out as that path (for a file-backed
+File, Blink's encoder calls `AppendFile(path, mtime)` rather than copying
+bytes), and the browser process opens it when the request is sent. On Linux
+Chromium, driven through CDP with a real path deleted after the drop, a
+staging directory, and a path that never existed, the send fails with
+`ERR_FILE_NOT_FOUND` or `ERR_ACCESS_DENIED`, and the panel said
+「没有连上面板」, which blames the wrong thing. On Windows Chrome the
+reporter's tab died instead. Which line in Chrome does that was not found:
+the Windows-only code on this path is the drag source handling and the file
+open, and neither could be run here.
+
+`api.upload` now reads every file with `arrayBuffer()` before it opens a
+request and sends the copy. That takes the path out of the request entirely,
+so the browser never reopens it, and it turns a file that is gone into an
+exception the page catches: `UnreadableFileError`, shown as 「读不到
+report.txt：文件夹不能上传，压缩包里的文件要先解压再拖进来」. The check had to be
+the full read. Measured in Chromium on all three shapes, `size` reads 0 and
+`slice(0, 1).arrayBuffer()` resolves, because a snapshot that failed is an
+empty file; only reading the whole thing rejects. The copy is in memory, which
+the server's 256 MiB cap on one upload bounds; a 50 MB drop read and sent in
+about a quarter of a second, byte for byte.
+
+It is the one place every upload goes through, so the terminal drop, the file
+panel's drop and a pasted file all take it. `render-check` now makes a real
+path-backed drop through CDP, which nothing did before (every other drop in it
+is bytes built in the page): one with the file present, which has to land with
+its bytes, and one deleted between dragenter and the drop, which has to name
+the file and say to extract it, without the page crashing.
+
+Then measured on the reporter's machine (Windows, Chrome, WinRAR), with a
+throwaway page that starts a read inside the drop handler, the earliest a page
+can, and again at 50 ms, 300 ms, 1 s, 3 s and 10 s. The file reported `size`
+0, `webkitGetAsEntry()` null and a `lastModified` of the moment of the drop,
+and every read rejected with `NotReadableError` (Linux names the same thing
+`NotFoundError`). Those are the readings of a path with nothing behind it,
+and they did not change in ten seconds. So this is not a race a faster read
+could win, nor a late extraction a retry could wait for: WinRAR never put the
+file where Chrome said it was, and `Files` was the only data in the drop. No
+page can make that file exist. The panel's part is to not crash and to say
+what to do, which this fix does; uploading straight out of WinRAR is not
+possible from a web page.
+
+Added at review: reading into memory first moved the 256 MiB cap from after
+the send to after the read, so a 4 GB drop would have been read whole into the
+tab before the server refused it -- a crash from the other direction. The
+total size is now checked before anything is read (`MAX_UPLOAD_BYTES`, the
+same number as the server's `maxUploadBytes`), and an over-limit drop says so
+without reading or sending. A file that is gone reads as size 0, so the check
+never hides the unreadable case.
