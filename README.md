@@ -69,16 +69,17 @@ Unattended installs, user vs. system units, creating the first account from the 
 
 ## What It Does
 
-### 1. Multi-project session orchestration & four built-in themes
+### 1. Multi-project session orchestration, two themes, and motion
 
 - **Glanceable state by shape and color**: Sessions group under their project and encode state with distinct geometry as well as hue—`▲` waiting on you, `●` working, `✓` done, `□` exited cleanly, `×` exited non-zero—so status stays legible in a dark room at 2am or with color-vision deficiency.
 - **Project-scoped scratch terminals**: A collapsible bottom terminal strip follows the active project rather than a single session, giving you a shell right below the agent to inspect `git diff` or run a command without interrupting the conversation.
-- **Two design languages, four built-in palettes**: Ships with **Graphite Light / Graphite Dark** (crisp neutral surfaces and monochrome primary controls) and **Cotton Paper / Warm Obsidian** (low-glare warm paper and mineral charcoal tones), applied before first paint with zero flash, alongside support for plugin themes.
+- **One light theme, one dark theme**: Light is ink green on a clean warm-white ground; dark is coral on near-black. The terminal sits on a raised card beside a borderless sidebar. The theme is applied before first paint, so there is no flash, and plugins can still add their own.
+- **Motion that follows the finger**: Dialogs, menus and toasts leave as well as arrive, on spring curves. The selection slides between rows, and re-sorted rows glide to their new places. On a phone, sheets and the drawer track your finger and close or spring back depending on where the flick was heading. All of it switches off under *reduce motion*.
 
 <p align="center">
-  <img src="docs/images/themes-showcase.png" width="100%" alt="Four built-in themes: Graphite Dark, Graphite Light, Warm Obsidian, and Cotton Paper">
+  <img src="docs/images/themes-showcase.png" width="100%" alt="The light and dark themes side by side">
 </p>
-<p align="center"><sub>Built-in palettes: Graphite Dark &amp; Light alongside Warm Obsidian &amp; Cotton Paper</sub></p>
+<p align="center"><sub>Light (ink green) and dark (coral), the same session in both</sub></p>
 
 ### 2. Built-in file viewer, in-place editor & exact agent hooks
 
