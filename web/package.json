@@ -21,6 +21,7 @@
     "check:resources": "node scripts/resources-check.mjs",
     "check:archive": "node scripts/archive-check.mjs",
     "check:temp": "node scripts/temp-check.mjs",
+    "check:motion": "node scripts/motion-check.mjs",
     "check:monitor": "node scripts/monitor-check.mjs",
     "check:plugins": "node scripts/plugins-check.mjs"
   },

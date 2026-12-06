@@ -220,29 +220,19 @@ describe('theme tokens', () => {
   })
 })
 
-describe('the built-in themes beside light and dark', () => {
+describe('the built-in themes', () => {
   /*
-   * A theme chosen by name is still under the system's media query: on a dark
-   * device `:root:not([data-theme='light'])` matches porcelain, so a colour
-   * porcelain does not declare arrives from the dark palette. Each of these
-   * blocks therefore has to declare everything the forced dark block does.
+   * Only light and dark are built in. A block for any other built-in name is
+   * one the toggle cannot reach and the pre-paint script will not apply: a
+   * palette left behind after the theme was retired, which the next person to
+   * edit the tokens updates for nothing. Plugin themes are `ext-*` and live in
+   * their own stylesheet.
    */
-  const dark = (() => {
-    const at = stripped.indexOf(":root[data-theme='dark']")
-    return new Set(declaredProperties(blockAt(stripped, at).body).filter((p) => p.startsWith('--')))
-  })()
-
-  for (const name of ['porcelain', 'wujin']) {
-    it(`${name} declares every token the dark theme declares`, () => {
-      const at = stripped.indexOf(`:root[data-theme='${name}']`)
-      expect(at, `no block for ${name}`).toBeGreaterThan(-1)
-      const own = new Set(declaredProperties(blockAt(stripped, at).body))
-      expect(dark.size).toBeGreaterThan(40)
-      for (const prop of dark) {
-        expect(own.has(prop), `${name} leaves ${prop} to whichever of light and dark the system picks`).toBe(true)
-      }
-    })
-  }
+  it('has a block for no theme beyond light and dark', () => {
+    const names = [...stripped.matchAll(/:root\[data-theme='([^']+)'\]/g)].map((m) => m[1])
+    const stray = names.filter((n) => n !== 'light' && n !== 'dark')
+    expect(stray).toEqual([])
+  })
 })
 
 describe('forced colours', () => {

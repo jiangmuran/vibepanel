@@ -1,1 +1,0 @@
-export{t as javascript}from"./dist-BdfljwX2.js";

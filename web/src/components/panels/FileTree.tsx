@@ -19,6 +19,7 @@ import { t, useLang } from '../../i18n'
 import type { PanelDensity } from '../chrome'
 import { filesFrom, uploadFiles } from '../upload'
 import { LazyFileViewer } from '../viewer/lazy'
+import { Presence } from '../Presence'
 import { RepoLine } from './RepoLine'
 import { copyTextInGesture } from '../../clipboard'
 import { formatAgo } from './ago'
@@ -836,27 +837,29 @@ export function FileTree({
         </div>
       )}
 
-      {previewing && (
-        // No fallback: the chunk is local and arrives within a frame or two,
-        // and a spinner flashed for that long is noise.
-        <Suspense fallback={null}>
-          {/* Not keyed by path: the viewer keys its own content, and keying
-              the dialog as well would remount it on every next file and
-              lose where the focus goes back to. */}
-          <LazyFileViewer
-            projectId={projectId}
-            projectName={projectName}
-            entry={previewing}
-            files={listing?.entries.filter((e) => !e.isDir) ?? []}
-            onOpen={setPreviewing}
-            onReveal={(dir) => {
-              setPreviewing(null)
-              setPath(dir)
-            }}
-            onClose={() => setPreviewing(null)}
-          />
-        </Suspense>
-      )}
+      <Presence show={previewing !== null}>
+        {previewing && (
+          // No fallback: the chunk is local and arrives within a frame or two,
+          // and a spinner flashed for that long is noise.
+          <Suspense fallback={null}>
+            {/* Not keyed by path: the viewer keys its own content, and keying
+                the dialog as well would remount it on every next file and
+                lose where the focus goes back to. */}
+            <LazyFileViewer
+              projectId={projectId}
+              projectName={projectName}
+              entry={previewing}
+              files={listing?.entries.filter((e) => !e.isDir) ?? []}
+              onOpen={setPreviewing}
+              onReveal={(dir) => {
+                setPreviewing(null)
+                setPath(dir)
+              }}
+              onClose={() => setPreviewing(null)}
+            />
+          </Suspense>
+        )}
+      </Presence>
     </div>
   )
 }

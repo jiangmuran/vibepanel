@@ -1,5 +1,4 @@
 import { lazy, Suspense, useCallback, type ComponentProps, type ComponentType, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import {
   ChevronLeft,
   ChevronRight,
@@ -60,6 +59,7 @@ import type { PdfFailure } from './PdfView'
 import { MAX_ZOOM, MIN_ZOOM, zoomAbout, percent, type Zoom } from './zoom'
 import { lineSeparator } from './editlangs'
 import type { EditorHandle } from './FileEditor'
+import { LeavingPortal } from '../Presence'
 
 /**
  * The document renderer, fetched the first time a Markdown file is opened.
@@ -223,7 +223,8 @@ export function FileViewer(props: ViewerProps) {
   const onOpen = guard(props.onOpen)
   const onReveal = guard(props.onReveal)
   useDialogFocus(boxRef, onClose, { escape: false })
-  return createPortal(
+  return (
+    <LeavingPortal>
     <div
       className="vp-backdrop @container fixed inset-0 z-50 flex items-stretch justify-center bg-black/40"
       onClick={onClose}
@@ -257,8 +258,8 @@ export function FileViewer(props: ViewerProps) {
           keysRef={keysRef}
         />
       </div>
-    </div>,
-    document.body,
+    </div>
+    </LeavingPortal>
   )
 }
 

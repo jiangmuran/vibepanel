@@ -56,6 +56,7 @@ import { safeText } from './text'
 import { useDialogFocus } from './useDialogFocus'
 import { useSlidingMarker } from './useSlidingMarker'
 import { NARROW_QUERY, useMediaQuery } from '../hooks/useMediaQuery'
+import { useLeaving } from './Presence'
 
 const CADENCES = [1000, 2000, 5000] as const
 type CadenceMs = (typeof CADENCES)[number]
@@ -889,7 +890,11 @@ export function MonitorView({
   // user can type in the terminal beside the live monitor while Escape still closes.
   useDialogFocus(dialogRef, onClose, { escape: !isDrawer })
 
+  const leaving = useLeaving()
   useEffect(() => {
+    // Closed and playing its exit (Presence): a second Escape or Enter is
+    // not an answer to anything.
+    if (leaving) return
     if (!isDrawer) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented) {
@@ -899,7 +904,7 @@ export function MonitorView({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [isDrawer, onClose])
+  }, [isDrawer, onClose, leaving])
 
   const changeSize = (next: SizeMode) => {
     setSizeMode(next)

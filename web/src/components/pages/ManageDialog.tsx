@@ -15,6 +15,7 @@ import { safeText } from '../text'
 import { useSlidingMarker } from '../useSlidingMarker'
 import { DataForm } from './DataForm'
 import { BlockTitle } from './bits'
+import { openModal } from '../Presence'
 
 /**
  * Managing one page: its admin page, its data, its sources and secrets, and
@@ -86,7 +87,7 @@ export function ManageDialog({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       // A confirmation asked from inside this dialog answers Escape itself.
-      if (document.querySelector('[data-vp-modal="confirm"]')) return
+      if (openModal('confirm')) return
       e.stopPropagation()
       onClose()
     }

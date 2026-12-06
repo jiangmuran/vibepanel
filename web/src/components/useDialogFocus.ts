@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 
 import { escapeClosesThis, nextTabIndex, shouldRestoreFocus } from './dialogFocus'
+import { useLeaving } from './Presence'
 
 /**
  * Open dialogs, oldest first. Settings can raise a confirmation, so the
@@ -51,9 +52,13 @@ export function useDialogFocus(
     typeof document === 'undefined' ? null : document.activeElement,
   )
 
+  const leaving = useLeaving()
+
   useEffect(() => {
     const root = ref.current
-    if (!root) return
+    // Closed and playing its exit (Presence): the cleanup below has already
+    // run for the open dialog, which handed the focus back.
+    if (!root || leaving) return
     const me = {}
     stack.push(me)
 
@@ -112,5 +117,5 @@ export function useDialogFocus(
         from.focus()
       }
     }
-  }, [ref, escape, opener])
+  }, [ref, escape, opener, leaving])
 }

@@ -527,7 +527,7 @@ export function RightPanel(props: Props) {
           ? 'vp-edge-in-right absolute inset-y-0 right-0 z-30 flex border-l border-hairline shadow-2xl vp-solid'
           : placement === 'fill'
             ? 'flex min-h-0 w-full flex-1 vp-solid'
-            : 'vp-edge-in-right flex shrink-0 border-l border-hairline vp-blur'
+            : 'vp-edge-in-right flex shrink-0 py-[var(--vp-gutter)]'
       }
       style={placement === 'sheet' ? { width: `min(${width}px, calc(100% - 3rem))` } : placement === 'fill' ? undefined : { width }}
     >

@@ -38,16 +38,28 @@ export function terminalTheme(): ITheme {
 
 /**
  * The themes styles.css carries a block for, in the order the toggle walks
- * them. `light` and `dark` are the pair `system` chooses between; `porcelain`
- * and `wujin` are a second pair somebody picks by name.
+ * them: the pair `system` chooses between.
  *
  * index.html's pre-paint script repeats this list, because it runs before any
  * module does. theme.test.ts fails when the two disagree: a theme missing
  * there is a theme that is stored, shown as chosen by the toggle, and never
  * applied after a reload.
  */
-export const BUILT_IN_THEMES = ['light', 'dark', 'porcelain', 'wujin'] as const
+export const BUILT_IN_THEMES = ['light', 'dark'] as const
 export type BuiltInTheme = (typeof BUILT_IN_THEMES)[number]
+
+/**
+ * Themes the panel used to ship, and the one that replaced each.
+ *
+ * Somebody who picked Cotton Paper has it in localStorage, and without this the
+ * value matches nothing and they are silently moved to whatever the system
+ * prefers -- a dark panel at noon for somebody who chose a light one. The
+ * pre-paint script in index.html maps the same two names.
+ */
+export const LEGACY_THEMES: Readonly<Record<string, BuiltInTheme>> = {
+  porcelain: 'light',
+  wujin: 'dark',
+}
 
 function isBuiltInTheme(v: string): v is BuiltInTheme {
   return (BUILT_IN_THEMES as readonly string[]).includes(v)
@@ -83,6 +95,11 @@ export function loadTheme(): ThemeChoice {
   try {
     const v = localStorage.getItem(STORAGE_KEY)
     if (v === 'system' || (v && isBuiltInTheme(v))) return v
+    if (v && Object.hasOwn(LEGACY_THEMES, v)) {
+      const now = LEGACY_THEMES[v]
+      localStorage.setItem(STORAGE_KEY, now)
+      return now
+    }
     if (v && isPluginTheme(v)) return v
   } catch {
     /* private mode */

@@ -29713,3 +29713,254 @@ panel's through the routes it traced, and five things worth fixing:
 
 Each has a test that fails with its guard removed. The two timeouts do not:
 a statfs that hangs needs a mount that hangs.
+
+## 2026-12-06 — Two themes, and things that leave as well as arrive
+
+The ask was "Apple's sense of texture and motion". Screenshots of the panel
+as it ships said what was missing more precisely than the source did: every
+dialog, drawer, sheet, menu and toast arrived with an animation and left with
+none, all motion was one 80–200ms curve with nothing that could be
+interrupted, and the four built-in themes were a cold graphite pair with an
+indigo accent and a warm pair whose neutrals were tinted yellow-brown. The
+design was settled on a canvas first (desktop, two phones, a curve lab, the
+two palettes, the README), and this is the first of three steps.
+
+### Two themes
+
+Light and dark only. The owner disliked the indigo outright, liked the warm
+pair's orange and a deep green, and called the first fusion (warm paper,
+moss, terracotta) 「有点污污的」. The muddiness was the neutrals: a hue in the
+ground plus a desaturated accent reads as dirt. So the grounds are now
+nearly hueless (`#f5f5f1` / `#141413`) and the colour is in the accents,
+which complement each other across the pair:
+
+- light leads with ink green `#12694b`; orange (`#a84a0a`) is waiting;
+- dark leads with coral `#ff8a5b`; waiting is amber `#f7b84a`, pulled away
+  from the accent by hue; done is mint `#5fd08f`, the accent's complement.
+
+The primary button is the accent fill in both, where it used to be
+monochrome. Everything still clears what `contrast.test.ts` asks; the lowest
+is light's waiting at 4.82:1 on `--vp-surface-2`.
+
+Somebody who chose Cotton Paper or Warm Obsidian has `porcelain` or `wujin`
+in localStorage. Unmapped, that matches nothing and they would follow the
+system preference instead of the light or dark panel they chose, so both the
+pre-paint script and `loadTheme` map the two names onto their replacements
+(`LEGACY_THEMES`), and `loadTheme` stores the new value. `theme.test.ts`
+holds both places to the table, and `styles.test.ts` now fails on any
+built-in `[data-theme]` block other than light and dark, so a retired
+palette cannot linger to be edited for nothing.
+
+### Springs
+
+Three curves as CSS `linear()`, derived from SwiftUI's
+`spring(response, dampingFraction)`: snappy (0.30, 1.0) for presses and
+selection, smooth (0.42, 1.0) for drawers and sheets, bouncy (0.42, 0.8),
+1.5% past its end, for a dialog arriving and nothing else. They are tokens
+outside `--vp-*` (`--motion-*`), so the plugin contract's base tokens are
+untouched. `motion.test.ts` recomputes each from its two numbers and compares
+all 37 stops, because a typo in one stop still parses and is found only by
+somebody watching a dialog jerk.
+
+Fade and movement are separate animations: a fade on a spring's curve hangs
+half-transparent through the spring's long tail. A press now gives to 0.97
+in 80ms and springs back, where it used to be 0.99 on the same curve both
+ways, which read as a colour change rather than a press.
+
+### Leaving
+
+`Presence` keeps a subtree mounted while it plays an exit: it renders the
+children it last had while shown (the parent's `{x && <Dialog x={x}/>}` is
+already null), marks it `data-vp-leaving` and `inert`, and unmounts when the
+animations under it whose names end in `-out` have finished -- at once if
+there are none, as under reduced motion. Exits are quicker than entrances
+and accelerate away (150–240ms). Every overlay App mounts is wrapped, and the
+file tree's viewer, the plugin install screen, the confirmation dialog and
+the "more" menu. Toasts are a list, where the gone item is gone from the
+parent as well, so the stack keeps dismissed ones in place for their exit
+and renames them `toast-leaving` so nothing counting toasts counts them.
+
+`focus.ts` reads "is a modal open" from the DOM; a leaving dialog is skipped,
+or the first keys typed after closing one would be refused by the terminal
+for 200ms.
+
+The modal backdrop lost its 3px blur: a blur over a WebGL terminal is a
+compositing cost on every frame of the animation, and the dim alone says
+"behind".
+
+### The work on a card
+
+On a wide screen the column with the terminal is now the one surface that
+floats: rounded, inset 8px from the window on every side, lifted by
+`--depth-card`. The sidebar and the right panel lost their borders and their
+frosted backgrounds and sit on the window's ground, because the card's edge
+already is the border between them. The sidebar's header lost its rule too:
+the card's own header sits a gutter lower, and two lines 8px apart read as a
+misprint. Not on a phone, where a gutter costs characters on every line.
+
+There are three heights and no more: `--depth-card`, `--depth-float` (menus,
+toasts) and `--depth-modal` (anything with `data-vp-modal`). The last two are
+applied by selector in `styles.css` rather than as utilities on each
+component, so the next menu gets the right one without anyone remembering.
+None of them is in the plugin contract.
+
+### One selection that moves
+
+The selected session row is drawn by a pill that slides from the old row to
+the new one on the snappy spring (`usePill`, `flip.ts`), and the selected row
+stops drawing a background of its own while the pill is there. The pill is
+moved by writing to its style in a layout effect rather than through state:
+a measurement that came back as state was a second render of the whole
+sidebar for every render it already did, and the React compiler's lint
+refuses both the state-in-effect and a mutated hook argument, so the writes
+live in a plain function the hook calls.
+
+Positions are read from `offsetTop` summed up to the list, not from
+`getBoundingClientRect`: a row half way through a slide reports where it is
+going rather than where it is painted, so a measurement taken mid-slide does
+not start the next slide from the wrong place.
+
+The first dark pill was the coral at 13% over the window, and it was brown:
+the muddiness that sank the first palette, in one row. Dark's pill is a
+neutral lift (`rgb(255 255 255 / 0.075)`); light keeps its green tint.
+
+### A re-sort slides
+
+The sidebar re-sorts itself -- a session that starts waiting climbs above
+those that are working -- and a row that jumps is a row you were about to
+click turning into a different one. `useFlip` compares each row's laid-out
+top with the previous render's and releases a moved row from its old place
+on the spring. An interrupted slide starts the next from where the row is
+painted (the running animation's translate is read before it is cancelled).
+
+### Sheets and the drawer follow the finger
+
+`useSwipeDismiss` (`swipe.ts`): the phone's two sheets pull down from their
+header, the project drawer pushes left. The offset goes in the CSS
+`translate` property, not `transform`, because the entrance and the exit are
+keyframes on `transform` with `fill: both`, which would win over an inline
+transform; the two properties compose, so a sheet let go half way leaves from
+where it is. Released, it goes or comes back by projection, UIKit's rule: the
+rest position at 0.998/ms deceleration, `offset + v·0.998/0.002`, against
+half the sheet. A short flick goes, a slow drag past half way goes, a long
+drag let go moving back stays. Pulled the wrong way it gives on UIKit's
+rubber-band curve. A drag is not a drag until it has moved 8px mostly along
+its axis, so a tap on the sheet's tabs is a tap and a scroll in the drawer
+is a scroll; pointer capture is taken only then, because capturing on
+pointerdown retargets the click away from the tab.
+
+### Keys and type
+
+The phone's keys are caps -- no border, a hard one-pixel shadow, darker and
+0.94 when pressed, springing back -- on tokens of their own
+(`--ui-key-bg`, `--ui-key-press`). Dark's cap started at `#3b3a37` and put
+^C's danger ink at 4.18:1, so it is `#32312e`; the pressed colours go darker
+in dark for the same reason. `contrast.test.ts` now holds ink and danger ink
+on both cap colours, and ink on the selection pill over the window.
+
+Display sizes close up a little (`--text-vp-lg` through `3xl` carry negative
+letter-spacing, -0.006em to -0.022em); body sizes are untouched.
+
+### motion-check
+
+`make motion-check`, about a minute, drives each of these in a browser and
+asks about the movement rather than the picture: the pill caught between two
+rows 90ms after a click, `vp-flip` running on the rows a pin moved, the
+settings dialog still in the page after closing (inert, no longer counted as
+a modal, the focus back on the gear) and gone 700ms later, a drawer that
+follows a 30px push and springs back, closes on a flick and ignores a
+vertical drag, a sheet that springs back from a short pull and closes from a
+long one, and all of it immediate under reduced motion. It is in `verify`.
+
+### What three audits found in it
+
+A correctness read, an accessibility and visual read, a performance read and
+an agent that used it on four devices. What was real:
+
+- **The toast never played its exit.** The rule was `[data-vp-leaving]
+  .vp-toast-in`, a descendant selector, and the stack puts the attribute on
+  the toast itself. It stayed 200ms, inert and motionless, then vanished.
+  The selector is `.vp-toast-in[data-vp-leaving]`, and `motion-check`
+  dismisses a toast and asks for `vp-toast-out` running on it.
+- **The file viewer is a portal**, so the Presence around it reached nothing
+  in the DOM: no leaving mark, no `inert`, no animations to wait for. A
+  portal under a Presence is now `LeavingPortal`, which marks its own root
+  and registers it with the Presence above, which waits for its exit too.
+- **The card was a stacking context** (`isolation: isolate`, there to keep
+  the WebGL canvas inside its corners). The toasts are `position: fixed`
+  inside the card's column at z 60, and inside the card's context they
+  painted under the right panel: visible, unclickable. `overflow: hidden`
+  with a radius clips the canvas already; the isolation is gone, and the
+  toast test is what found it.
+- **Back from the rail, there was no pill.** Folding the sidebar unmounts the
+  list; the new pill element started hidden while the hook still believed
+  it was shown, so every later render only moved an invisible pill. A new
+  element resets it, and the FLIP baseline is dropped with the list.
+- **Keys during the exit.** Seven dialogs register a window key handler of
+  their own; for the 240ms of an exit a second Escape ran the stale
+  `onClose` again, and on the tour a second `api.tourDone()`. Each returns
+  early while `useLeaving()`. The "is a dialog up?" guards that ask the DOM
+  (`focus.ts`, the archive list, the page manager) go through one helper,
+  `openModal()`, that skips a leaving one.
+- **A second finger** landing mid-drag replaced the first, and the first one
+  lifting left the sheet stranded half way with its transition off. One
+  pointer owns a gesture; a drag that starts in a text field is selecting
+  text. After a spring back the inline `transition` and `translate` are
+  removed, so they cannot override the element's own or offset it on the
+  next opening.
+- **The drawer did not follow a finger over the project list**, which is
+  most of the drawer. The list is a scroll container, which sets its own
+  `touch-action`; with the default the browser took a sideways push and
+  sent `pointercancel` after two moves. It is `pan-y` too. Every drag in
+  `motion-check` was a mouse, and touch-action is only consulted for touch,
+  so it now pushes the drawer with CDP touch events starting on a row.
+- **The selection was colour alone.** Moving the background to the pill
+  took the selected row's bar with it, and the pill is 1.2:1 against the
+  ground. The bar is back on the row, where it moves with it.
+- **The compose box drew a square ring inside its rounded pill.** The
+  global `:focus-visible` rule is unlayered and Tailwind's `outline-none`
+  is in a layer, so the utility never won. The pill takes the ring.
+- An ended session's row offered restart, pin and close beside its exit
+  status, which on a phone left four characters of the title; an ended
+  session that is not pinned is no longer offered a pin.
+- Rows slid over each other for a second after sign-in, as states arrived
+  one after another. A move in the first 1.5s after the list mounts is
+  placed, not animated.
+- The launch picker answers the arrow keys.
+- The phone's scrolling key row fades at the edge while there is more of it
+  (a scroll-driven mask; without the feature it is as it was).
+- Smaller: the confirm button's red is a token per theme
+  (`--ui-danger-fill`, with a contrast test); Gemini's usage colour was
+  purple and is a rose; the pill no longer transitions `height` and writes
+  only what changed; a list that changed width only re-measures, so a
+  resize does not slide every row on the next poll; ink-3 on the pill is
+  held to 4.5:1 and the light pill went from 10% to 9% to pass it; the side
+  columns take the gutter above and below so their headers sit on the
+  card's header line.
+
+Every one of the new guards was removed in turn and `motion-check` went red
+each time: 15 of 15.
+
+### The README's pictures have a recipe
+
+`web/scripts/readme-shots.mjs` makes every image the README shows: it boots
+the panel on a throwaway socket and home, stages one working day (three
+projects, a session in each state, a scratch shell, a month of usage, a
+small git repository of its own so the file tree is not this checkout),
+photographs it in both themes and both languages, and lays the photographs
+out in window and phone frames, plus the architecture diagram drawn in
+HTML in both languages and themes. The set it replaced was made by a script
+nobody committed, so when the themes changed nobody could remake it, and
+the README went on showing four themes the panel no longer had.
+
+It photographs with the DOM renderer. Headless Chromium's WebGL draws the
+terminal at the wrong scale at a device scale of 2 -- nothing, or the
+bottom-left quarter at double size -- with or without the card; at a scale
+of 1 it is right. The same pictures from `shots.mjs` have been half a
+terminal at twice the size for as long as it has run at 2.
+
+The icon is new too: a charcoal tile, two pale bars, a mint one and a coral
+triangle, the state shapes in the two themes' colours. The PWA icons and
+the share pages' favicon are drawn from it, and
+`TestTheShareFaviconIsThePanelsIcon` fails when the favicon and
+`web/public/icon.svg` stop being the same drawing.

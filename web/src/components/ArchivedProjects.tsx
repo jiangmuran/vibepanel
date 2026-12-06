@@ -6,6 +6,7 @@ import { safeText } from './text'
 import { StateDot } from './StateDot'
 import { formatAgo } from './panels/ago'
 import { t, useLang } from '../i18n'
+import { useLeaving, openModal } from './Presence'
 
 /**
  * The projects that are not in the sidebar.
@@ -36,17 +37,21 @@ export function ArchivedProjects({
   // are not worth a timer.
   const [now] = useState(() => Math.floor(Date.now() / 1000))
 
+  const leaving = useLeaving()
   useEffect(() => {
+    // Closed and playing its exit (Presence): a second Escape or Enter is
+    // not an answer to anything.
+    if (leaving) return
     const onKey = (e: KeyboardEvent) => {
       // Deleting asks first, in a dialog over this one, and that dialog
       // answers Escape itself. Without this one Escape closed both, and the
       // list somebody was working through went with the question.
-      if (document.querySelector('[data-vp-modal="confirm"]')) return
+      if (openModal('confirm')) return
       if (e.key === 'Escape') onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, leaving])
 
   const act = async (id: string, fn: () => Promise<void>) => {
     setBusy(id)

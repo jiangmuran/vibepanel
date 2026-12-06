@@ -149,7 +149,7 @@ export function ComposeInput({
           {t('compose.unsent')}
         </p>
       )}
-      <div className="flex items-end gap-1 rounded-vp-lg border border-hairline-strong bg-surface px-1.5 py-1">
+      <div className="vp-compose-pill flex items-end gap-1 rounded-vp-lg border border-hairline-strong bg-surface px-1.5 py-1">
         <input
           ref={chooser}
           type="file"
@@ -188,7 +188,7 @@ export function ComposeInput({
           rows={1}
           placeholder={t('compose.placeholder')}
           data-testid="compose-input"
-          className="max-h-24 min-h-8 flex-1 resize-none border-0 bg-transparent px-1.5 py-1 font-mono text-vp-md text-ink outline-none placeholder:font-sans placeholder:text-ink-3"
+          className="vp-compose-field max-h-24 min-h-8 flex-1 resize-none border-0 bg-transparent px-1.5 py-1 font-mono text-vp-md text-ink outline-none placeholder:font-sans placeholder:text-ink-3"
         />
         <button
           type="button"

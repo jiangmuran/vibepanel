@@ -71,6 +71,10 @@ archive-check: build  ## Archiving a project: the sidebar, the list, the picker,
 temp-check: build     ## Temporary sessions: the picker, the group, the bar, end and keep, a phone
 	cd web && npm run check:temp
 
+.PHONY: motion-check
+motion-check: build   ## Motion: the card, the sliding pill, a re-sort, a dialog leaving, a drawer and a sheet under a drag
+	cd web && npm run check:motion
+
 .PHONY: monitor-check
 monitor-check: build  ## Many disks and many cores: the corner and the monitor, from made-up samples
 	cd web && npm run check:monitor

@@ -8,6 +8,7 @@ import { safeText } from './text'
 import { api } from '../protocol/api'
 import { keptSpan } from './tempTime'
 import { t, useLang } from '../i18n'
+import { useLeaving } from './Presence'
 
 /**
  * Which profile to start a session with.
@@ -68,13 +69,17 @@ export function LaunchPicker({
     first.current?.focus()
   }, [])
 
+  const leaving = useLeaving()
   useEffect(() => {
+    // Closed and playing its exit (Presence): a second Escape or Enter is
+    // not an answer to anything.
+    if (leaving) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, leaving])
 
   return (
     <div
@@ -85,6 +90,17 @@ export function LaunchPicker({
       <div
         className="vp-panel-in flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-vp border border-hairline bg-surface shadow-xl"
         onClick={(e) => e.stopPropagation()}
+        // Up and down walk the options, as in every list of choices: the
+        // focus starts on the first, and reaching the third took Tab twice.
+        onKeyDown={(e) => {
+          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+          const options = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-testid="launch-option"]')]
+          if (options.length === 0) return
+          e.preventDefault()
+          const at = options.indexOf(document.activeElement as HTMLElement)
+          const next = e.key === 'ArrowDown' ? (at + 1) % options.length : (at - 1 + options.length) % options.length
+          options[at < 0 ? 0 : next].focus()
+        }}
         data-testid="launch-picker"
         data-vp-modal="launch"
       >

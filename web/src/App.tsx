@@ -68,6 +68,8 @@ import { DirectoryPicker } from './components/DirectoryPicker'
 import { ArchivedProjects } from './components/ArchivedProjects'
 import { ToastStack } from './components/ToastStack'
 import { ConfirmDialog } from './components/ConfirmDialog'
+import { Presence } from './components/Presence'
+import { useSwipeDismiss } from './components/swipe'
 import { askConfirm } from './components/ask'
 import { dismissToast, setToastProgress, showToast } from './components/toasts'
 import { focusTerminal } from './components/focus'
@@ -285,6 +287,9 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
   // terminal. Read through `sheetShown`, so widening the window past the
   // tier puts the column back without a stale sheet waiting behind it.
   const [sheet, setSheet] = useState<'panel' | 'terminals' | null>(null)
+  // Pulled down from its header, either sheet closes (swipe.ts).
+  const { ref: panelSheetRef, handlers: panelSheetPull } = useSwipeDismiss('y', 1, () => setSheet(null))
+  const { ref: termSheetRef, handlers: termSheetPull } = useSwipeDismiss('y', 1, () => setSheet(null))
   const sheetLayout = narrow || compact
   // On compact (!narrow), BottomTerminals is already rendered inline under main;
   // keeping sheetShown === 'terminals' across a narrow -> compact rotation would
@@ -1568,96 +1573,103 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
       // mode, and chasing one without this took longer than it should have.
       data-layout={narrow ? 'narrow' : 'wide'}
     >
-      {showSidebar && (
-        <Sidebar
-          projects={state.projects}
-          sessions={mainSessions}
-          labels={labels}
-          live={state.live}
-          frozen={state.frozen}
-          selected={selected}
-          expanded={narrow ? true : docked}
-          overlay={showOverlay}
-          touch={coarsePointer}
-          onToggle={() => (narrow ? setDrawerOpen(false) : setDocked((v) => !v))}
-          onSelect={selectSession}
-          onNewEphemeral={() => {
-            setLaunchFor(null)
-            setLaunchTemp(true)
-            // The drawer covers the screen a phone's picker opens on.
-            if (narrow) setDrawerOpen(false)
-          }}
-          tempKeepHours={tempKeepHours}
-          onReopenTemp={(p) => {
-            // The ordinary picker for that workspace: a session started in
-            // it is an ordinary session, and the workspace is running again.
-            setLaunchTemp(false)
-            setLaunchFor(p)
-            if (narrow) setDrawerOpen(false)
-          }}
-          onKeepTemp={keepTemp}
-          onDeleteTemp={(p) => void deleteTemp(p)}
-          onAddProject={addProject}
-          onNewSession={newSession}
-          onRenameProject={(p, name) => void guard(() => api.patchProject(p.id, { name }))}
-          onRemoveProject={(p) => void removeProject(p)}
-          onArchiveProject={archiveProject}
-          archived={state.archived}
-          onOpenArchived={() => {
-            setArchivedOpen(true)
-            if (narrow) setDrawerOpen(false)
-          }}
-          onRenameSession={(s, title) => void guard(() => api.patchSession(s.id, { title }))}
-          onPinSession={(s, pinned) => void guard(() => api.patchSession(s.id, { pinned }))}
-          onSetSessionState={(s, st) => void guard(() => api.patchSession(s.id, { state: st }))}
-          onKillSession={(s) => void killSession(s)}
-          onRestartSession={restartSession}
-          projectOrder={state.projectOrder}
-          onReorderProjects={(ids) => void guard(() => api.reorderProjects(ids))}
-          onAutoOrderProjects={() => void guard(() => api.autoOrderProjects())}
-          hasProjectOrder={state.hasProjectOrder}
-          onRestoreProjectOrder={() => void guard(() => api.restoreProjectOrder())}
-          disconnected={disconnected}
-          onOpenSheet={
-            narrow
-              ? (which) => {
-                  setDrawerOpen(false)
-                  setSheet(which)
-                }
-              : undefined
-          }
-          stateGuessed={state.stateGuessed}
-          hooksInstalled={state.hooksInstalled}
-          onOpenSettings={() => {
-            setSettingsAt('reporting')
-            if (narrow) setDrawerOpen(false)
-          }}
-          updateAvailable={updateAvailable}
-          onOpenUpdate={() => {
-            setSettingsAt('update')
-            if (narrow) setDrawerOpen(false)
-          }}
-          onSkipUpdate={() => {
-            const v = updateStatus?.version ?? null
-            writeSkipped(v)
-            setSkippedUpdate(v)
-          }}
-        />
-      )}
+      <Presence show={showSidebar}>
+        {showSidebar && (
+          <Sidebar
+            projects={state.projects}
+            sessions={mainSessions}
+            labels={labels}
+            live={state.live}
+            frozen={state.frozen}
+            selected={selected}
+            expanded={narrow ? true : docked}
+            overlay={showOverlay}
+            touch={coarsePointer}
+            onToggle={() => (narrow ? setDrawerOpen(false) : setDocked((v) => !v))}
+            onSelect={selectSession}
+            onNewEphemeral={() => {
+              setLaunchFor(null)
+              setLaunchTemp(true)
+              // The drawer covers the screen a phone's picker opens on.
+              if (narrow) setDrawerOpen(false)
+            }}
+            tempKeepHours={tempKeepHours}
+            onReopenTemp={(p) => {
+              // The ordinary picker for that workspace: a session started in
+              // it is an ordinary session, and the workspace is running again.
+              setLaunchTemp(false)
+              setLaunchFor(p)
+              if (narrow) setDrawerOpen(false)
+            }}
+            onKeepTemp={keepTemp}
+            onDeleteTemp={(p) => void deleteTemp(p)}
+            onAddProject={addProject}
+            onNewSession={newSession}
+            onRenameProject={(p, name) => void guard(() => api.patchProject(p.id, { name }))}
+            onRemoveProject={(p) => void removeProject(p)}
+            onArchiveProject={archiveProject}
+            archived={state.archived}
+            onOpenArchived={() => {
+              setArchivedOpen(true)
+              if (narrow) setDrawerOpen(false)
+            }}
+            onRenameSession={(s, title) => void guard(() => api.patchSession(s.id, { title }))}
+            onPinSession={(s, pinned) => void guard(() => api.patchSession(s.id, { pinned }))}
+            onSetSessionState={(s, st) => void guard(() => api.patchSession(s.id, { state: st }))}
+            onKillSession={(s) => void killSession(s)}
+            onRestartSession={restartSession}
+            projectOrder={state.projectOrder}
+            onReorderProjects={(ids) => void guard(() => api.reorderProjects(ids))}
+            onAutoOrderProjects={() => void guard(() => api.autoOrderProjects())}
+            hasProjectOrder={state.hasProjectOrder}
+            onRestoreProjectOrder={() => void guard(() => api.restoreProjectOrder())}
+            disconnected={disconnected}
+            onOpenSheet={
+              narrow
+                ? (which) => {
+                    setDrawerOpen(false)
+                    setSheet(which)
+                  }
+                : undefined
+            }
+            stateGuessed={state.stateGuessed}
+            hooksInstalled={state.hooksInstalled}
+            onOpenSettings={() => {
+              setSettingsAt('reporting')
+              if (narrow) setDrawerOpen(false)
+            }}
+            updateAvailable={updateAvailable}
+            onOpenUpdate={() => {
+              setSettingsAt('update')
+              if (narrow) setDrawerOpen(false)
+            }}
+            onSkipUpdate={() => {
+              const v = updateStatus?.version ?? null
+              writeSkipped(v)
+              setSkippedUpdate(v)
+            }}
+          />
+        )}
+      </Presence>
 
-      {showOverlay && (
-        <button
-          type="button"
-          aria-label={t('app.closeProjects')}
-          onClick={() => setDrawerOpen(false)}
-          data-testid="drawer-scrim"
-          // Above the terminal's own z-20 controls (the take-control pill),
-          // which otherwise drew on top of the drawer and its scrim on a phone.
-          className="vp-scrim-in absolute inset-0 z-[25] bg-black/30"
-        />
-      )}
+      <Presence show={showOverlay}>
+        {showOverlay && (
+          <button
+            type="button"
+            aria-label={t('app.closeProjects')}
+            onClick={() => setDrawerOpen(false)}
+            data-testid="drawer-scrim"
+            // Above the terminal's own z-20 controls (the take-control pill),
+            // which otherwise drew on top of the drawer and its scrim on a phone.
+            className="vp-scrim-in absolute inset-0 z-[25] bg-black/30"
+          />
+        )}
+      </Presence>
 
-      <main className="flex min-w-0 flex-1 flex-col">
+      {/* On a wide screen the column with the work in it is the card that
+          floats; the panels either side sit on the ground (styles.css,
+          .vp-card). */}
+      <main className={`flex min-w-0 flex-1 flex-col ${narrow ? '' : 'vp-card'}`}>
         <header className="vp-chrome gap-2 border-b border-hairline px-3 vp-blur vp-safe-top">
           {narrow && (
             <button
@@ -1812,56 +1824,60 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
             names, and an error is not one -- so a file whose name carries a
             directional override reverses the text around it, in the banner, at the
             moment you are deciding whether to rename and retry. */}
-        {archivedOpen && (
-          <ArchivedProjects
-            archived={state.archived}
-            onRestore={restoreArchived}
-            onRemove={removeArchived}
-            onClose={() => setArchivedOpen(false)}
-          />
-        )}
+        <Presence show={archivedOpen}>
+          {archivedOpen && (
+            <ArchivedProjects
+              archived={state.archived}
+              onRestore={restoreArchived}
+              onRemove={removeArchived}
+              onClose={() => setArchivedOpen(false)}
+            />
+          )}
+        </Presence>
 
-        {picking && (
-          <DirectoryPicker
-            onClose={() => setPicking(false)}
-            archived={state.archived}
-            onRestore={async (p) => {
-              // Straight to the endpoint, not through guard(), for the reason
-              // onPick gives below: the picker keeps a rejection to show it.
-              try {
-                await api.restoreProject(p.id)
-              } catch (e) {
-                if (e instanceof UnauthorizedError) {
-                  onSignOut()
-                  return
+        <Presence show={picking}>
+          {picking && (
+            <DirectoryPicker
+              onClose={() => setPicking(false)}
+              archived={state.archived}
+              onRestore={async (p) => {
+                // Straight to the endpoint, not through guard(), for the reason
+                // onPick gives below: the picker keeps a rejection to show it.
+                try {
+                  await api.restoreProject(p.id)
+                } catch (e) {
+                  if (e instanceof UnauthorizedError) {
+                    onSignOut()
+                    return
+                  }
+                  throw e
                 }
-                throw e
-              }
-              showToast({ kind: 'success', key: 'archive.restored', params: { name: p.name } })
-              setPicking(false)
-              setError(null)
-            }}
-            onPick={async (path) => {
-              // Not through guard(): the picker wants the rejection so it can
-              // stay open and say why, and guard() swallows it into a banner
-              // behind a modal that has already closed.
-              try {
-                await api.createProject(path)
-              } catch (e) {
-                // The one error that is not about the directory. A session that
-                // expired while the tab was asleep belongs on the sign-in
-                // screen, not inside a modal about paths.
-                if (e instanceof UnauthorizedError) {
-                  onSignOut()
-                  return
+                showToast({ kind: 'success', key: 'archive.restored', params: { name: p.name } })
+                setPicking(false)
+                setError(null)
+              }}
+              onPick={async (path) => {
+                // Not through guard(): the picker wants the rejection so it can
+                // stay open and say why, and guard() swallows it into a banner
+                // behind a modal that has already closed.
+                try {
+                  await api.createProject(path)
+                } catch (e) {
+                  // The one error that is not about the directory. A session that
+                  // expired while the tab was asleep belongs on the sign-in
+                  // screen, not inside a modal about paths.
+                  if (e instanceof UnauthorizedError) {
+                    onSignOut()
+                    return
+                  }
+                  throw e
                 }
-                throw e
-              }
-              setPicking(false)
-              setError(null)
-            }}
-          />
-        )}
+                setPicking(false)
+                setError(null)
+              }}
+            />
+          )}
+        </Presence>
 
         {error && (
           <div
@@ -2150,126 +2166,138 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
           out. */}
       {/* Before the settings dialog in the tree so it stacks above one, which
           only happens if somebody opens settings from the tour. */}
-      {showTour && <Tour onDone={() => setShowTour(false)} onOpenSettings={setSettingsAt} />}
+      <Presence show={showTour}>
+        {showTour && <Tour onDone={() => setShowTour(false)} onOpenSettings={setSettingsAt} />}
+      </Presence>
 
-      {settingsAt && (
-        <Settings
-          openAt={settingsAt}
-          sessions={state.sessions}
-          focusSession={focusSession}
-          theme={theme}
-          onThemeChange={setTheme}
-          onClose={() => {
-            setSettingsAt(null)
-            setFocusSession(undefined)
-            loadProfiles()
-            // The section may have checked, or started an install; the
-            // notice in the sidebar should agree with it.
-            refreshUpdate()
-          }}
-        />
-      )}
+      <Presence show={settingsAt !== null}>
+        {settingsAt && (
+          <Settings
+            openAt={settingsAt}
+            sessions={state.sessions}
+            focusSession={focusSession}
+            theme={theme}
+            onThemeChange={setTheme}
+            onClose={() => {
+              setSettingsAt(null)
+              setFocusSession(undefined)
+              loadProfiles()
+              // The section may have checked, or started an install; the
+              // notice in the sidebar should agree with it.
+              refreshUpdate()
+            }}
+          />
+        )}
+      </Presence>
 
-      {(launchFor || launchTemp) && (
-        <LaunchPicker
-          profiles={profiles}
-          temp={launchTemp}
-          onClose={() => {
-            setLaunchFor(null)
-            setLaunchTemp(false)
-            pagePrompt.current = null
-          }}
-          onPick={(launchProfileId) => {
-            const project = launchTemp ? null : launchFor
-            setLaunchFor(null)
-            setLaunchTemp(false)
-            const prompt =
-              project && pagePrompt.current?.projectId === project.id
-                ? pagePrompt.current.text
-                : null
-            pagePrompt.current = null
-            void guard(async () => {
-              // A temporary session makes its workspace first and starts in
-              // it; the session itself is the ordinary kind, on the ordinary
-              // path. A start that fails takes the empty workspace back with
-              // it rather than leaving a directory no row will ever show.
-              const target = project ?? (await api.createEphemeral())
-              let made: Awaited<ReturnType<typeof api.createSession>>
-              try {
-                made = await api.createSession(target.id, [], { launchProfileId })
-              } catch (e) {
-                if (!project) await api.disposeEphemeral(target.id).catch(() => {})
-                throw e
-              }
-              const row: Session = {
-                ...made,
-                launchCommand: made.launchCommand ?? [],
-                labels: made.labels ?? [],
-                progress: typeof made.progress === 'number' ? made.progress : -1,
-              }
-              // Insert optimistically before selecting: POST /api/sessions returns
-              // before Hub.Notify's 60 ms coalesce window pushes `state`. Selecting
-              // an id missing from `state.sessions` made `current` flash null,
-              // unmounting every cached terminal and stalling up to 30 s when WS
-              // was reconnecting.
-              setState((prev) =>
-                prev.sessions.some((s) => s.id === row.id)
-                  ? prev
-                  : { ...prev, sessions: [row, ...prev.sessions] },
-              )
-              // Shown as soon as it exists. It was selected only when a page
-              // handed over a prompt, so starting an agent from the picker
-              // added a row and left you on the session you were in.
-              wantSelected.current = made.id
-              selectSession(made.id)
-              if (!prompt) return
-              // After the agent has had a moment to start. A paste that
-              // arrives before it has set up its terminal lands in a buffer
-              // it may throw away, and nothing says so.
-              window.setTimeout(() => socket.pasteText(made.id, prompt, false), PAGE_PROMPT_AFTER_MS)
-            })
-          }}
-        />
-      )}
+      <Presence show={!!(launchFor || launchTemp)}>
+        {(launchFor || launchTemp) && (
+          <LaunchPicker
+            profiles={profiles}
+            temp={launchTemp}
+            onClose={() => {
+              setLaunchFor(null)
+              setLaunchTemp(false)
+              pagePrompt.current = null
+            }}
+            onPick={(launchProfileId) => {
+              const project = launchTemp ? null : launchFor
+              setLaunchFor(null)
+              setLaunchTemp(false)
+              const prompt =
+                project && pagePrompt.current?.projectId === project.id
+                  ? pagePrompt.current.text
+                  : null
+              pagePrompt.current = null
+              void guard(async () => {
+                // A temporary session makes its workspace first and starts in
+                // it; the session itself is the ordinary kind, on the ordinary
+                // path. A start that fails takes the empty workspace back with
+                // it rather than leaving a directory no row will ever show.
+                const target = project ?? (await api.createEphemeral())
+                let made: Awaited<ReturnType<typeof api.createSession>>
+                try {
+                  made = await api.createSession(target.id, [], { launchProfileId })
+                } catch (e) {
+                  if (!project) await api.disposeEphemeral(target.id).catch(() => {})
+                  throw e
+                }
+                const row: Session = {
+                  ...made,
+                  launchCommand: made.launchCommand ?? [],
+                  labels: made.labels ?? [],
+                  progress: typeof made.progress === 'number' ? made.progress : -1,
+                }
+                // Insert optimistically before selecting: POST /api/sessions returns
+                // before Hub.Notify's 60 ms coalesce window pushes `state`. Selecting
+                // an id missing from `state.sessions` made `current` flash null,
+                // unmounting every cached terminal and stalling up to 30 s when WS
+                // was reconnecting.
+                setState((prev) =>
+                  prev.sessions.some((s) => s.id === row.id)
+                    ? prev
+                    : { ...prev, sessions: [row, ...prev.sessions] },
+                )
+                // Shown as soon as it exists. It was selected only when a page
+                // handed over a prompt, so starting an agent from the picker
+                // added a row and left you on the session you were in.
+                wantSelected.current = made.id
+                selectSession(made.id)
+                if (!prompt) return
+                // After the agent has had a moment to start. A paste that
+                // arrives before it has set up its terminal lands in a buffer
+                // it may throw away, and nothing says so.
+                window.setTimeout(() => socket.pasteText(made.id, prompt, false), PAGE_PROMPT_AFTER_MS)
+              })
+            }}
+          />
+        )}
+      </Presence>
 
       {/* Full width, because a 53-week year grid and a six-column session
           table do not go in a 280-pixel panel. The panel holds the glance and
           this holds the reading. */}
-      {tokensOpen && (
-        <TokenUsageView
-          projects={state.projects}
-          projectId={currentProject?.id ?? null}
-          onClose={() => setTokensOpen(false)}
-        />
-      )}
+      <Presence show={tokensOpen}>
+        {tokensOpen && (
+          <TokenUsageView
+            projects={state.projects}
+            projectId={currentProject?.id ?? null}
+            onClose={() => setTokensOpen(false)}
+          />
+        )}
+      </Presence>
 
-      {monitorOpen && (
-        <MonitorView
-          sessions={state.sessions}
-          projects={state.projects}
-          onClose={() => setMonitorOpen(false)}
-          onManage={(id) => {
-            setMonitorOpen(false)
-            setFocusSession(id)
-            setSettingsAt(id ? 'usage' : 'allocation')
-          }}
-          onSelectSession={(id) => {
-            selectSession(id)
-            focusTerminal(id)
-          }}
-        />
-      )}
+      <Presence show={monitorOpen}>
+        {monitorOpen && (
+          <MonitorView
+            sessions={state.sessions}
+            projects={state.projects}
+            onClose={() => setMonitorOpen(false)}
+            onManage={(id) => {
+              setMonitorOpen(false)
+              setFocusSession(id)
+              setSettingsAt(id ? 'usage' : 'allocation')
+            }}
+            onSelectSession={(id) => {
+              selectSession(id)
+              focusTerminal(id)
+            }}
+          />
+        )}
+      </Presence>
 
-      {restoreOpen && pendingRestorable.length > 0 && (
-        <RestoreDialog
-          sessions={pendingRestorable}
-          projects={state.projects}
-          profiles={profiles}
-          labels={labels}
-          onClose={() => setRestoreOpen(false)}
-          onDone={() => setRestoreOpen(false)}
-        />
-      )}
+      <Presence show={restoreOpen && pendingRestorable.length > 0}>
+        {restoreOpen && pendingRestorable.length > 0 && (
+          <RestoreDialog
+            sessions={pendingRestorable}
+            projects={state.projects}
+            profiles={profiles}
+            labels={labels}
+            onClose={() => setRestoreOpen(false)}
+            onDone={() => setRestoreOpen(false)}
+          />
+        )}
+      </Presence>
 
       {!narrow && !compact && rightWidth > 0 && (
         <RightPanel
@@ -2298,145 +2326,163 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
       {/* The tablet tier and the phone reach the same panel as a sheet over
           the terminal: from the header toggle at tablet width, from the
           drawer on a phone, where there used to be no way to it at all. */}
-      {sheetShown && (
-        <button
-          type="button"
-          aria-label={t('app.closeSheet')}
-          data-testid="sheet-scrim"
-          onClick={() => setSheet(null)}
-          className="vp-backdrop absolute inset-0 z-20 bg-black/30"
-        />
-      )}
-      {sheetShown === 'panel' && (
-        <div
-          data-testid="panel-sheet"
-          className={
-            narrow
-              ? 'vp-sheet-up vp-safe-bottom absolute inset-x-0 top-10 bottom-0 z-30 flex flex-col overflow-hidden border-t border-hairline-strong bg-surface shadow-2xl'
-              : 'contents'
-          }
-        >
-          {narrow && (
-            <div className="flex shrink-0 flex-col border-b border-hairline px-3 pt-2 pb-2">
+      <Presence show={sheetShown !== null}>
+        {sheetShown && (
+          <button
+            type="button"
+            aria-label={t('app.closeSheet')}
+            data-testid="sheet-scrim"
+            onClick={() => setSheet(null)}
+            className="vp-backdrop absolute inset-0 z-20 bg-black/30"
+          />
+        )}
+      </Presence>
+      <Presence show={sheetShown === 'panel'}>
+        {sheetShown === 'panel' && (
+          <div
+            ref={narrow ? panelSheetRef : undefined}
+            data-testid="panel-sheet"
+            className={
+              narrow
+                ? 'vp-sheet-up vp-safe-bottom absolute inset-x-0 top-10 bottom-0 z-30 flex flex-col overflow-hidden border-t border-hairline-strong bg-surface shadow-2xl'
+                : 'contents'
+            }
+          >
+            {narrow && (
+              <div
+                {...panelSheetPull}
+                className="flex shrink-0 touch-none flex-col border-b border-hairline px-3 pt-2 pb-2"
+              >
+                <span aria-hidden="true" className="mx-auto mb-2 h-1 w-9 rounded-full bg-hairline-strong" />
+                <div className="vp-segmented vp-segmented-fill">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={true}
+                    className="vp-tab text-vp-sm"
+                    onClick={() => setSheet('panel')}
+                  >
+                    {t('app.panelSheet')}
+                  </button>
+                  {current && (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={false}
+                      className="vp-tab text-vp-sm"
+                      onClick={() => setSheet('terminals')}
+                    >
+                      {t('app.terminalsSheet')}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            <RightPanel
+              placement={narrow ? 'fill' : 'sheet'}
+              project={currentProject}
+              sessions={state.sessions}
+              socket={socket}
+              layout={paneLayout}
+              onLayout={setPaneLayout}
+              extTabs={extTabs}
+              onRefocus={() => {
+                if (current) focusTerminal(current.id)
+              }}
+              width={rightWidth}
+              onWidthChange={setRightSize}
+              onCollapse={() => (sheetLayout ? setSheet(null) : setRightOpen(false))}
+              onOpenTokens={() => setTokensOpen(true)}
+              onOpenMonitor={() => setMonitorOpen(true)}
+              currentSession={current}
+              onPaste={pasteToSession}
+              previewAsk={previewAsk}
+              revealDir={revealDir}
+            />
+          </div>
+        )}
+      </Presence>
+      <Presence show={sheetShown === 'terminals' && !!current}>
+        {sheetShown === 'terminals' && current && (
+          <div
+            ref={termSheetRef}
+            data-testid="terminals-sheet"
+            className="vp-sheet-up vp-safe-bottom absolute inset-x-0 top-10 bottom-0 z-30 flex flex-col overflow-hidden border-t border-hairline-strong bg-surface shadow-2xl"
+          >
+            <div
+              {...termSheetPull}
+              className="flex shrink-0 touch-none flex-col border-b border-hairline px-3 pt-2 pb-2"
+            >
               <span aria-hidden="true" className="mx-auto mb-2 h-1 w-9 rounded-full bg-hairline-strong" />
               <div className="vp-segmented vp-segmented-fill">
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={true}
+                  aria-selected={false}
                   className="vp-tab text-vp-sm"
                   onClick={() => setSheet('panel')}
                 >
                   {t('app.panelSheet')}
                 </button>
-                {current && (
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={false}
-                    className="vp-tab text-vp-sm"
-                    onClick={() => setSheet('terminals')}
-                  >
-                    {t('app.terminalsSheet')}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={true}
+                  className="vp-tab text-vp-sm"
+                  onClick={() => setSheet('terminals')}
+                >
+                  {t('app.terminalsSheet')}
+                </button>
               </div>
             </div>
-          )}
-          <RightPanel
-            placement={narrow ? 'fill' : 'sheet'}
-            project={currentProject}
-            sessions={state.sessions}
-            socket={socket}
-            layout={paneLayout}
-            onLayout={setPaneLayout}
-            extTabs={extTabs}
-            onRefocus={() => {
-              if (current) focusTerminal(current.id)
-            }}
-            width={rightWidth}
-            onWidthChange={setRightSize}
-            onCollapse={() => (sheetLayout ? setSheet(null) : setRightOpen(false))}
-            onOpenTokens={() => setTokensOpen(true)}
-            onOpenMonitor={() => setMonitorOpen(true)}
-            currentSession={current}
-            onPaste={pasteToSession}
-            previewAsk={previewAsk}
-            revealDir={revealDir}
-          />
-        </div>
-      )}
-      {sheetShown === 'terminals' && current && (
-        <div
-          data-testid="terminals-sheet"
-          className="vp-sheet-up vp-safe-bottom absolute inset-x-0 top-10 bottom-0 z-30 flex flex-col overflow-hidden border-t border-hairline-strong bg-surface shadow-2xl"
-        >
-          <div className="flex shrink-0 flex-col border-b border-hairline px-3 pt-2 pb-2">
-            <span aria-hidden="true" className="mx-auto mb-2 h-1 w-9 rounded-full bg-hairline-strong" />
-            <div className="vp-segmented vp-segmented-fill">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={false}
-                className="vp-tab text-vp-sm"
-                onClick={() => setSheet('panel')}
-              >
-                {t('app.panelSheet')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={true}
-                className="vp-tab text-vp-sm"
-                onClick={() => setSheet('terminals')}
-              >
-                {t('app.terminalsSheet')}
-              </button>
-            </div>
+            <BottomTerminals
+              fill
+              key={current.projectId}
+              socket={socket}
+              near={current}
+              touchSelect
+              fullscreen={state.fullscreen}
+              terminals={bottomTerminals}
+              themeKey={themeKey}
+              height={0}
+              onHeightChange={() => {}}
+              onCollapse={() => setSheet(null)}
+              onNew={newBottomTerminal}
+              onClose={(t) => void guard(() => api.deleteSession(t.id))}
+              onRename={(t, title) => void guard(() => api.patchSession(t.id, { title }))}
+              onOpenPath={(sid, target, fallback) => void openTerminalPath(sid, target, fallback)}
+            />
           </div>
-          <BottomTerminals
-            fill
-            key={current.projectId}
-            socket={socket}
-            near={current}
-            touchSelect
-            fullscreen={state.fullscreen}
-            terminals={bottomTerminals}
-            themeKey={themeKey}
-            height={0}
-            onHeightChange={() => {}}
-            onCollapse={() => setSheet(null)}
-            onNew={newBottomTerminal}
-            onClose={(t) => void guard(() => api.deleteSession(t.id))}
-            onRename={(t, title) => void guard(() => api.patchSession(t.id, { title }))}
-            onOpenPath={(sid, target, fallback) => void openTerminalPath(sid, target, fallback)}
-          />
-        </div>
-      )}
+        )}
+      </Presence>
 
-      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+      <Presence show={shortcutsOpen}>
+        {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+      </Presence>
 
-      {linkedFile && (
-        <Suspense fallback={null}>
-          <LazyFileViewer
-            key={linkedFile.seq}
-            projectId={linkedFile.projectId}
-            projectName={linkedFile.projectName}
-            entry={linkedFile.entry}
-            initialLine={linkedFile.initialLine}
-            files={[]}
-            onOpen={(entry) =>
-              setLinkedFile((prev) =>
-                prev ? { ...prev, entry, initialLine: undefined, seq: prev.seq + 1 } : null,
-              )
-            }
-            onReveal={(dir) => {
-              if (linkedFile.projectId !== SERVER_FILES) openProjectDir(linkedFile.projectId, dir)
-            }}
-            onClose={() => setLinkedFile(null)}
-          />
-        </Suspense>
-      )}
+      <Presence show={linkedFile !== null}>
+        {linkedFile && (
+          <Suspense fallback={null}>
+            <LazyFileViewer
+              key={linkedFile.seq}
+              projectId={linkedFile.projectId}
+              projectName={linkedFile.projectName}
+              entry={linkedFile.entry}
+              initialLine={linkedFile.initialLine}
+              files={[]}
+              onOpen={(entry) =>
+                setLinkedFile((prev) =>
+                  prev ? { ...prev, entry, initialLine: undefined, seq: prev.seq + 1 } : null,
+                )
+              }
+              onReveal={(dir) => {
+                if (linkedFile.projectId !== SERVER_FILES) openProjectDir(linkedFile.projectId, dir)
+              }}
+              onClose={() => setLinkedFile(null)}
+            />
+          </Suspense>
+        )}
+      </Presence>
 
       {/* A portal on <body> when a question is asked, so it is over whatever
           dialog asked it: the settings, the file viewer. */}

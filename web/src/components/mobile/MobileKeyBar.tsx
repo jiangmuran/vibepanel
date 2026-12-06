@@ -112,7 +112,7 @@ export function MobileKeyBar({
       {!oneRow && (
       <div
         data-testid="key-row-secondary"
-        className="flex items-center gap-1 overflow-x-auto"
+        className="vp-scroll-hint flex items-center gap-1 overflow-x-auto"
         style={{ touchAction: 'pan-x' }}
       >
         {/* alt lives here and ctrl does not, which is a judgement rather than
@@ -180,18 +180,12 @@ function Key({
         e.preventDefault()
         onPress()
       }}
-      className={`flex h-8 shrink-0 items-center justify-center rounded-md border font-mono text-vp-sm font-medium transition-colors duration-100 ease-vp active:translate-y-px ${
+      className={`vp-keycap flex h-8 shrink-0 items-center justify-center font-mono text-vp-sm font-medium ${
         wide ? 'min-w-11 px-2' : 'w-8'
-      } ${
-        active
-          ? 'border-transparent'
-          : label === '^C'
-            ? 'border-hairline-strong bg-surface text-danger-ink shadow-[0_1px_0_rgb(0_0_0/0.16)]'
-            : 'border-hairline-strong bg-surface text-ink shadow-[0_1px_0_rgb(0_0_0/0.16)]'
-      }`}
+      } ${active ? '' : label === '^C' ? 'text-danger-ink' : 'text-ink'}`}
       style={
         active
-          ? { background: 'var(--ui-accent-fill)', color: 'var(--ui-accent-fill-ink)', borderColor: 'var(--ui-accent-fill)' }
+          ? { background: 'var(--ui-accent-fill)', color: 'var(--ui-accent-fill-ink)' }
           : undefined
       }
     >

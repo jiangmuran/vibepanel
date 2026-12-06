@@ -1,9 +1,9 @@
 import { lazy } from 'react'
-import { createPortal } from 'react-dom'
 import { RotateCw, X } from 'lucide-react'
 
 import { t, useLang } from '../../i18n'
 import type { FileViewer as Viewer } from './FileViewer'
+import { LeavingPortal } from '../Presence'
 
 type Props = Parameters<typeof Viewer>[0]
 
@@ -28,7 +28,8 @@ export const LazyFileViewer = lazy(() =>
 
 function Unavailable({ onClose }: Props) {
   useLang()
-  return createPortal(
+  return (
+    <LeavingPortal>
     <div
       className="vp-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
       onClick={onClose}
@@ -52,7 +53,7 @@ function Unavailable({ onClose }: Props) {
           </button>
         </div>
       </div>
-    </div>,
-    document.body,
+    </div>
+    </LeavingPortal>
   )
 }

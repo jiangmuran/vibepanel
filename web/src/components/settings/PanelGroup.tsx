@@ -55,12 +55,14 @@ function certTone(unixSeconds: number): 'normal' | 'warn' | 'bad' {
 import type { ThemeChoice } from '../theme'
 import { BUILT_IN_THEMES } from '../theme'
 
+// Each theme's ground and its accent, split on the diagonal: the accent is
+// what tells the two apart at a glance (green light, coral dark), more than
+// the ground does. Literals because the swatch has to show a theme that is
+// not the one applied; styles.css holds the same values as tokens.
 function swatchBg(c: 'system' | (typeof BUILT_IN_THEMES)[number]): string {
-  if (c === 'light') return '#f4f5f7'
-  if (c === 'dark') return '#131417'
-  if (c === 'porcelain') return '#f3f0ea'
-  if (c === 'wujin') return '#191816'
-  return ['linear-gradient(135deg,', '#f4f5f7', '50%,', '#131417', '50%)'].join(' ')
+  if (c === 'light') return 'linear-gradient(135deg, #f5f5f1 50%, #12694b 50%)'
+  if (c === 'dark') return 'linear-gradient(135deg, #141413 50%, #ff8a5b 50%)'
+  return 'linear-gradient(135deg, #f5f5f1 50%, #141413 50%)'
 }
 
 export function PanelGroup({

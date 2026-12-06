@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-import { BUILT_IN_THEMES, STORAGE_KEY } from './components/theme'
+import { BUILT_IN_THEMES, LEGACY_THEMES, STORAGE_KEY, loadTheme } from './components/theme'
 
 /**
  * The theme is written to the DOM in two places and they have to agree.
@@ -68,5 +68,33 @@ describe('the pre-paint theme script', () => {
     const script = html.slice(html.indexOf('<script>'), html.indexOf('</script>'))
     expect(script).toMatch(/try\s*\{/)
     expect(script).toMatch(/catch/)
+  })
+})
+
+describe('a theme that was retired', () => {
+  it('is mapped by the pre-paint script onto the one that replaced it', () => {
+    const script = html.slice(html.indexOf('localStorage.getItem'), html.indexOf('</script>', html.indexOf('localStorage.getItem')))
+    for (const [old, now] of Object.entries(LEGACY_THEMES)) {
+      expect(script, `a stored '${old}' would fall back to the system theme on load`).toContain(`if (t === '${old}') t = '${now}'`)
+    }
+  })
+
+  it('is read back as its replacement, and stored as that', () => {
+    const store = new Map<string, string>()
+    const ls = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    }
+    const prev = globalThis.localStorage
+    Object.defineProperty(globalThis, 'localStorage', { value: ls, configurable: true })
+    try {
+      for (const [old, now] of Object.entries(LEGACY_THEMES)) {
+        store.set(STORAGE_KEY, old)
+        expect(loadTheme()).toBe(now)
+        expect(store.get(STORAGE_KEY)).toBe(now)
+      }
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { value: prev, configurable: true })
+    }
   })
 })

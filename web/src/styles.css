@@ -29,7 +29,7 @@
   --usage-claude: #e78332;
   --usage-codex: #5281e8;
   --usage-grok: #8a8d96;
-  --usage-gemini: #9672b3;
+  --usage-gemini: #b0627a;
   --usage-deepseek: #458f8c;
   --usage-kimi: #8a914e;
 
@@ -54,28 +54,34 @@
      that iOS rubber-bands into, all of which had the same split. */
   color-scheme: light;
 
-  /* Surfaces, back to front — 石墨·浅 (Graphite Light).
-     Cool mineral stone frame (--vp-bg) recedes behind a crisp white terminal
-     canvas and clean single-pixel hairlines. */
-  --vp-bg: #f4f5f7;
+  /* Surfaces, back to front. Light is porcelain and ink green.
+     The neutrals carry almost no hue on purpose: the warm paper and obsidian
+     themes this replaced were tinted yellow-brown, and with a muted accent on
+     top the whole panel read as grubby (「有点污污的」). Colour lives in the
+     accent and the states; the surfaces stay out of the way.
+
+     The two themes are complements rather than copies: green leads in light
+     and orange (as "waiting") points at what needs you; in dark, coral leads
+     and mint marks what is done. */
+  --vp-bg: #f5f5f1;
   --vp-surface: #ffffff;
-  --vp-surface-2: #e9ecf0;
-  --vp-elevated: rgb(244 245 247 / 0.88);
+  --vp-surface-2: #ecebe6;
+  --vp-elevated: rgb(245 245 241 / 0.88);
   --vp-terminal-bg: #ffffff;
 
-  --vp-hairline: rgb(15 23 42 / 0.08);
-  --vp-hairline-strong: rgb(15 23 42 / 0.15);
+  --vp-hairline: rgb(20 20 15 / 0.08);
+  --vp-hairline-strong: rgb(20 20 15 / 0.15);
 
   /* Text, most to least prominent. All three steps clear WCAG AA 4.5:1 across
      all three surfaces (--vp-bg, --vp-surface, --vp-surface-2), verified in
      contrast.test.ts. */
-  --vp-ink: #141518;
-  --vp-ink-2: #454b55;
-  --vp-ink-3: #5f6673;
+  --vp-ink: #1a1a18;
+  --vp-ink-2: #4a4944;
+  --vp-ink-3: #686760;
 
-  --vp-accent: #364fc7;
+  --vp-accent: #12694b;
   --vp-accent-ink: #ffffff;
-  --vp-selection: rgb(54 79 199 / 0.16);
+  --vp-selection: rgb(18 105 75 / 0.16);
   /* Find in the file viewer. The current match is also outlined
      (viewer/TextBody.tsx), so the two shades are never the only difference. */
   --vp-find: rgb(255 204 0 / 0.35);
@@ -100,21 +106,21 @@
   /* Session states. Never the only signal — each is paired with a distinct
      shape in the UI, because colour alone fails for colour-blind users and in
      a dark room at 2am, which is exactly when this panel gets read. */
-  --vp-state-waiting: #a65000;
-  --vp-state-working: #4f46e5;
-  --vp-state-done: #087f5b;
-  --vp-state-dead: rgb(15 23 42 / 0.42);
-  --vp-state-crashed: #c22525;
-  --vp-danger-ink: #c22525;
+  --vp-state-waiting: #a84a0a;
+  --vp-state-working: #2563b0;
+  --vp-state-done: #24783f;
+  --vp-state-dead: rgb(20 20 15 / 0.42);
+  --vp-state-crashed: #b42a24;
+  --vp-danger-ink: #b42a24;
 
-  /* Terminal palette, Graphite Light. */
-  --vp-term-fg: #18191c;
-  --vp-term-cursor: #364fc7;
+  /* Terminal palette, light. */
+  --vp-term-fg: #1a1a18;
+  --vp-term-cursor: #12694b;
   --vp-term-black: #34373d;
   --vp-term-red: #c92a2a;
   --vp-term-green: #097f5b;
   --vp-term-yellow: #9c5400;
-  --vp-term-blue: #2b4acb;
+  --vp-term-blue: #1f5fb0;
   --vp-term-magenta: #9322a8;
   --vp-term-cyan: #0b7285;
   --vp-term-white: #868e96;
@@ -122,13 +128,34 @@
   --vp-term-bright-red: #e03131;
   --vp-term-bright-green: #0ca678;
   --vp-term-bright-yellow: #b45309;
-  --vp-term-bright-blue: #4263eb;
+  --vp-term-bright-blue: #3b78d0;
   --vp-term-bright-magenta: #ae3ec9;
   --vp-term-bright-cyan: #1098ad;
-  --vp-term-bright-white: #141518;
+  --vp-term-bright-white: #1a1a18;
 
   /* Fast-out deceleration with zero overshoot: responsive and calm. */
   --vp-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Springs, as linear() curves: SwiftUI's spring(response, dampingFraction)
+     sampled at 37 points, so what moves here moves the way the platform's own
+     sheets and buttons do. Computed, not drawn: motion.test.ts derives each
+     curve from its two parameters and fails, printing the right string, when
+     one here differs.
+
+       snappy  spring(0.30, 1.0)  no overshoot  presses, selection, reordering
+       smooth  spring(0.42, 1.0)  no overshoot  drawers, sheets, panels
+       bouncy  spring(0.42, 0.8)  1.5% past     a dialog arriving, nothing else
+
+     Each settles to within 0.1% at the duration it is paired with below, and
+     is visually still well before that. Exits do not spring: leaving is
+     quicker than arriving and accelerates away (--motion-exit). Outside --vp-*
+     for the reason --ui-* is: the plugin contract's base tokens stay as they
+     are. Where linear() is not understood the declaration is invalid at
+     computed time and the curve falls back to ease, which is still motion. */
+  --motion-snappy: linear(0, 0.0288, 0.0974, 0.186, 0.2816, 0.3764, 0.4656, 0.5468, 0.6189, 0.6819, 0.7361, 0.7822, 0.821, 0.8535, 0.8806, 0.9029, 0.9213, 0.9364, 0.9487, 0.9587, 0.9668, 0.9734, 0.9787, 0.983, 0.9864, 0.9892, 0.9914, 0.9931, 0.9945, 0.9957, 0.9966, 0.9973, 0.9978, 0.9983, 0.9987, 0.9989, 1);
+  --motion-smooth: linear(0, 0.028, 0.0949, 0.1815, 0.2755, 0.369, 0.4574, 0.5382, 0.6103, 0.6735, 0.728, 0.7747, 0.8141, 0.8473, 0.875, 0.898, 0.917, 0.9326, 0.9454, 0.9559, 0.9644, 0.9713, 0.977, 0.9815, 0.9852, 0.9881, 0.9905, 0.9924, 0.994, 0.9952, 0.9962, 0.9969, 0.9976, 0.9981, 0.9985, 0.9988, 1);
+  --motion-bouncy: linear(0, 0.0247, 0.087, 0.172, 0.2687, 0.3689, 0.4668, 0.5586, 0.642, 0.7157, 0.7794, 0.8332, 0.8778, 0.9141, 0.9428, 0.9652, 0.9821, 0.9945, 1.0033, 1.0091, 1.0127, 1.0146, 1.0152, 1.0149, 1.014, 1.0127, 1.0112, 1.0097, 1.0082, 1.0068, 1.0056, 1.0044, 1.0034, 1.0026, 1.0019, 1.0014, 1);
+  --motion-exit: cubic-bezier(0.4, 0, 1, 1);
   --vp-radius: 8px;
   --vp-radius-lg: 12px;
 
@@ -140,19 +167,34 @@
      in internal/plugins BaseTokens stays minimal and stable).
      Separates primary button fills from text/sparkline accents so dark mode
      never resorts to neon cyan pills with black ink. */
-  --ui-accent-fill: #18191c;
-  --ui-accent-fill-hover: #2c2e35;
+  --ui-accent-fill: #12694b;
+  --ui-accent-fill-hover: #0e5a40;
   --ui-accent-fill-ink: #ffffff;
-  --ui-warn-ink: #9c4a00;
-  --ui-done-ink: #067252;
+  --ui-warn-ink: #a84a0a;
+  --ui-done-ink: #24783f;
   --ui-badge-ink: #ffffff;
-  --ui-switch-on: #364fc7;
-  --ui-row-bar: #18191c;
+  --ui-switch-on: #12694b;
+  --ui-row-bar: #12694b;
 
-  --depth-raised: 0 1px 2px rgb(15 23 42 / 0.05), 0 0 0 1px rgb(15 23 42 / 0.05);
+  --depth-raised: 0 1px 2px rgb(20 20 15 / 0.05), 0 0 0 1px rgb(20 20 15 / 0.05);
   --depth-panel: 0 0 0 0 transparent;
-  --depth-selected: #ffffff;
+  --depth-selected: rgb(18 105 75 / 0.09);
   --depth-waiting-ring: 0px;
+  /* Three heights and no more: the card the work sits on, what floats over it
+     for a moment (menus, toasts, popovers), and what asks for an answer. A
+     hairline ring is part of each, so an edge survives a screenshot that has
+     flattened the blur. */
+  --depth-card: 0 0 0 1px rgb(20 20 15 / 0.06), 0 1px 3px rgb(20 20 15 / 0.06), 0 10px 30px rgb(20 20 15 / 0.06);
+  --depth-float: 0 0 0 1px rgb(20 20 15 / 0.08), 0 4px 10px rgb(20 20 15 / 0.07), 0 16px 40px rgb(20 20 15 / 0.12);
+  --depth-modal: 0 0 0 1px rgb(20 20 15 / 0.08), 0 6px 16px rgb(20 20 15 / 0.08), 0 30px 70px rgb(20 20 15 / 0.18);
+  /* A phone's keys: white caps with a hard one-pixel shadow under them, the
+     way the system keyboard draws them, on the key bar's ground. */
+  --ui-key-bg: #ffffff;
+  --ui-key-press: #dfded8;
+  --ui-key-shadow: 0 1px 0 rgb(20 20 15 / 0.24);
+  /* The button that does the irreversible thing in a confirmation. */
+  --ui-danger-fill: #b42a24;
+  --ui-danger-fill-ink: #ffffff;
 
   /* Telemetry & chart palette — validated >= 3:1 against --vp-surface and
      CVD-safe across all pairs (protan/deutan >= 8, normal >= 15 OKLab*100). */
@@ -171,30 +213,31 @@
     --usage-claude: #f5a15d;
     --usage-codex: #81a4f8;
     --usage-grok: #abaeb7;
-    --usage-gemini: #baa0d2;
+    --usage-gemini: #dc95a8;
     --usage-deepseek: #7bb9b3;
     --usage-kimi: #b4bb7a;
 
     color-scheme: dark;
 
-    /* 石墨·深 (Graphite Dark): neutral deep graphite frame over a recessed
-       #0d0e11 terminal sheet, monochrome soft-white primary actions. */
-    --vp-bg: #131417;
-    --vp-surface: #181a1f;
-    --vp-surface-2: #21242c;
-    --vp-elevated: rgb(19 20 23 / 0.88);
-    --vp-terminal-bg: #0d0e11;
+    /* Dark: charcoal with coral as the accent. Waiting is amber rather than
+       orange so that it does not read as the accent; the triangle carries it
+       either way (red line 4). */
+    --vp-bg: #141413;
+    --vp-surface: #1c1c1a;
+    --vp-surface-2: #262624;
+    --vp-elevated: rgb(20 20 19 / 0.88);
+    --vp-terminal-bg: #0f0f0e;
 
     --vp-hairline: rgb(255 255 255 / 0.08);
     --vp-hairline-strong: rgb(255 255 255 / 0.15);
 
-    --vp-ink: #eceef2;
-    --vp-ink-2: #a5abb8;
-    --vp-ink-3: #8a91a0;
+    --vp-ink: #f2f0ec;
+    --vp-ink-2: #b9b6af;
+    --vp-ink-3: #99968f;
 
-    --vp-accent: #7c96ff;
-    --vp-accent-ink: #0d0e11;
-    --vp-selection: rgb(99 132 255 / 0.26);
+    --vp-accent: #ff8a5b;
+    --vp-accent-ink: #1f0f06;
+    --vp-selection: rgb(255 138 91 / 0.26);
     --vp-find: rgb(255 214 10 / 0.22);
     --vp-find-current: rgb(255 159 10 / 0.44);
     --vp-find-ring: #ffd60a;
@@ -212,45 +255,53 @@
     --vp-tok-inserted: #75dc8c;
     --vp-tok-deleted: #ff8e89;
 
-    --vp-state-waiting: #f59f00;
-    --vp-state-working: #6384ff;
-    --vp-state-done: #20c997;
-    --vp-state-dead: rgb(236 238 242 / 0.36);
-    --vp-state-crashed: #ff7b7b;
-    --vp-danger-ink: #ff7b7b;
+    --vp-state-waiting: #f7b84a;
+    --vp-state-working: #74aef5;
+    --vp-state-done: #5fd08f;
+    --vp-state-dead: rgb(242 240 236 / 0.36);
+    --vp-state-crashed: #ff6f66;
+    --vp-danger-ink: #ff6f66;
 
-    --vp-term-fg: #e6e8ec;
-    --vp-term-cursor: #7c96ff;
-    --vp-term-black: #454954;
+    --vp-term-fg: #ece9e4;
+    --vp-term-cursor: #ff8a5b;
+    --vp-term-black: #45443f;
     --vp-term-red: #ff6b6b;
     --vp-term-green: #38d9a9;
     --vp-term-yellow: #fcc419;
-    --vp-term-blue: #748ffc;
+    --vp-term-blue: #6fa8f5;
     --vp-term-magenta: #cc5de8;
     --vp-term-cyan: #3bc9db;
     --vp-term-white: #adb5bd;
-    --vp-term-bright-black: #6c7382;
+    --vp-term-bright-black: #6e6c66;
     --vp-term-bright-red: #ff8787;
     --vp-term-bright-green: #63e6be;
     --vp-term-bright-yellow: #ffe066;
-    --vp-term-bright-blue: #91a7ff;
+    --vp-term-bright-blue: #93c0ff;
     --vp-term-bright-magenta: #e599f7;
     --vp-term-bright-cyan: #66d9e8;
     --vp-term-bright-white: #ffffff;
 
-    --ui-accent-fill: #eceef2;
-    --ui-accent-fill-hover: #ffffff;
-    --ui-accent-fill-ink: #111215;
-    --ui-warn-ink: #fcc419;
-    --ui-done-ink: #38d9a9;
-    --ui-badge-ink: #141518;
-    --ui-switch-on: #4c6ef5;
-    --ui-row-bar: #eceef2;
+    --ui-accent-fill: #ff8a5b;
+    --ui-accent-fill-hover: #ff9c72;
+    --ui-accent-fill-ink: #1f0f06;
+    --ui-warn-ink: #f7b84a;
+    --ui-done-ink: #5fd08f;
+    --ui-badge-ink: #1a1a18;
+    --ui-switch-on: #ff8a5b;
+    --ui-row-bar: #ff8a5b;
 
     --depth-raised: inset 0 1px 0 rgb(255 255 255 / 0.04);
     --depth-panel: 0 0 0 0 transparent;
-    --depth-selected: #20232b;
+    --depth-selected: rgb(255 255 255 / 0.075);
     --depth-waiting-ring: 0px;
+    --depth-card: 0 0 0 1px rgb(255 255 255 / 0.06), 0 2px 6px rgb(0 0 0 / 0.3), 0 14px 36px rgb(0 0 0 / 0.45);
+    --depth-float: 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.04), 0 16px 40px rgb(0 0 0 / 0.5);
+    --depth-modal: 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.05), 0 30px 80px rgb(0 0 0 / 0.6);
+    --ui-key-bg: #32312e;
+    --ui-key-press: #242321;
+    --ui-key-shadow: 0 1px 0 rgb(0 0 0 / 0.55);
+    --ui-danger-fill: #ff6f66;
+    --ui-danger-fill-ink: #1f0806;
 
     --mon-ok: #4d7cfe;
     --mon-warn: #f59f00;
@@ -266,27 +317,27 @@
   --usage-claude: #f5a15d;
   --usage-codex: #81a4f8;
   --usage-grok: #abaeb7;
-  --usage-gemini: #baa0d2;
+  --usage-gemini: #dc95a8;
   --usage-deepseek: #7bb9b3;
   --usage-kimi: #b4bb7a;
 
   color-scheme: dark;
-  --vp-bg: #131417;
-  --vp-surface: #181a1f;
-  --vp-surface-2: #21242c;
-  --vp-elevated: rgb(19 20 23 / 0.88);
-  --vp-terminal-bg: #0d0e11;
+  --vp-bg: #141413;
+  --vp-surface: #1c1c1a;
+  --vp-surface-2: #262624;
+  --vp-elevated: rgb(20 20 19 / 0.88);
+  --vp-terminal-bg: #0f0f0e;
 
   --vp-hairline: rgb(255 255 255 / 0.08);
   --vp-hairline-strong: rgb(255 255 255 / 0.15);
 
-  --vp-ink: #eceef2;
-  --vp-ink-2: #a5abb8;
-  --vp-ink-3: #8a91a0;
+  --vp-ink: #f2f0ec;
+  --vp-ink-2: #b9b6af;
+  --vp-ink-3: #99968f;
 
-  --vp-accent: #7c96ff;
-  --vp-accent-ink: #0d0e11;
-  --vp-selection: rgb(99 132 255 / 0.26);
+  --vp-accent: #ff8a5b;
+  --vp-accent-ink: #1f0f06;
+  --vp-selection: rgb(255 138 91 / 0.26);
   --vp-find: rgb(255 214 10 / 0.22);
   --vp-find-current: rgb(255 159 10 / 0.44);
   --vp-find-ring: #ffd60a;
@@ -304,45 +355,53 @@
   --vp-tok-inserted: #75dc8c;
   --vp-tok-deleted: #ff8e89;
 
-  --vp-state-waiting: #f59f00;
-  --vp-state-working: #6384ff;
-  --vp-state-done: #20c997;
-  --vp-state-dead: rgb(236 238 242 / 0.36);
-  --vp-state-crashed: #ff7b7b;
-  --vp-danger-ink: #ff7b7b;
+  --vp-state-waiting: #f7b84a;
+  --vp-state-working: #74aef5;
+  --vp-state-done: #5fd08f;
+  --vp-state-dead: rgb(242 240 236 / 0.36);
+  --vp-state-crashed: #ff6f66;
+  --vp-danger-ink: #ff6f66;
 
-  --vp-term-fg: #e6e8ec;
-  --vp-term-cursor: #7c96ff;
-  --vp-term-black: #454954;
+  --vp-term-fg: #ece9e4;
+  --vp-term-cursor: #ff8a5b;
+  --vp-term-black: #45443f;
   --vp-term-red: #ff6b6b;
   --vp-term-green: #38d9a9;
   --vp-term-yellow: #fcc419;
-  --vp-term-blue: #748ffc;
+  --vp-term-blue: #6fa8f5;
   --vp-term-magenta: #cc5de8;
   --vp-term-cyan: #3bc9db;
   --vp-term-white: #adb5bd;
-  --vp-term-bright-black: #6c7382;
+  --vp-term-bright-black: #6e6c66;
   --vp-term-bright-red: #ff8787;
   --vp-term-bright-green: #63e6be;
   --vp-term-bright-yellow: #ffe066;
-  --vp-term-bright-blue: #91a7ff;
+  --vp-term-bright-blue: #93c0ff;
   --vp-term-bright-magenta: #e599f7;
   --vp-term-bright-cyan: #66d9e8;
   --vp-term-bright-white: #ffffff;
 
-  --ui-accent-fill: #eceef2;
-  --ui-accent-fill-hover: #ffffff;
-  --ui-accent-fill-ink: #111215;
-  --ui-warn-ink: #fcc419;
-  --ui-done-ink: #38d9a9;
-  --ui-badge-ink: #141518;
-  --ui-switch-on: #4c6ef5;
-  --ui-row-bar: #eceef2;
+  --ui-accent-fill: #ff8a5b;
+  --ui-accent-fill-hover: #ff9c72;
+  --ui-accent-fill-ink: #1f0f06;
+  --ui-warn-ink: #f7b84a;
+  --ui-done-ink: #5fd08f;
+  --ui-badge-ink: #1a1a18;
+  --ui-switch-on: #ff8a5b;
+  --ui-row-bar: #ff8a5b;
 
   --depth-raised: inset 0 1px 0 rgb(255 255 255 / 0.04);
   --depth-panel: 0 0 0 0 transparent;
-  --depth-selected: #20232b;
+  --depth-selected: rgb(255 255 255 / 0.075);
   --depth-waiting-ring: 0px;
+  --depth-card: 0 0 0 1px rgb(255 255 255 / 0.06), 0 2px 6px rgb(0 0 0 / 0.3), 0 14px 36px rgb(0 0 0 / 0.45);
+  --depth-float: 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.04), 0 16px 40px rgb(0 0 0 / 0.5);
+  --depth-modal: 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.05), 0 30px 80px rgb(0 0 0 / 0.6);
+  --ui-key-bg: #32312e;
+  --ui-key-press: #242321;
+  --ui-key-shadow: 0 1px 0 rgb(0 0 0 / 0.55);
+  --ui-danger-fill: #ff6f66;
+  --ui-danger-fill-ink: #1f0806;
 
   --mon-ok: #4d7cfe;
   --mon-warn: #f59f00;
@@ -351,200 +410,6 @@
   --mon-s2: #e76624;
   --mon-s3: #00a888;
   --mon-cache: #737e94;
-}
-
-/* ── 棉纸与曜石 (Cotton Paper & Warm Obsidian) ─────────────────────────────
-   Warm, zero-glare built-in pair beside Graphite Light/Dark, tuned for long
-   terminal reading sessions. Each block declares every token that `:root[data-theme='dark']`
-   declares so OS dark/light preference never leaks an unmatched colour. */
-:root[data-theme='porcelain'] {
-  --usage-claude: #e78332;
-  --usage-codex: #5281e8;
-  --usage-grok: #8a8d96;
-  --usage-gemini: #9672b3;
-  --usage-deepseek: #458f8c;
-  --usage-kimi: #8a914e;
-
-  color-scheme: light;
-  --vp-bg: #f3f0ea;
-  --vp-surface: #faf8f4;
-  --vp-surface-2: #e7e2d8;
-  --vp-elevated: rgb(243 240 234 / 0.88);
-  --vp-terminal-bg: #fdfcfa;
-
-  --vp-hairline: rgb(42 36 28 / 0.085);
-  --vp-hairline-strong: rgb(42 36 28 / 0.16);
-
-  --vp-ink: #211f1c;
-  --vp-ink-2: #4e4942;
-  --vp-ink-3: #666057;
-
-  --vp-accent: #9e4224;
-  --vp-accent-ink: #ffffff;
-  --vp-selection: rgb(184 82 48 / 0.16);
-  --vp-find: rgb(255 204 0 / 0.35);
-  --vp-find-current: rgb(255 149 0 / 0.50);
-  --vp-find-ring: #b25000;
-  --vp-tok-comment: #59554e;
-  --vp-tok-keyword: #882080;
-  --vp-tok-string: #24620a;
-  --vp-tok-number: #8a4000;
-  --vp-tok-function: #1d5096;
-  --vp-tok-type: #804900;
-  --vp-tok-property: #005f80;
-  --vp-tok-tag: #a42026;
-  --vp-tok-regex: #962d18;
-  --vp-tok-variable: #693490;
-  --vp-tok-punct: #45423c;
-  --vp-tok-inserted: #186327;
-  --vp-tok-deleted: #9e2026;
-
-  --vp-state-waiting: #a1451c;
-  --vp-state-working: #366594;
-  --vp-state-done: #2b7a54;
-  --vp-state-dead: rgb(42 36 28 / 0.42);
-  --vp-state-crashed: #b02323;
-  --vp-danger-ink: #b02323;
-
-  --vp-term-fg: #24211d;
-  --vp-term-cursor: #9e4224;
-  --vp-term-black: #3a3632;
-  --vp-term-red: #b02323;
-  --vp-term-green: #276749;
-  --vp-term-yellow: #8a5200;
-  --vp-term-blue: #2d5a88;
-  --vp-term-magenta: #8c3675;
-  --vp-term-cyan: #1c6876;
-  --vp-term-white: #8a847c;
-  --vp-term-bright-black: #69635c;
-  --vp-term-bright-red: #c83232;
-  --vp-term-bright-green: #2f855a;
-  --vp-term-bright-yellow: #a35e00;
-  --vp-term-bright-blue: #3b72ab;
-  --vp-term-bright-magenta: #a64b8e;
-  --vp-term-bright-cyan: #237d8c;
-  --vp-term-bright-white: #211f1c;
-
-  --vp-radius: 9px;
-  --vp-radius-lg: 14px;
-  --vp-radius-control: 7px;
-
-  --ui-accent-fill: #292623;
-  --ui-accent-fill-hover: #3d3934;
-  --ui-accent-fill-ink: #faf8f4;
-  --ui-warn-ink: #964219;
-  --ui-done-ink: #246344;
-  --ui-badge-ink: #ffffff;
-  --ui-switch-on: #b85230;
-  --ui-row-bar: #b85230;
-
-  --depth-raised: 0 1px 2px rgb(42 36 28 / 0.06), 0 0 0 1px rgb(42 36 28 / 0.06);
-  --depth-panel: 0 0 0 0 transparent;
-  --depth-selected: #fdfcfa;
-  --depth-waiting-ring: 0px;
-
-  --mon-ok: #256bb8;
-  --mon-warn: #b85800;
-  --mon-crit: #c92a2a;
-  --mon-s1: #c8562d;
-  --mon-s2: #256bb8;
-  --mon-s3: #0b8c68;
-  --mon-cache: #7f766a;
-}
-
-:root[data-theme='wujin'] {
-  --usage-claude: #f5a15d;
-  --usage-codex: #81a4f8;
-  --usage-grok: #abaeb7;
-  --usage-gemini: #baa0d2;
-  --usage-deepseek: #7bb9b3;
-  --usage-kimi: #b4bb7a;
-
-  color-scheme: dark;
-  --vp-bg: #191816;
-  --vp-surface: #211f1c;
-  --vp-surface-2: #2a2723;
-  --vp-elevated: rgb(25 24 22 / 0.88);
-  --vp-terminal-bg: #131210;
-
-  --vp-hairline: rgb(238 232 222 / 0.08);
-  --vp-hairline-strong: rgb(238 232 222 / 0.15);
-
-  --vp-ink: #ece8e1;
-  --vp-ink-2: #b5afa5;
-  --vp-ink-3: #969086;
-
-  --vp-accent: #e58d6e;
-  --vp-accent-ink: #191816;
-  --vp-selection: rgb(217 119 87 / 0.24);
-  --vp-find: rgb(255 214 10 / 0.22);
-  --vp-find-current: rgb(255 159 10 / 0.44);
-  --vp-find-ring: #ffd60a;
-  --vp-tok-comment: #99958e;
-  --vp-tok-keyword: #e28fd9;
-  --vp-tok-string: #8fd46e;
-  --vp-tok-number: #f2a863;
-  --vp-tok-function: #7ebbff;
-  --vp-tok-type: #e9c370;
-  --vp-tok-property: #62d2e8;
-  --vp-tok-tag: #ff8a85;
-  --vp-tok-regex: #ffa280;
-  --vp-tok-variable: #c7a7f2;
-  --vp-tok-punct: #b3aea5;
-  --vp-tok-inserted: #75dc8c;
-  --vp-tok-deleted: #ff8e89;
-
-  --vp-state-waiting: #e8924f;
-  --vp-state-working: #6d9dc5;
-  --vp-state-done: #52b788;
-  --vp-state-dead: rgb(238 232 222 / 0.36);
-  --vp-state-crashed: #f28482;
-  --vp-danger-ink: #f28482;
-
-  --vp-term-fg: #e8e4dc;
-  --vp-term-cursor: #e58d6e;
-  --vp-term-black: #4a4641;
-  --vp-term-red: #f08080;
-  --vp-term-green: #6fcf97;
-  --vp-term-yellow: #e9b465;
-  --vp-term-blue: #80aee0;
-  --vp-term-magenta: #d79ad0;
-  --vp-term-cyan: #72c4d1;
-  --vp-term-white: #bcb6ac;
-  --vp-term-bright-black: #736e66;
-  --vp-term-bright-red: #ff9494;
-  --vp-term-bright-green: #86deb0;
-  --vp-term-bright-yellow: #f2c97d;
-  --vp-term-bright-blue: #a3c8f0;
-  --vp-term-bright-magenta: #e5b5df;
-  --vp-term-bright-cyan: #97d8e4;
-  --vp-term-bright-white: #ffffff;
-
-  --vp-radius: 9px;
-  --vp-radius-lg: 14px;
-  --vp-radius-control: 7px;
-
-  --ui-accent-fill: #b85230;
-  --ui-accent-fill-hover: #c95d39;
-  --ui-accent-fill-ink: #ffffff;
-  --ui-warn-ink: #f0a868;
-  --ui-done-ink: #6fcf97;
-  --ui-badge-ink: #191816;
-  --ui-switch-on: #c85a36;
-  --ui-row-bar: #d97757;
-
-  --depth-raised: inset 0 1px 0 rgb(255 255 255 / 0.04);
-  --depth-panel: 0 0 0 0 transparent;
-  --depth-selected: #262420;
-  --depth-waiting-ring: 0px;
-
-  --mon-ok: #4589df;
-  --mon-warn: #f09c38;
-  --mon-crit: #f27472;
-  --mon-s1: #df6b3f;
-  --mon-s2: #4589df;
-  --mon-s3: #1aa682;
-  --mon-cache: #847c71;
 }
 
 /* Plugin themes only declare `--vp-*` tokens (docs/plugins.md §5), so derive
@@ -573,10 +438,13 @@
      wall depends on stops working. */
   --text-vp-xl: var(--vp-text-xl);
   --text-vp-xl--line-height: 1.35;
+  --text-vp-xl--letter-spacing: -0.012em;
   --text-vp-2xl: var(--vp-text-2xl);
   --text-vp-2xl--line-height: 1.2;
+  --text-vp-2xl--letter-spacing: -0.018em;
   --text-vp-3xl: var(--vp-text-3xl);
   --text-vp-3xl--line-height: 1.1;
+  --text-vp-3xl--letter-spacing: -0.022em;
 
   --color-bg: var(--vp-bg);
   --color-surface: var(--vp-surface);
@@ -657,6 +525,9 @@
   --text-vp-md--line-height: 1.5;
   --text-vp-lg: 15.5px;
   --text-vp-lg--line-height: 1.38;
+  /* Display sizes close up a little, as the system's do: at 15px and above
+     Inter's text spacing reads loose. Not below, where it is tuned to be read. */
+  --text-vp-lg--letter-spacing: -0.006em;
 
   /* Three larger steps, for figures that are the point of a view (the token
      usage totals). Named here rather than as an arbitrary text-[42px], which
@@ -802,12 +673,47 @@ body {
     var(--depth-panel),
     0 0 0 var(--depth-waiting-ring) color-mix(in srgb, var(--vp-state-waiting) 16%, transparent);
 }
+
+/* The work on a card, the chrome on the ground around it.
+ *
+ * On a wide screen the column with the terminal is the one surface that
+ * floats: rounded, lifted by --depth-card, inset from the window by the same
+ * gutter on every side. The sidebar and the right panel are not boxes of their
+ * own any more; they sit on the window's ground, with no border between them
+ * and the card, because the card's edge already is that border. One raised
+ * thing reads as "this is the work"; three bordered columns read as a form.
+ *
+ * Not on a phone: there the terminal needs every column, and a gutter would
+ * cost characters on every line. */
+.vp-card {
+  margin: var(--vp-gutter);
+  border-radius: var(--vp-radius-lg);
+  overflow: hidden;
+  background: var(--vp-terminal-bg);
+  box-shadow: var(--depth-card);
+  /* Not a stacking context (no isolation, no z-index, no transform): the
+     toasts are position: fixed inside this column at z 60, and in a context of
+     the card's own they were painted under the right panel beside it, visible
+     and unclickable. overflow: hidden with a radius already clips the
+     terminal's canvas to the corners. */
+}
+.vp-card > header {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:root {
+  --vp-gutter: 8px;
+}
+
 .vp-row-selected {
   position: relative;
   background: var(--depth-selected);
-  box-shadow: var(--depth-raised);
   color: var(--vp-ink);
 }
+/* The bar is the selection's shape, so it is on the row and moves with it:
+   the pill is a tint, and a tint alone is colour carrying the meaning (red
+   line 4) -- 1.2:1 against the ground in either theme. */
 .vp-row-selected::before {
   content: '';
   position: absolute;
@@ -817,6 +723,57 @@ body {
   width: 2.5px;
   border-radius: 999px;
   background: var(--ui-row-bar);
+}
+
+/* A selection drawn by the sliding pill (Sidebar's SelectionPill) does not
+   draw its own background as well, or the old row would wear one for the
+   length of the slide. */
+[data-pill='on'] .vp-row-selected {
+  background: transparent;
+}
+.vp-pill {
+  position: absolute;
+  top: 0;
+  border-radius: 6px;
+  background: var(--depth-selected);
+  pointer-events: none;
+  /* Not height: rows are one height, and animating a layout property would be
+     450ms of layout on every selection. */
+  transition:
+    transform 450ms var(--motion-snappy),
+    opacity 150ms ease-out;
+}
+.vp-pill[data-instant] {
+  transition: none;
+}
+
+/* A key on the phone's key bar. Pressed is darker and a little smaller at
+   once, and comes back on the spring; a key that only changed colour read as
+   a key that might not have fired. */
+.vp-keycap {
+  border-radius: 7px;
+  background: var(--ui-key-bg);
+  box-shadow: var(--ui-key-shadow);
+  transition:
+    background-color 120ms ease-out,
+    transform 450ms var(--motion-snappy);
+}
+.vp-keycap:active {
+  background: var(--ui-key-press);
+  transform: scale(0.94);
+  transition-duration: 0ms, 80ms;
+}
+
+/* What floats for a moment and what asks for an answer: two of the three
+   heights above. Here rather than as utilities on each component because a
+   new menu or dialog should get the right one without anyone remembering. */
+[data-vp-modal] {
+  box-shadow: var(--depth-modal);
+}
+[role='menu'],
+[data-testid='toast'],
+[data-testid='toast-leaving'] {
+  box-shadow: var(--depth-float);
 }
 
 /* Frosted chrome, the way the platform does it.
@@ -1059,6 +1016,62 @@ body {
   }
 }
 
+/* Opacity and movement as separate animations, because they want different
+   curves: the fade is over in a fraction of the time the spring takes to
+   settle, and a fade on the spring's curve would hang semi-transparent
+   through its tail. */
+@keyframes vp-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes vp-pop-in {
+  from {
+    transform: translateY(10px) scale(0.96);
+  }
+}
+
+@keyframes vp-rise-in {
+  from {
+    transform: translateY(4px) scale(0.98);
+  }
+}
+
+/* Exits, played while Presence holds the leaving subtree (Presence.tsx; it
+   waits for animations whose names end in -out). */
+@keyframes vp-backdrop-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes vp-panel-out {
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+}
+
+@keyframes vp-drawer-out {
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes vp-sheet-out {
+  to {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes vp-toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+}
+
 /* Behind a picture, so transparency is something to see rather than guess:
    squares of two surfaces the theme already defines, so the checkerboard
    follows the theme with no colour of its own (red line 5). */
@@ -1130,13 +1143,50 @@ body {
 }
 
 .vp-backdrop {
-  animation: vp-backdrop-in 130ms var(--vp-ease) both;
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
+  animation: vp-backdrop-in 200ms ease-out both;
 }
 
+/* A panel that is not a dialog -- a menu, a form opened inline -- rises a few
+   pixels with no overshoot. */
 .vp-panel-in {
-  animation: vp-panel-in 140ms var(--vp-ease) both;
+  animation:
+    vp-fade-in 140ms ease-out both,
+    vp-rise-in 420ms var(--motion-snappy) both;
+}
+
+/* A dialog is the one thing that arrives with a little give: it comes from
+   slightly below and behind and settles 1.5% past where it stops. More than
+   that draws attention to the animation instead of the dialog. */
+.vp-backdrop .vp-panel-in {
+  animation:
+    vp-fade-in 180ms ease-out both,
+    vp-pop-in 570ms var(--motion-bouncy) both;
+}
+
+/* Leaving is faster than arriving and accelerates away. The scrim fades a
+   little slower than the panel goes, so the panel is never seen against
+   nothing. */
+[data-vp-leaving] .vp-backdrop,
+[data-vp-leaving] .vp-scrim-in {
+  animation: vp-backdrop-out 200ms ease-in both;
+}
+
+[data-vp-leaving] .vp-panel-in,
+[data-vp-leaving] .vp-backdrop .vp-panel-in {
+  animation: vp-panel-out 150ms var(--motion-exit) both;
+}
+
+[data-vp-leaving] .vp-drawer-in {
+  animation: vp-drawer-out 220ms var(--motion-exit) both;
+}
+
+[data-vp-leaving] .vp-sheet-up {
+  animation: vp-sheet-out 240ms var(--motion-exit) both;
+}
+
+/* On the toast itself: the stack marks each leaving toast, not a wrapper. */
+.vp-toast-in[data-vp-leaving] {
+  animation: vp-toast-out 160ms var(--motion-exit) both;
 }
 
 /* The phone's project drawer comes in from the edge it is attached to.
@@ -1160,11 +1210,11 @@ body {
 }
 
 .vp-drawer-in {
-  animation: vp-drawer-in 180ms var(--vp-ease) both;
+  animation: vp-drawer-in 500ms var(--motion-smooth) both;
 }
 
 .vp-scrim-in {
-  animation: vp-backdrop-in 140ms var(--vp-ease) both;
+  animation: vp-backdrop-in 200ms ease-out both;
 }
 
 @keyframes vp-sheet-up {
@@ -1178,7 +1228,7 @@ body {
 
 .vp-sheet-up {
   border-radius: var(--vp-radius-lg) var(--vp-radius-lg) 0 0;
-  animation: vp-sheet-up 180ms var(--vp-ease) both;
+  animation: vp-sheet-up 560ms var(--motion-smooth) both;
 }
 
 /* A toast arrives from the edge it lives on rather than from behind.
@@ -1204,17 +1254,29 @@ body {
 }
 
 .vp-toast-in {
-  animation: vp-toast-in 140ms var(--vp-ease) both;
+  animation:
+    vp-fade-in 160ms ease-out both,
+    vp-toast-rise 460ms var(--motion-snappy) both;
 }
 
-/* Subtle press feedback: crisp 100ms response without rubbery 0.94/0.97 jelly bounce. */
+@keyframes vp-toast-rise {
+  from {
+    transform: translateY(12px) scale(0.98);
+  }
+}
+
+/* Press feedback: it gives under the finger at once and springs back when
+   released. Going down is quick (80ms) and coming back is the snappy spring,
+   which is what makes a press feel physical rather than a colour change. Not
+   bouncy: a button that wobbles after every click is a toy. */
 .vp-press {
-  transition: transform 80ms var(--vp-ease), background-color 110ms var(--vp-ease),
+  transition: transform 450ms var(--motion-snappy), background-color 110ms var(--vp-ease),
     border-color 110ms var(--vp-ease), color 110ms var(--vp-ease), opacity 110ms var(--vp-ease);
 }
 
 .vp-press:active:not(:disabled) {
-  transform: scale(0.99);
+  transform: scale(0.97);
+  transition-duration: 80ms, 110ms, 110ms, 110ms, 110ms;
 }
 
 /* ── the directory picker ───────────────────────────────────────────────── */
@@ -1375,8 +1437,8 @@ body {
     pointer-events: none;
   }
 
-  /* Primary filled action button: monochrome high-contrast in Graphite, warm
-     espresso / terracotta-clay in Paper & Obsidian, plugin accent in plugin themes. */
+  /* Primary filled action button: the theme's accent (green in light, coral
+     in dark), the plugin accent in plugin themes. */
   .vp-primary {
     display: inline-flex;
     align-items: center;
@@ -1389,7 +1451,7 @@ body {
     color: var(--ui-accent-fill-ink);
     font-weight: 500;
     white-space: nowrap;
-    transition: transform 80ms var(--vp-ease), background-color 110ms var(--vp-ease),
+    transition: transform 450ms var(--motion-snappy), background-color 110ms var(--vp-ease),
       opacity 110ms var(--vp-ease);
   }
 
@@ -1398,7 +1460,8 @@ body {
   }
 
   .vp-primary:active:not(:disabled) {
-    transform: scale(0.99);
+    transform: scale(0.97);
+    transition-duration: 80ms;
   }
 
   .vp-primary:disabled {
@@ -1420,7 +1483,7 @@ body {
     color: var(--vp-ink);
     background: transparent;
     white-space: nowrap;
-    transition: transform 80ms var(--vp-ease), background-color 110ms var(--vp-ease),
+    transition: transform 450ms var(--motion-snappy), background-color 110ms var(--vp-ease),
       border-color 110ms var(--vp-ease), color 110ms var(--vp-ease), opacity 110ms var(--vp-ease);
   }
 
@@ -1431,7 +1494,8 @@ body {
   }
 
   .vp-outline:active:not(:disabled) {
-    transform: scale(0.99);
+    transform: scale(0.97);
+    transition-duration: 80ms;
   }
 
   .vp-outline:disabled {
@@ -1934,6 +1998,17 @@ body {
 ):focus-visible {
   outline: 2px solid var(--vp-accent);
   outline-offset: 2px;
+}
+
+/* The compose box: the rounded pill is the field, so it takes the ring. The
+   textarea inside drew the global one as a square inside the pill's corners,
+   and Tailwind's outline-none cannot undo it from its layer. */
+.vp-compose-field:focus-visible {
+  outline: none;
+}
+.vp-compose-pill:has(.vp-compose-field:focus-visible) {
+  border-color: var(--vp-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--vp-accent) 22%, transparent);
 }
 
 /* ── motion that means something ────────────────────────────────────────────
@@ -2564,4 +2639,26 @@ body {
     border-top: 0;
     border-left: 1px solid var(--vp-hairline);
   }
+}
+
+/* A row that scrolls sideways says so: the keys past the edge fade out, and
+   the fade goes once the row is scrolled to its end. Without it a key cut in
+   half at the edge read as a layout bug rather than "there is more". Where
+   scroll-driven animations are missing the row is as it was. */
+@supports (animation-timeline: scroll()) {
+  .vp-scroll-hint {
+    mask-image: linear-gradient(to right, #000 calc(100% - var(--vp-fade, 28px)), transparent);
+    animation: vp-scroll-hint linear both;
+    animation-timeline: scroll(self inline);
+  }
+  @keyframes vp-scroll-hint {
+    from { --vp-fade: 28px; }
+    92% { --vp-fade: 28px; }
+    to { --vp-fade: 0px; }
+  }
+}
+@property --vp-fade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 28px;
 }

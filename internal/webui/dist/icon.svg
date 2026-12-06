@@ -1,13 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="vibepanel">
   <!-- A list of sessions, one of which needs you. That is the whole product,
-       and it is the only part that survives being drawn at 16 pixels. -->
-  <rect width="64" height="64" rx="14" fill="#0A84FF"/>
-  <g fill="#fff">
-    <rect x="13" y="17" width="26" height="6" rx="3"/>
-    <rect x="13" y="29" width="34" height="6" rx="3"/>
-    <rect x="13" y="41" width="20" height="6" rx="3"/>
+       and it is the only part that survives being drawn at 16 pixels.
+       The tile is the dark theme's ground and the marks are its colours:
+       the waiting triangle in the accent, the finished bar in its mint. -->
+  <rect width="64" height="64" rx="15" fill="#141413"/>
+  <rect x="0.5" y="0.5" width="63" height="63" rx="14.5" fill="none" stroke="#fff" stroke-opacity="0.08"/>
+  <g fill="#f2f0ec">
+    <rect x="13" y="18.5" width="24" height="6" rx="3"/>
+    <rect x="13" y="29" width="31" height="6" rx="3"/>
   </g>
+  <rect x="13" y="39.5" width="18" height="6" rx="3" fill="#5fd08f"/>
   <!-- The waiting marker is a triangle, not a dot, because shape carries the
        meaning here exactly as it does in the sidebar. -->
-  <path d="M50 15 L56 25.5 L44 25.5 Z" fill="#FF9F0A"/>
+  <path d="M48 15.5 L54.5 26.5 L41.5 26.5 Z" fill="#ff8a5b" stroke="#ff8a5b" stroke-width="1.5" stroke-linejoin="round"/>
 </svg>

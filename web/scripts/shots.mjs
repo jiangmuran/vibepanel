@@ -335,6 +335,46 @@ try {
       walls.push(res.token)
     }
   }
+  // The chat bridge with something in it.
+  //
+  // Photographed empty, the Chat page is six tabs of placeholder: a card per
+  // adapter with nothing saved, a rule table with no rules, a log with no
+  // lines. Every layout question it raises — what a saved channel's health
+  // line does to the card, whether a rule row fits a phone — needs a channel
+  // and a rule to exist.
+  await authed('/api/chat/consent', { method: 'POST', body: JSON.stringify({ accept: true }) })
+  await authed('/api/chat/channels/telegram', {
+    method: 'PUT',
+    body: JSON.stringify({ enabled: true, values: { token: '123456:not-a-real-token' } }),
+  }).catch(() => {})
+  {
+    // Read, add, write. The rule's shape is the server's (`match`, not
+    // `when`), and a seed that guesses it fails silently: the first version
+    // of this photographed a rules tab with no rules in it and the pictures
+    // looked like a feature nobody had built.
+    const now = await (await authed('/api/chat')).json()
+    const rule = (name, states, kinds, extra) => ({
+      id: '', name, enabled: true,
+      match: { states, kinds, tools: [], projects: [] },
+      to: ['*'], screenshot: 'auto', coalesceSeconds: 3, quietHours: '', body: true,
+      ...extra,
+    })
+    await authed('/api/chat/routes', {
+      method: 'PUT',
+      body: JSON.stringify({
+        rules: [
+          rule('等我回答的', ['waiting'], ['prompt', 'question'], { screenshot: 'always' }),
+          rule('半夜别吵', ['done'], [], { screenshot: 'never', quietHours: '23:00-08:00', to: [] }),
+        ],
+        default: now.routes.default,
+      }),
+    })
+  }
+  await authed('/api/chat/alerts', {
+    method: 'PUT',
+    body: JSON.stringify({ enabled: true, cpuPercent: 85, cpuMinutes: 15, memPercent: 90, diskPercent: 90, to: ['*'] }),
+  }).catch(() => {})
+
   await sleep(2500)
 
   browser = await chromium.launch({ headless: true })
@@ -475,6 +515,120 @@ try {
     await sleep(900)
     await shoot(page, `${name}-sharing`)
     await ctx.close()
+  }
+
+  // ── The surfaces that arrived after this script was written ─────────────
+  //
+  // The pass above photographs the console, the sharing page and one settings
+  // dialog. Since it was written the panel grew a Chat page with six tabs, a
+  // settings dialog with five groups behind a rail, and a monitor that opens
+  // out — none of which any picture showed. A surface nobody photographs is a
+  // surface whose layout nobody has looked at, and the newest ones are exactly
+  // where that costs the most.
+  //
+  // The widths are the ones this thing is actually held at. The pass above
+  // visits 1600 and two phones; between them sits every tablet, which is where
+  // a `lg:` written inside a dialog fires a thousand pixels early (AGENTS.md,
+  // "Conventions"), and where the settings rail changes from a column to a row.
+  const SIZES = [
+    ['desktop', 1600, 1000, false],
+    ['laptop', 1280, 800, false],
+    ['tablet', 1024, 768, true],
+    ['tablet-portrait', 768, 1024, true],
+    ['phone', 390, 844, true],
+    ['phone-landscape', 844, 390, true],
+  ]
+
+  // Which surface is worth which width. Everything at every size is 150
+  // pictures and nobody looks at 150 pictures; these are the pairs where the
+  // layout actually has a decision to make.
+  const WHERE = {
+    settings: ['desktop', 'tablet-portrait', 'phone'],
+    chat: ['desktop', 'tablet', 'tablet-portrait', 'phone'],
+    sharing: ['tablet', 'tablet-portrait'],
+    panel: ['laptop', 'tablet', 'tablet-portrait', 'phone-landscape'],
+    monitor: ['desktop', 'phone'],
+  }
+  const wants = (surface, size) => WHERE[surface].includes(size)
+
+  for (const [size, w, h, touch] of SIZES) {
+    for (const theme of ['dark', 'light']) {
+      // Light only at the one width that shows the most, because a theme bug is
+      // a colour pair and not a layout, and it is visible wherever it happens.
+      if (theme === 'light' && size !== 'desktop') continue
+      const ctx = await browser.newContext({
+        viewport: { width: w, height: h },
+        colorScheme: theme,
+        locale: 'zh-CN',
+        deviceScaleFactor: touch ? 2 : 2,
+        isMobile: touch && w < 500,
+        hasTouch: touch,
+      })
+      const page = await ctx.newPage()
+      await page.addInitScript((t) => {
+        try { localStorage.setItem('vibepanel.theme', t) } catch { /* private mode */ }
+      }, theme)
+      await login(page)
+      const tag = theme === 'dark' ? size : `${size}-light`
+
+      if (wants('panel', size)) await shoot(page, `x-panel-${tag}`)
+
+      if (wants('monitor', size)) {
+        // The monitor, opened out: the block in the dock, then the detail.
+        await page.locator('[data-testid="dock-open-monitor"]').click().catch(() => {})
+        await sleep(900)
+        await shoot(page, `x-monitor-${tag}`)
+        await page.keyboard.press('Escape').catch(() => {})
+        await sleep(400)
+      }
+
+      if (wants('settings', size)) {
+        await page.locator('[data-testid="settings-open"]').first().click().catch(() => {})
+        await sleep(800)
+        for (const group of ['sessions', 'notify', 'account', 'resources', 'panel']) {
+          await page.locator(`[data-testid="settings-group-${group}"]`).click().catch(() => {})
+          await sleep(700)
+          await shoot(page, `x-settings-${group}-${tag}`)
+          // The long groups are a scroll, and the top of a scroll is not the
+          // whole page: the first settings picture ever taken stopped at
+          // "状态上报" and the four blocks under it were never looked at.
+          const more = await page.evaluate(() => {
+            const el = document.querySelector('[data-testid="settings-body"]')
+            if (!el) return false
+            const can = el.scrollHeight > el.clientHeight + 40
+            if (can) el.scrollTop = el.scrollHeight
+            return can
+          }).catch(() => false)
+          if (more) {
+            await sleep(600)
+            await shoot(page, `x-settings-${group}-${tag}-end`)
+          }
+        }
+        await page.locator('[data-testid="settings-close"]').click().catch(() => {})
+        await sleep(400)
+      }
+
+      if (wants('chat', size)) {
+        await page.goto(`${BASE}/chat`, { waitUntil: 'networkidle' })
+        await sleep(1500)
+        for (const tab of ['channels', 'peers', 'routes', 'alerts', 'assistant', 'log']) {
+          await page.locator(`[data-testid="chat-tab-${tab}"]`).click().catch(() => {})
+          await sleep(700)
+          await shoot(page, `x-chat-${tab}-${tag}`)
+        }
+      }
+
+      if (wants('sharing', size)) {
+        await page.goto(`${BASE}/sharing`, { waitUntil: 'networkidle' })
+        await sleep(1200)
+        await shoot(page, `x-sharing-${tag}`)
+        await page.locator('[data-testid="share-edit"]').first().click().catch(() => {})
+        await sleep(1200)
+        await shoot(page, `x-sharing-editing-${tag}`)
+      }
+
+      await ctx.close()
+    }
   }
 
   console.log(`\nwrote to ${OUT}`)

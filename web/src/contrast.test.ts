@@ -64,10 +64,6 @@ const themes: Record<string, string> = {
   light: base,
   'dark (prefers-color-scheme)': media,
   "dark ([data-theme='dark'])": forced,
-  // The two built-in extras. Each declares every colour token itself (the
-  // comment beside them in styles.css says why), so each is measured alone.
-  porcelain: body(css.indexOf(":root[data-theme='porcelain']")),
-  wujin: body(css.indexOf(":root[data-theme='wujin']")),
 }
 
 function token(block: string, name: string): { rgb: RGB; a: number } {
@@ -99,6 +95,32 @@ describe('text contrast', () => {
         const r = (n: string) => ratio(over(token(block, n), bg), bg)
         expect(r('--vp-ink-2')).toBeGreaterThan(r('--vp-ink-3'))
         expect(r('--vp-ink')).toBeGreaterThan(r('--vp-ink-2'))
+      })
+
+      // The phone's keys carry their labels on a cap of their own, and ^C is
+      // the danger ink on it; pressed, for the moment the finger is down.
+      for (const cap of ['--ui-key-bg', '--ui-key-press']) {
+        for (const ink of ['--vp-ink', '--vp-danger-ink']) {
+          it(`${ink} on ${cap} is at least 4.5:1`, () => {
+            const bg = token(block, cap).rgb
+            expect(ratio(over(token(block, ink), bg), bg)).toBeGreaterThanOrEqual(4.5)
+          })
+        }
+      }
+
+      // The selected session row is the pill's tint over the window's ground,
+      // and its name is ink.
+      it('--vp-ink on the selection pill is at least 4.5:1', () => {
+        const ground = token(block, '--vp-bg').rgb
+        const pill = over(token(block, '--depth-selected'), ground)
+        for (const ink of ['--vp-ink', '--vp-ink-2', '--vp-ink-3']) {
+          expect(ratio(over(token(block, ink), pill), pill), ink).toBeGreaterThanOrEqual(4.5)
+        }
+      })
+
+      it('the danger button\'s label on its fill is at least 4.5:1', () => {
+        const bg = token(block, '--ui-danger-fill').rgb
+        expect(ratio(over(token(block, '--ui-danger-fill-ink'), bg), bg)).toBeGreaterThanOrEqual(4.5)
       })
 
       for (const [name, bg] of surfaces) {

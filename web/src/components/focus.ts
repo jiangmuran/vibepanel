@@ -1,4 +1,5 @@
 import { liveTerminals } from './terminals'
+import { openModal } from './Presence'
 
 /**
  * Whatever is holding the keyboard at the moment the question is asked.
@@ -78,7 +79,11 @@ function domHolder(): KeyboardHolder {
   if (typeof document === 'undefined') return {}
   return {
     active: document.activeElement,
-    modalOpen: document.querySelector('[data-vp-modal]') !== null,
+    // A dialog playing its exit (Presence) is already closed: it is inert.
+    // Counted as open, a terminal chosen during its 240ms exit would never
+    // get the keyboard -- focusTerminal gives up at once on an open modal,
+    // it does not wait for one -- and everything typed next lands on <body>.
+    modalOpen: openModal() !== null,
   }
 }
 

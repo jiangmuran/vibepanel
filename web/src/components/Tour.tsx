@@ -14,6 +14,7 @@ import type {
 import { hookAgentInstalled, hookAgentName, visibleHookAgents } from './hookAgents'
 import type { SettingsSection } from './settings/groups'
 import { t, getLang, useLang } from '../i18n'
+import { useLeaving } from './Presence'
 
 /**
  * The first-run tour.
@@ -65,7 +66,11 @@ export function Tour({
 
   // Escape closes it, like every other dialog here. It is dismissed for good
   // either way: a tour you have to escape twice is a tour you resent.
+  const leaving = useLeaving()
   useEffect(() => {
+    // Closed and playing its exit (Presence): a second Escape or Enter is
+    // not an answer to anything.
+    if (leaving) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') finish()
     }

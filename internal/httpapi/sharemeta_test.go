@@ -2,6 +2,10 @@ package httpapi
 
 import (
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -136,4 +140,51 @@ func TestTheUnlockShellEscapesItsIconAndTitle(t *testing.T) {
 	if !strings.Contains(body, `href="data:image/svg+xml,&#34;&gt;&lt;script&gt;`) {
 		t.Fatalf("the icon href was not escaped into the attribute:\n%s", body)
 	}
+}
+
+// The share favicon is a copy of web/public/icon.svg, and so is the one in
+// every page template: a copy with no test is a copy that is stale the day the
+// icon changes, which is how share pages kept the blue tile for a whole
+// redesign. Compared as drawings -- comments, the accessible label and
+// whitespace removed, quotes normalised -- because the copies are written for
+// a data: URI and the original for a person.
+func TestTheShareFaviconIsThePanelsIcon(t *testing.T) {
+	raw, err := os.ReadFile("../../web/public/icon.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := drawingOf(t, string(raw))
+
+	got := drawingOf(t, strings.TrimPrefix(defaultShareFaviconHref, "data:image/svg+xml,"))
+	if got != want {
+		t.Errorf("defaultShareFaviconHref is not web/public/icon.svg:\n got %s\nwant %s", got, want)
+	}
+
+	templates, err := filepath.Glob("../pages/templates/*/index.html")
+	if err != nil || len(templates) == 0 {
+		t.Fatalf("no templates found: %v", err)
+	}
+	more, _ := filepath.Glob("../pages/templates/*/*/index.html")
+	for _, path := range append(templates, more...) {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), defaultShareFaviconHref) {
+			t.Errorf("%s does not carry the panel's icon as its favicon", path)
+		}
+	}
+}
+
+func drawingOf(t *testing.T, s string) string {
+	t.Helper()
+	if dec, err := url.PathUnescape(s); err == nil {
+		s = dec
+	}
+	s = regexp.MustCompile(`(?s)<!--.*?-->`).ReplaceAllString(s, "")
+	s = regexp.MustCompile(`\s+(role|aria-label)="[^"]*"`).ReplaceAllString(s, "")
+	s = strings.ReplaceAll(s, `"`, `'`)
+	s = regexp.MustCompile(`>\s+<`).ReplaceAllString(s, "><")
+	s = regexp.MustCompile(`\s+`).ReplaceAllString(s, " ")
+	return strings.TrimSpace(s)
 }

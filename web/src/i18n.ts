@@ -111,10 +111,8 @@ const DICT = {
   // template literals and it looks for quoted attributes and lines of prose.
   'app.themeIs': { zh: '主题：{mode} —— 点一下换下一个', en: 'Theme: {mode} — click for the next one' },
   'theme.system': { zh: '跟随系统', en: 'System' },
-  'theme.light': { zh: '石墨·浅', en: 'Graphite Light' },
-  'theme.dark': { zh: '石墨·深', en: 'Graphite Dark' },
-  'theme.porcelain': { zh: '棉纸·浅', en: 'Cotton Paper' },
-  'theme.wujin': { zh: '曜石·深', en: 'Warm Obsidian' },
+  'theme.light': { zh: '浅色', en: 'Light' },
+  'theme.dark': { zh: '深色', en: 'Dark' },
   'app.toggleKeys': { zh: '快捷键栏', en: 'Key bar' },
   'app.workspaceSheet': { zh: '工作区面板', en: 'Workspace' },
   'app.signedInAs': { zh: '当前登录 {user} —— 点一下退出', en: 'Signed in as {user} — click to sign out' },

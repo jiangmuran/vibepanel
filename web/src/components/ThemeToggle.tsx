@@ -1,4 +1,4 @@
-import { Amphora, Eclipse, Monitor, Moon, Palette, Sun } from 'lucide-react'
+import { Monitor, Moon, Palette, Sun } from 'lucide-react'
 
 import { t, useLang } from '../i18n'
 import { usePluginThemes } from './pluginThemes'
@@ -11,8 +11,6 @@ const ICONS: Record<'system' | BuiltInTheme, typeof Sun> = {
   system: Monitor,
   light: Sun,
   dark: Moon,
-  porcelain: Amphora,
-  wujin: Eclipse,
 }
 
 /**

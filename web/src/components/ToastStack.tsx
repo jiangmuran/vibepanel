@@ -1,9 +1,10 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react'
 
 import { t, useLang } from '../i18n'
+import { prefersReducedMotion } from './flip'
 import { safeText } from './text'
-import { dismissToast, subscribeToasts, toastsSnapshot, type ToastKind } from './toasts'
+import { dismissToast, subscribeToasts, toastsSnapshot, type Toast, type ToastKind } from './toasts'
 
 /**
  * Shape first, colour second.
@@ -50,7 +51,8 @@ const TINT: Record<ToastKind, string> = {
 export function ToastStack({ narrow }: { narrow: boolean }) {
   useLang()
   const toasts = useSyncExternalStore(subscribeToasts, toastsSnapshot, toastsSnapshot)
-  if (toasts.length === 0) return null
+  const shown = useDeparting(toasts)
+  if (shown.length === 0) return null
 
   const stack = (
     <div
@@ -59,12 +61,16 @@ export function ToastStack({ narrow }: { narrow: boolean }) {
         narrow ? 'absolute right-2 bottom-1 left-2' : 'fixed right-4 bottom-4 z-[60] w-80 max-w-[calc(100vw-2rem)]'
       }`}
     >
-      {toasts.map((toast) => {
+      {shown.map(({ toast, leaving }) => {
         const Icon = ICON[toast.kind]
         return (
           <div
             key={toast.id}
-            data-testid="toast"
+            // A toast on its way out is no longer one of the toasts: it is
+            // inert, and it does not answer to the name the checks count by.
+            data-testid={leaving ? 'toast-leaving' : 'toast'}
+            data-vp-leaving={leaving ? '' : undefined}
+            inert={leaving}
             data-toast-kind={toast.kind}
             // role=status is announced when the reader gets to it; an error is
             // the one worth interrupting for.
@@ -137,4 +143,42 @@ export function ToastStack({ narrow }: { narrow: boolean }) {
   return (
     <div className="pointer-events-none relative z-[60] h-0 shrink-0">{stack}</div>
   )
+}
+
+/**
+ * The toasts on screen: the current ones, and for a moment the ones that have
+ * just been dismissed, in the places they were, so they can leave rather than
+ * vanish (Presence.tsx says why; this is the same thing for a list, where an
+ * item that is gone from the store is gone from the parent too).
+ */
+function useDeparting(toasts: readonly Toast[]): { toast: Toast; leaving: boolean }[] {
+  const [shown, setShown] = useState<{ toast: Toast; leaving: boolean }[]>(() =>
+    toasts.map((toast) => ({ toast, leaving: false })),
+  )
+  const [seen, setSeen] = useState(toasts)
+  if (seen !== toasts) {
+    setSeen(toasts)
+    const now = new Map(toasts.map((x) => [x.id, x]))
+    const next = shown.map((e) => {
+      const live = now.get(e.toast.id)
+      return live ? { toast: live, leaving: false } : { toast: e.toast, leaving: true }
+    })
+    const had = new Set(shown.map((e) => e.toast.id))
+    for (const x of toasts) if (!had.has(x.id)) next.push({ toast: x, leaving: false })
+    setShown(next)
+  }
+
+  const leavingIds = shown.filter((e) => e.leaving).map((e) => e.toast.id).join(',')
+  useEffect(() => {
+    if (!leavingIds) return
+    const ids = new Set(leavingIds.split(',').map(Number))
+    // The exit is 160ms; the cap covers it with room. Reduced motion collapses
+    // the animation but not this, which only costs an invisible element
+    // staying a little longer.
+    const timer = window.setTimeout(() => {
+      setShown((list) => list.filter((e) => !(e.leaving && ids.has(e.toast.id))))
+    }, prefersReducedMotion() ? 0 : 200)
+    return () => window.clearTimeout(timer)
+  }, [leavingIds])
+  return shown
 }

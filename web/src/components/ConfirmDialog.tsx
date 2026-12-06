@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { AlertTriangle, HelpCircle } from 'lucide-react'
 
 import { answerAsk, currentAsk, subscribeAsk, type AskRequest } from './ask'
+import { Presence, useLeaving } from './Presence'
 import { useDialogFocus } from './useDialogFocus'
 import { safeText } from './text'
 
@@ -15,7 +16,6 @@ import { safeText } from './text'
  */
 export function ConfirmDialog() {
   const pending = useSyncExternalStore(subscribeAsk, currentAsk, currentAsk)
-  if (!pending) return null
   // Keyed by the request, so the field starts from the value that question
   // asked for rather than from whatever the previous one was left holding.
   //
@@ -24,7 +24,15 @@ export function ConfirmDialog() {
   // over the settings, but the file viewer is a portal on <body> at the same
   // z-index, after the app's root, and a question asked from it would have
   // opened underneath it.
-  return createPortal(<AskPanel key={pending.id} request={pending.request} />, document.body)
+  //
+  // Presence holds an answered question on screen while it leaves; the next
+  // one in the queue replaces it at once rather than waiting behind it.
+  return createPortal(
+    <Presence show={pending !== null}>
+      {pending && <AskPanel key={pending.id} request={pending.request} />}
+    </Presence>,
+    document.body,
+  )
 }
 
 function AskPanel({ request }: { request: AskRequest }) {
@@ -57,7 +65,11 @@ function AskPanel({ request }: { request: AskRequest }) {
     cancelRef.current?.focus()
   }, [])
 
+  const leaving = useLeaving()
   useEffect(() => {
+    // Closed and playing its exit (Presence): a second Escape or Enter is
+    // not an answer to anything.
+    if (leaving) return
     const onKey = (e: KeyboardEvent) => {
       // Mid-composition Enter belongs to the input method: it is choosing a
       // candidate, not answering a question. Confirming there would submit a
@@ -90,7 +102,7 @@ function AskPanel({ request }: { request: AskRequest }) {
     // alternative is a ref holding the value, which is a second copy of one
     // piece of state kept in step by hand -- and the failure it produces is
     // Enter confirming the name as it was one character ago.
-  }, [value, request.destructive])
+  }, [value, request.destructive, leaving])
 
   const Icon = request.destructive ? AlertTriangle : HelpCircle
   const tint = request.destructive ? 'var(--vp-state-crashed)' : 'var(--vp-accent)'
@@ -169,7 +181,7 @@ function AskPanel({ request }: { request: AskRequest }) {
             className="vp-primary h-8 flex-1 text-vp-base"
             style={
               request.destructive
-                ? { background: '#c92a2a', color: '#ffffff' }
+                ? { background: 'var(--ui-danger-fill)', color: 'var(--ui-danger-fill-ink)' }
                 : undefined
             }
           >

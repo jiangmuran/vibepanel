@@ -10,6 +10,7 @@ import { confirmThen } from '../ask'
 import { Chip, Empty, Field, INPUT, IconTile } from '../pages/bits'
 import { safeText } from '../text'
 import { InstallScreen } from './InstallScreen'
+import { Presence } from '../Presence'
 import { PluginSettingsForm } from './PluginSettingsForm'
 import { rungsOf, stateOf, textIn } from './screen'
 import { refreshPlugins } from './slots'
@@ -293,23 +294,25 @@ export function Plugins({ onOpenProject }: { onOpenProject?: (projectId: string)
         </div>
       )}
 
-      {screenPlugin && (
-        <InstallScreen
-          plugin={screenPlugin}
-          onClose={() => setScreenFor(null)}
-          onConfirm={async (caps) => {
-            const out = await api.installPlugin(screenPlugin.id, caps)
-            setScreenFor(null)
-            setError('')
-            setNotice(
-              out.needsSecrets.length > 0
-                ? t('plg.needsSecrets', { names: out.needsSecrets.join(', ') })
-                : t('plg.installedNotice', { name: textIn(out.plugin.name, lang) }),
-            )
-            await refresh()
-          }}
-        />
-      )}
+      <Presence show={!!screenPlugin}>
+        {screenPlugin && (
+          <InstallScreen
+            plugin={screenPlugin}
+            onClose={() => setScreenFor(null)}
+            onConfirm={async (caps) => {
+              const out = await api.installPlugin(screenPlugin.id, caps)
+              setScreenFor(null)
+              setError('')
+              setNotice(
+                out.needsSecrets.length > 0
+                  ? t('plg.needsSecrets', { names: out.needsSecrets.join(', ') })
+                  : t('plg.installedNotice', { name: textIn(out.plugin.name, lang) }),
+              )
+              await refresh()
+            }}
+          />
+        )}
+      </Presence>
     </div>
   )
 }

@@ -4,6 +4,7 @@ import { MoreHorizontal } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
 import { t } from '../i18n'
+import { Presence } from './Presence'
 import { safeText } from './text'
 
 /**
@@ -181,8 +182,9 @@ export function Menu({ items, label, testid }: { items: MenuItem[]; label?: stri
       >
         <MoreHorizontal size={14} />
       </button>
-      {at !== null &&
-        createPortal(
+      {createPortal(
+        <Presence show={at !== null}>
+          {at !== null && (
           <div
             ref={list}
             role="menu"
@@ -250,9 +252,11 @@ export function Menu({ items, label, testid }: { items: MenuItem[]; label?: stri
                 </button>
               )
             })}
-          </div>,
-          document.body,
-        )}
+          </div>
+          )}
+        </Presence>,
+        document.body,
+      )}
     </>
   )
 }

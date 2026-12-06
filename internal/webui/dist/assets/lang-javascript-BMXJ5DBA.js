@@ -1,0 +1,1 @@
+export{t as javascript}from"./dist-BXs5cN5Z.js";

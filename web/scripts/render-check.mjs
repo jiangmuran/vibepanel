@@ -5423,6 +5423,53 @@ browser = await chromium.launch({ headless: true })
       } else {
         note('PASS', 'dialog-focus', 'settings: Tab contained both ways, Escape closes, focus back on the gear')
       }
+
+      // ── leaving ────────────────────────────────────────────────────────
+      //
+      // A dialog used to be removed between two frames. Now it plays an exit
+      // (Presence.tsx): still in the page for a moment after it is closed,
+      // inert and marked leaving, with the focus already back on the gear --
+      // and gone once the exit is over. Arriving is a spring, which a
+      // computed linear() timing function is the only outside trace of.
+      // Under reduced motion there is nothing to wait for.
+      {
+        const settings = page.locator('[data-testid="settings"]')
+        await openSettings.click()
+        await sleep(700)
+        const timing = await settings.evaluate((el) => getComputedStyle(el).animationTimingFunction).catch(() => '')
+        if (!/linear\(/.test(timing)) note('FAIL', 'motion', `the settings dialog arrives on ${timing || 'nothing'}, not a spring`)
+        await page.locator('[data-testid="settings-close"]').click()
+        const during = await page.evaluate(() => {
+          const d = document.querySelector('[data-testid="settings"]')
+          return d
+            ? {
+                leaving: d.closest('[data-vp-leaving]') !== null,
+                inert: d.closest('[inert]') !== null,
+                exit: d.getAnimations().some((a) => a.animationName?.endsWith('-out')),
+                gear: document.activeElement === document.querySelector('[data-testid="settings-open"]'),
+              }
+            : null
+        })
+        await sleep(700)
+        const left = await settings.count()
+        if (!during) note('FAIL', 'motion', 'the settings dialog vanished on close instead of leaving')
+        else if (!during.leaving || !during.inert || !during.exit) {
+          note('FAIL', 'motion', `closing settings: ${JSON.stringify(during)}`)
+        } else if (!during.gear) note('FAIL', 'motion', 'while the settings dialog leaves, the focus is not on the gear')
+        else if (left !== 0) note('FAIL', 'motion', 'the settings dialog was still there 700ms after closing')
+        else {
+          await page.emulateMedia({ reducedMotion: 'reduce' })
+          await openSettings.click()
+          await sleep(300)
+          await page.locator('[data-testid="settings-close"]').click()
+          await sleep(60)
+          const still = await settings.count()
+          await page.emulateMedia({ reducedMotion: null })
+          if (still !== 0) note('FAIL', 'motion', 'under reduced motion the settings dialog still waits to leave')
+          else note('PASS', 'motion', `settings arrives on a spring, leaves inert with the focus back, gone after; at once under reduced motion`)
+        }
+      }
+
       await openSettings.click()
       await sleep(900)
 

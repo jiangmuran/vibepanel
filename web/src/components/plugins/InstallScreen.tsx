@@ -6,6 +6,7 @@ import type { PluginDetail, PluginLine } from '../../protocol/wire'
 import { safeText } from '../text'
 import { canConfirm, capOf, capsToSend, grouped, initialTicks, textIn } from './screen'
 import type { Heading } from './screen'
+import { useLeaving } from '../Presence'
 
 /**
  * The install screen: docs/plugins.md §6, drawn from what the server said.
@@ -52,13 +53,17 @@ export function InstallScreen({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
+  const leaving = useLeaving()
   useEffect(() => {
+    // Closed and playing its exit (Presence): a second Escape or Enter is
+    // not an answer to anything.
+    if (leaving) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, leaving])
 
   const pressConfirm = async () => {
     setBusy(true)
@@ -175,7 +180,7 @@ export function InstallScreen({
             onClick={() => void pressConfirm()}
             data-testid="plugin-screen-confirm"
             className="vp-primary text-vp-sm"
-            style={danger ? { background: '#c92a2a', color: '#ffffff' } : undefined}
+            style={danger ? { background: 'var(--ui-danger-fill)', color: 'var(--ui-danger-fill-ink)' } : undefined}
           >
             {t(confirmKey)}
           </button>

@@ -705,7 +705,7 @@ func TestShareUnlockShellForwardsTitleAndFavicon(t *testing.T) {
 	if !strings.Contains(shellFallback, "<title>Fallback Named Page</title>") {
 		t.Errorf("shellFallback did not fall back to page name:\n%s", shellFallback)
 	}
-	if !strings.Contains(shellFallback, "%230A84FF") {
+	if !strings.Contains(shellFallback, "%23141413") {
 		t.Errorf("shellFallback did not fall back to default vibepanel favicon:\n%s", shellFallback)
 	}
 
@@ -714,7 +714,7 @@ func TestShareUnlockShellForwardsTitleAndFavicon(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("shellExternal = %d", code)
 	}
-	if strings.Contains(shellExternal, "evil.example") || !strings.Contains(shellExternal, "%230A84FF") {
+	if strings.Contains(shellExternal, "evil.example") || !strings.Contains(shellExternal, "%23141413") {
 		t.Errorf("shellExternal allowed external icon or missed fallback:\n%s", shellExternal)
 	}
 }

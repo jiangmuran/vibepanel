@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { isEnter } from './enter'
 import { Menu } from './Menu'
 import { DisconnectedBar } from './Disconnected'
@@ -32,6 +32,8 @@ import { EXIT_VANISHED } from '../protocol/wire'
 import { t, useLang } from '../i18n'
 import { safeText } from './text'
 import { goesIn } from './tempTime'
+import { useFlip, usePill } from './flip'
+import { useSwipeDismiss } from './swipe'
 
 export interface SidebarProps {
   projects: Project[]
@@ -209,6 +211,15 @@ export function Sidebar(props: SidebarProps) {
   const projectIds = useMemo(() => projects.filter((p) => !p.ephemeral).map((p) => p.id), [projects])
   const drag = useDragList(projectIds, props.onReorderProjects)
 
+  // Rows slide when the list re-sorts, and the selection is one pill that
+  // slides between them (flip.ts says why for both).
+  const list = useRef<HTMLElement>(null)
+  useFlip(list, '[data-testid="session-row"]', 'data-session-id')
+  const pill = useRef<HTMLDivElement>(null)
+  usePill(list, pill, '[data-testid="session-row"][aria-current="true"]')
+  // The phone's drawer goes back the way it came under a push (swipe.ts).
+  const { ref: drawerRef, handlers: drawerPush } = useSwipeDismiss<HTMLElement>('x', -1, props.onToggle)
+
   // Temporary sessions are sessions, not projects, to the person: each lives
   // in a workspace (a project row flagged ephemeral) that is never drawn as
   // a project -- no header, no name to give it, no archive, no trash. Their
@@ -277,9 +288,9 @@ export function Sidebar(props: SidebarProps) {
       // the same defect as the tab strip below and the key bar on a phone.
       <aside
         data-testid="sidebar-rail"
-        className="flex w-12 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-hairline pb-2 vp-blur"
+        className="flex w-12 shrink-0 flex-col items-center gap-1 overflow-y-auto py-[var(--vp-gutter)]"
       >
-        <div className="vp-chrome w-full justify-center border-b border-hairline vp-safe-top">
+        <div className="vp-chrome w-full justify-center vp-safe-top">
           <button
             type="button"
             onClick={props.onToggle}
@@ -450,7 +461,11 @@ export function Sidebar(props: SidebarProps) {
 
   const shell = overlay
     ? 'vp-drawer-in absolute inset-y-0 left-0 z-30 w-72 border-r border-hairline-strong shadow-2xl vp-solid'
-    : 'w-64 shrink-0 border-r border-hairline vp-blur'
+    : // On the window's ground beside the card, with no border of its own:
+      // the card's edge is the border (styles.css, .vp-card).
+      // The gutter above and below, so this header sits on the card's header
+      // line and the footer on the card's bottom edge.
+      'w-64 shrink-0 py-[var(--vp-gutter)]'
 
   // An ended temporary session: its name, that it has ended and when its
   // directory goes, and three buttons. Always drawn, on a phone too -- unlike
@@ -627,7 +642,12 @@ export function Sidebar(props: SidebarProps) {
                         <RotateCcw size={12} />
                       </button>
                     )}
-                    {(rowControls(isSelected) || s.pinned) && (
+                    {/* Not offered on a session that has ended: there is
+                        nothing to keep at the top, and on a phone the exit
+                        status, restart, pin and close left four characters
+                        of the title. An ended session already pinned keeps
+                        its unpin. */}
+                    {((rowControls(isSelected) && !s.exited) || s.pinned) && (
                       <button
                         type="button"
                         onClick={(e) => {
@@ -690,8 +710,20 @@ export function Sidebar(props: SidebarProps) {
   }
 
   return (
-    <aside data-testid="sidebar" data-overlay={overlay} className={`flex flex-col ${shell}`}>
-      <header className="vp-chrome gap-1.5 border-b border-hairline px-3 vp-safe-top">
+    <aside
+      ref={overlay ? drawerRef : undefined}
+      {...(overlay ? drawerPush : {})}
+      data-testid="sidebar"
+      data-overlay={overlay}
+      // pan-y: the list still scrolls under the browser's own hand, and a
+      // sideways movement comes to the push instead.
+      className={`flex flex-col ${shell} ${overlay ? 'touch-pan-y' : ''}`}
+    >
+      <header
+        // No rule under it beside the card: the card's own header sits 8px
+        // lower, and two lines a gutter apart read as a misprint.
+        className={`vp-chrome gap-1.5 px-3 vp-safe-top ${overlay ? 'border-b border-hairline' : ''}`}
+      >
         <button
           type="button"
           onClick={props.onToggle}
@@ -752,9 +784,17 @@ export function Sidebar(props: SidebarProps) {
 
       {props.disconnected && overlay && <DisconnectedBar className="border-t" />}
       <nav
+        ref={list}
         data-disconnected={props.disconnected === true}
-        className={`flex-1 overflow-y-auto px-2 pt-2 pb-3 ${props.disconnected ? 'vp-disconnected' : ''}`}
+        // relative: the pill's coordinates are the nav's. isolate: the pill
+        // sits at z -1, under the rows, and must not fall behind the nav.
+        // pan-y here as well as on the drawer: a scroll container sets its own
+        // touch-action, and with the default the browser claimed a sideways
+        // push that started over the list and cancelled it, so the drawer
+        // only followed a finger that began on the header or footer.
+        className={`relative isolate flex-1 overflow-y-auto px-2 pt-2 pb-3 ${overlay ? 'touch-pan-y' : ''} ${props.disconnected ? 'vp-disconnected' : ''}`}
       >
+        <div ref={pill} aria-hidden data-testid="selection-pill" className="vp-pill" style={{ zIndex: -1, opacity: 0 }} />
         {named.length === 0 && temps.length === 0 && ended.length === 0 && (
           <p data-testid="sidebar-empty" className="px-2 py-6 text-vp-base leading-relaxed text-ink-2">
             {/* Not the fresh-install line when everything is only archived:

@@ -3,6 +3,7 @@ import { ChevronLeft, Maximize2, X } from 'lucide-react'
 
 import type { DetailBlock } from './chrome'
 import { t, useLang, type Key } from '../i18n'
+import { useLeaving } from './Presence'
 
 /**
  * A block opened out of its compact form.
@@ -54,7 +55,11 @@ export function PanelDetail({
 
   // Escape, from anywhere inside it. A surface you can only leave by finding
   // the one control that closes it is a surface people leave by reloading.
+  const leaving = useLeaving()
   useEffect(() => {
+    // Closed and playing its exit (Presence): a second Escape or Enter is
+    // not an answer to anything.
+    if (leaving) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       // Stopped here rather than left to bubble: the pane's own Escape handler
@@ -64,7 +69,7 @@ export function PanelDetail({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onBack])
+  }, [onBack, leaving])
 
   const name = t(title)
   const body = (
