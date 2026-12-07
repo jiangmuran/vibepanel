@@ -68,7 +68,7 @@ archive-check: build  ## Archiving a project: the sidebar, the list, the picker,
 	cd web && npm run check:archive
 
 .PHONY: temp-check
-temp-check: build     ## Temporary sessions: the picker, the group, the bar, end and keep, a phone
+temp-check: build     ## Temporary sessions: the picker, the group, the header chip and its card, end, keep and delete, a phone
 	cd web && npm run check:temp
 
 .PHONY: motion-check

@@ -75,7 +75,7 @@ import { dismissToast, setToastProgress, showToast } from './components/toasts'
 import { focusTerminal } from './components/focus'
 import { RestoreDialog } from './components/RestoreDialog'
 import { LaunchPicker } from './components/LaunchPicker'
-import { TempBar } from './components/TempBar'
+import { TempChip } from './components/TempChip'
 import { filesFrom, uploadErrorText } from './components/upload'
 import { copyTextInGesture } from './clipboard'
 import { notifyOnArchivedWaiting, notifyOnNotice, notifyOnResourceAlert, notifyOnWaiting } from './notify'
@@ -1338,10 +1338,12 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
 
   // The one delete in the temporary flow, so the one confirm: it names the
   // directory, because that is what goes.
-  const deleteTemp = async (p: Project) => {
+  // From the header it is a running session, and its agent ends with the
+  // directory, so the confirm says that too.
+  const deleteTemp = async (p: Project, running = false) => {
     const yes = await askConfirm({
       title: t('temp.deleteTitle', { name: projectLabel({ ...p, ephemeral: false }) }),
-      body: t('temp.deleteBody', { path: p.path }),
+      body: t(running ? 'temp.deleteRunningBody' : 'temp.deleteBody', { path: p.path }),
       confirm: t('temp.delete'),
       cancel: t('ask.cancel'),
       destructive: true,
@@ -1709,7 +1711,19 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
               <span data-testid="session-title" className="min-w-0 truncate text-vp-base font-semibold tracking-tight">
                 {labelOf(current)}
               </span>
-              {!narrow && currentProject && (
+              {/* A temporary session's project is not a project, so where the
+                  project's name would be it has its marker instead, on a
+                  phone too. */}
+              {currentProject?.ephemeral ? (
+                <TempChip
+                  key={currentProject.id}
+                  project={currentProject}
+                  narrow={narrow}
+                  keepHours={tempKeepHours}
+                  onKeep={() => keepTemp(currentProject)}
+                  onDelete={() => void deleteTemp(currentProject, true)}
+                />
+              ) : !narrow && currentProject && (
                 <>
                   <span className="text-ink-3" aria-hidden="true">/</span>
                   <span className="truncate text-vp-sm text-ink-2">
@@ -1808,14 +1822,6 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
         </header>
 
         {disconnected && <DisconnectedBar />}
-        {current && currentProject?.ephemeral && (
-          <TempBar
-            project={currentProject}
-            narrow={narrow}
-            keepHours={tempKeepHours}
-            onKeep={() => keepTemp(currentProject)}
-          />
-        )}
 
         {/* safeText, because a server error message is a name-carrying channel
             nobody funnels. Several of them echo a filename back: `base + " already

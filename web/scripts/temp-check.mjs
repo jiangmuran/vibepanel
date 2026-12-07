@@ -6,8 +6,10 @@
 // What the Go tests cannot see: that the sidebar button opens a picker that
 // says what temporary means and has nothing to tick; that a picker opened
 // from a project has no switch either; that the session lands in one group at
-// the top and its workspace is never drawn as a project; that the bar above
-// the terminal names the rule; that ending the last session keeps the
+// the top and its workspace is never drawn as a project; that the header
+// marks it with a chip and no bar above the terminal, whose card opens by
+// itself once per browser, names the rule and the directory, and holds keep
+// and delete now; that ending the last session keeps the
 // directory and draws an ended row saying when it goes, that the row opens
 // it again in the same directory and deletes it now behind a confirm naming
 // the directory; that "keep" turns it into a project; the
@@ -127,6 +129,16 @@ async function fitsWidth(page, sel, area) {
   if (over.length > 0) note('FAIL', area, `${sel} does not fit the screen: ${over.join('; ')}`)
 }
 
+/** Where the terminal starts: a bar above it would push this down. */
+const terminalTop = (page) =>
+  page.evaluate(() => document.querySelector('[data-testid="terminal-area"]')?.getBoundingClientRect().top ?? null)
+
+/** Selects a session in the sidebar by id, opening the drawer on a phone. */
+async function selectRow(page, sid) {
+  await page.locator(`[data-testid="session-row"][data-session-id="${sid}"]`).click()
+  await sleep(500)
+}
+
 /** Opens the temporary picker and starts its first profile; returns the new session's id. */
 async function startTemp(page, area) {
   const before = new Set((await json('/api/state')).sessions.map((s) => s.id))
@@ -232,12 +244,56 @@ try {
     if ((await page.locator('[data-testid="project-group"]').count()) !== groupsBefore) {
       note('FAIL', area, 'the workspace is drawn as a project')
     }
-    const bar = page.locator('[data-testid="temp-bar"]')
-    if (!(await bar.isVisible().catch(() => false))) {
-      note('FAIL', area, 'no bar above the temporary session')
-    } else if (!/a day|1 天/.test(await bar.innerText())) {
-      note('FAIL', area, `the bar does not say how long it is kept: ${JSON.stringify(await bar.innerText())}`)
+    // ── The header's chip, and its card ────────────────────────────────────
+    const chip = page.locator('header [data-testid="temp-chip"]')
+    const card = page.locator('[data-testid="temp-card"]')
+    if ((await page.locator('[data-testid="temp-bar"]').count()) !== 0) note('FAIL', area, 'the bar above the terminal is back')
+    if (!(await chip.isVisible().catch(() => false))) note('FAIL', area, 'no temporary chip in the header')
+    // The first temporary session in this browser opens the card by itself,
+    // without taking the keyboard from the terminal.
+    await card.waitFor({ timeout: 3000 }).catch(() => {})
+    if (!(await card.isVisible().catch(() => false))) {
+      note('FAIL', area, 'the card did not open by itself on the first temporary session')
+    } else {
+      const text = await card.innerText()
+      if (!/a day|1 天/.test(text)) note('FAIL', area, `the card does not say how long it is kept: ${JSON.stringify(text)}`)
+      if (!text.includes(ROOT)) note('FAIL', area, `the card does not name the directory: ${JSON.stringify(text)}`)
+      if (await card.evaluate((el) => el.contains(document.activeElement))) {
+        note('FAIL', area, 'the card took focus when it opened by itself')
+      }
+      await fitsWidth(page, '[data-testid="temp-card"]', area)
+      await page.screenshot({ path: join(SHOTS, `${area}-card-first.png`) })
+      // A click on the terminal closes it and still lands.
+      await page.locator('[data-testid="terminal-area"]').click({ position: { x: 300, y: 300 } })
+      await sleep(500)
+      if (await card.isVisible().catch(() => false)) note('FAIL', area, 'a click outside did not close the card')
     }
+    // No row is spent on it: the terminal starts where it does for a project's session.
+    const tempTop = await terminalTop(page)
+    const longJob = (await json('/api/state')).sessions.find((x) => x.title === 'long job')
+    await selectRow(page, longJob.id)
+    const projTop = await terminalTop(page)
+    if (tempTop === null || projTop === null || Math.abs(tempTop - projTop) > 0.5) {
+      note('FAIL', area, `the terminal starts at ${tempTop}px on a temporary session and ${projTop}px on a project's`)
+    }
+    if ((await chip.count()) !== 0) note('FAIL', area, "a project's session has the temporary chip")
+    await selectRow(page, sid)
+    // Seen once is seen: not on a reload.
+    await page.reload()
+    await chip.waitFor({ timeout: 10000 }).catch(() => {})
+    await sleep(1200)
+    if (await card.isVisible().catch(() => false)) note('FAIL', area, 'the card opened by itself again after a reload')
+    await page.screenshot({ path: join(SHOTS, `${area}-reloaded.png`) })
+    // Pressed, it opens with the keyboard in it, and Escape puts it away.
+    await chip.click()
+    await card.waitFor({ timeout: 3000 }).catch(() => {})
+    await sleep(500)
+    if (!(await card.isVisible().catch(() => false))) note('FAIL', area, 'pressing the chip does not open the card')
+    else if (!(await card.evaluate((el) => el.contains(document.activeElement)))) note('FAIL', area, 'the card opened from the chip does not have the keyboard')
+    await page.screenshot({ path: join(SHOTS, `${area}-card.png`) })
+    await page.keyboard.press('Escape')
+    await sleep(500)
+    if (await card.isVisible().catch(() => false)) note('FAIL', area, 'Escape did not close the card')
     // The workspace's row name is a timestamp nobody chose; nothing on
     // screen may call it that.
     const stamp = /\b\d\d-\d\d \d\d:\d\d\b/.exec(await page.locator('body').innerText())
@@ -303,13 +359,33 @@ try {
     if (workspaces().length !== wsBefore) note('FAIL', area, 'the directory survived delete now')
     if (await groupEl.isVisible().catch(() => false)) note('FAIL', area, 'the empty temporary group is still drawn')
 
+    // ── Delete a running one now, from the header ─────────────────────────
+    {
+      const before = workspaces().length
+      const sid3 = await startTemp(page, `${area}-delete`)
+      await page.locator('header [data-testid="temp-chip"]').click()
+      await page.locator('[data-testid="temp-delete-now"]').click()
+      const confirm = page.locator('[data-testid="confirm-body"]')
+      await confirm.waitFor({ timeout: 3000 })
+      await sleep(400)
+      if (!(await confirm.innerText()).includes(ROOT)) {
+        note('FAIL', area, `deleting from the header does not name the directory: ${JSON.stringify(await confirm.innerText())}`)
+      }
+      await page.screenshot({ path: join(SHOTS, `${area}-delete-running-confirm.png`) })
+      await page.locator('[data-testid="confirm-yes"]').click()
+      await sleep(1500)
+      if (workspaces().length !== before) note('FAIL', area, 'the directory survived delete now from the header')
+      if ((await json('/api/state')).sessions.some((x) => x.id === sid3)) note('FAIL', area, 'the session survived delete now from the header')
+    }
+
     // ── Keep one ───────────────────────────────────────────────────────────
     const sid2 = await startTemp(page, `${area}-keep`)
     await api(`/api/sessions/${sid2}`, { method: 'PATCH', body: JSON.stringify({ title: `probe ${scheme}` }) })
     await sleep(500)
+    await page.locator('header [data-testid="temp-chip"]').click()
     await page.locator('[data-testid="temp-keep"]').click()
     await sleep(1000)
-    if (await bar.isVisible().catch(() => false)) note('FAIL', area, 'the bar is still there after keeping')
+    if (await page.locator('[data-testid="temp-chip"]').isVisible().catch(() => false)) note('FAIL', area, 'the chip is still there after keeping')
     const keptGroup = page.locator('[data-testid="project-group"]').filter({ hasText: `probe ${scheme}` })
     if ((await keptGroup.count()) !== 1) note('FAIL', area, 'the kept workspace is not a project named after its session')
     if (await groupEl.isVisible().catch(() => false)) note('FAIL', area, 'the kept session is still in the temporary group')
@@ -512,9 +588,26 @@ try {
     if (!box) note('FAIL', area, 'no temporary button in the drawer')
     else if (box.height < 40) note('FAIL', area, `the temporary button is ${box.height}px tall on a phone`)
     const sid = await startTemp(p, area)
-    const bar = p.locator('[data-testid="temp-bar"]')
-    if (!(await bar.isVisible().catch(() => false))) note('FAIL', area, 'no bar above the temporary session on a phone')
-    else await fitsWidth(p, '[data-testid="temp-bar"]', area)
+    const chip = p.locator('header [data-testid="temp-chip"]')
+    const card = p.locator('[data-testid="temp-card"]')
+    if (!(await chip.isVisible().catch(() => false))) note('FAIL', area, 'no temporary chip in the header on a phone')
+    await fitsWidth(p, 'header', area)
+    await card.waitFor({ timeout: 3000 }).catch(() => {})
+    if (!(await card.isVisible().catch(() => false))) note('FAIL', area, 'the card did not open by itself on a phone')
+    else {
+      await sleep(500)
+      await fitsWidth(p, '[data-testid="temp-card"]', area)
+      for (const id of ['temp-keep', 'temp-delete-now', 'temp-card-close']) {
+        const b = await p.locator(`[data-testid="${id}"]`).boundingBox()
+        if (!b || b.height < 40) note('FAIL', area, `${id} is ${b?.height}px tall on a phone`)
+      }
+      await p.screenshot({ path: join(SHOTS, `${area}-card-first.png`) })
+      await p.locator('[data-testid="temp-card-close"]').click()
+      await sleep(500)
+      if (await card.isVisible().catch(() => false)) note('FAIL', area, 'the close button did not close the card on a phone')
+    }
+    const hb = await p.locator('header').boundingBox()
+    if (!hb || hb.height > 64) note('FAIL', area, `the header is ${hb?.height}px tall on a phone with the chip`)
     await p.screenshot({ path: join(SHOTS, `${area}-session.png`) })
     await p.locator('[data-testid="menu-button"]').click()
     await sleep(500)
