@@ -1,1 +1,0 @@
-export{t as javascript}from"./dist-qvLCi_7q.js";

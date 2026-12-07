@@ -30363,3 +30363,45 @@ it. What it was, what it is, and why:
 - Checks: render-check's rail counts are 7, the hooks steps go to Agents, the
   renderer and local echo steps go to Display & input and open the fold
   through its summary; shots.mjs photographs all seven.
+
+## 2026-12-07 — A temporary session is a chip in the header, not a bar
+
+「临时会话上面那个 banner 有点丑，有点挡地方」. The bar above a temporary
+session's terminal (`TempBar`, 2026-12-05) said three things on every
+temporary session for as long as it ran -- that it was temporary, how long
+the directory is kept after it ends, and where it is -- and it took a terminal
+row to do it, on a phone included. Its reason for being a bar rather than a
+toast still holds: "will this be deleted?" comes up while working, not in the
+two seconds after the click. What did not hold is that the answer needed to
+be on screen the whole time.
+
+It is a chip now (`TempChip`), where the project's name sits in the header
+for any other session, on a phone too -- the project name is hidden there,
+and the chip is not. Pressing it opens a card holding what the bar held and
+one thing it did not: the rule (read from the setting, as before), the
+directory in full, **Keep as project**, and **Delete now**. Delete was only on
+the ended row in the sidebar; from the card it ends a running session, so the
+confirm says the session ends and names the directory
+(`temp.deleteRunningBody`).
+
+The card opens by itself the first time a temporary session is on screen in
+a browser (`vibepanel.tempCardSeen`, marked when it opens, so a reload with it
+open is not a second first time), and never again. It does not take focus
+when it does that, and Escape closes it only from inside: the person may
+already be typing to the agent. A click outside closes it without being
+swallowed, so dismissing it and clicking into the terminal is one tap.
+
+On a phone every button grows to 44px (styles.css, `pointer: coarse`), and the
+first chip was a grey slab the height of the header. The pill is a span inside
+the button now; the button is only the hit area.
+
+temp-check asks for: no bar, the chip in the header, the card opening by
+itself once without the keyboard, naming the rule and the path, closing on a
+click outside, not opening after a reload, opening with the keyboard in it
+from the chip and closing on Escape, keep and delete now from the card (the
+directory asked of the filesystem), no chip on a project's session, the
+terminal starting at the same height as a project session's, and on a phone
+the header fitting at 390px and the card's three buttons at 40px or more.
+Mutation-tested: dropping the remembered flag, drawing the chip on every
+session, never opening by itself, and focusing the card on its first open
+each turned the check red.
