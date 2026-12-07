@@ -345,18 +345,16 @@ with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as z:
     // Every client sizes the pane only once it takes control, and the last one
     // to have taken it was the other theme's phone.
     await page.locator('[data-testid="take-control"]').click({ timeout: 2000 }).catch(() => {})
-    // The transcript again, at the size this client just gave the pane. It
-    // was printed once at whatever size the first client had, and tmux
-    // re-wrapped it for every other: on the phone the terminal opened on
-    // "nal/resources   0.412s", the tail of a line cut by the reflow. The
-    // hook's state is reported again after it, since fresh output is newer
-    // evidence than the report it replaced.
-    await sleep(600)
-    execFileSync('tmux', ['-L', SOCKET, 'respawn-pane', '-k', '-t', `=${cg.tmuxName}:`, 'sh', '-c', `clear; cat ${join(HOME, '.transcripts', 'cgroup')}; exec sleep 7200`])
-    await sleep(1200)
-    await report(cg, 'waiting')
     // The scratch strip on the shell, whichever tab was last left open.
-    await page.locator('[role="tab"], button').filter({ hasText: /^shell$/ }).first().click({ timeout: 2000 }).catch(() => {})
+    // Checked, not assumed: one run's Chinese desktop came out on the empty
+    // test-watch tab because the click landed while the strip was re-ordering.
+    const shellTab = page.locator('[data-testid="bottom-tab"]').filter({ hasText: /^shell$/ })
+    for (let i = 0; i < 5 && (await shellTab.getAttribute('data-active').catch(() => null)) !== 'true'; i++) {
+      await shellTab.click({ timeout: 2000 }).catch(() => {})
+      await sleep(400)
+    }
+    // Off the tab, or the picture has its hover-only close button on it.
+    await page.mouse.move(700, 300)
     await sleep(3000)
     return { ctx, page }
   }
@@ -395,10 +393,26 @@ with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as z:
         await ctx.close()
       }
     }
-    // A phone: the terminal with its keys, the panel sheet, the drawer.
-    const phone = { viewport: { width: 390, height: 780 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true }
+  }
+  // A phone: the terminal with its keys, the panel sheet, the drawer. After
+  // every desktop picture, not between them: the transcript is printed once,
+  // at the desktop's width, and tmux re-wraps it for a phone, so the phone
+  // opened on "nal/resources   0.412s", the tail of a line cut by the reflow.
+  // It is printed again at the phone's width, once; a desktop photographed
+  // after that showed the phone's wrapping, and redrawing it per picture by
+  // respawning the pane left one desktop with an empty terminal and a trap
+  // on SIGWINCH made the state a shell's (done) between the loop's sleeps.
+  const phone = { viewport: { width: 390, height: 780 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true }
+  for (const theme of ['light', 'dark']) {
     {
       const { ctx, page } = await open(phone, theme, 'zh-CN')
+      if (theme === 'light') {
+        execFileSync('tmux', ['-L', SOCKET, 'respawn-pane', '-k', '-t', `=${cg.tmuxName}:`, ...hold('cgroup')])
+        await sleep(1500)
+        // Fresh output is newer evidence than the report it followed.
+        await report(cg, 'waiting')
+        await sleep(2500)
+      }
       raw[`phone-term-${theme}`] = await shot(page, `phone-term-${theme}`)
       await page.locator('[data-testid="menu-button"]').click()
       await page.locator('[data-testid="open-panel-sheet"]').click()
@@ -443,10 +457,34 @@ with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as z:
     await ctx.close()
     console.log(`  ${name}.png`)
   }
+  // The hero: one window, the same moment photographed in both themes and
+  // laid exactly on top of each other, light cut away on a diagonal. The
+  // first diagonal was two separate windows on a gradient whose cut did not
+  // meet; here the two photographs are the same pixels' worth of the same
+  // screen, so every line crosses the cut where it should. The ring is a
+  // neutral grey because one picture serves GitHub's light and dark pages.
+  for (const lang of ['en', 'zh']) {
+    const w = 1200, h = Math.round((1200 * 860) / 1440)
+    // The cut, as percentages across the top and bottom edges: through the
+    // middle of the transcript, which ends about 60% across, so that both
+    // themes show text and not one of them an empty terminal.
+    const top = 46, bottom = 30
+    await render(lang === 'en' ? 'hero' : 'hero-zh', w + 2, h + 2, `
+      <div style="padding:1px;width:${w + 2}px">
+        <div style="position:relative;width:${w}px;height:${h}px;border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px rgb(128 128 128 / .3)">
+          <img src="${url(raw[`desk-dark-${lang}`])}" style="position:absolute;inset:0;width:100%;height:100%">
+          <img src="${url(raw[`desk-light-${lang}`])}" style="position:absolute;inset:0;width:100%;height:100%;clip-path:polygon(0 0,${top}% 0,${bottom}% 100%,0 100%)">
+          <svg viewBox="0 0 ${w} ${h}" style="position:absolute;inset:0;width:100%;height:100%">
+            <line x1="${(w * top) / 100}" y1="0" x2="${(w * bottom) / 100}" y2="${h}" stroke="rgb(255 255 255 / .7)" stroke-width="1.5"/>
+          </svg>
+        </div>
+      </div>`)
+  }
+
   // A desktop picture: the 1440x860 window at 1200 wide.
   const DESK = { w: 1200, h: Math.round((1200 * 860) / 1440) }
   for (const theme of ['light', 'dark']) {
-    for (const [name, src] of [['hero', `desk-${theme}-en`], ['slides', `slides-${theme}`], ['usage', `usage-${theme}`]]) {
+    for (const [name, src] of [['slides', `slides-${theme}`], ['usage', `usage-${theme}`]]) {
       await render(`${name}-${theme}`, DESK.w + 2, DESK.h + 2,
         `<div style="padding:1px;width:${DESK.w + 2}px">${framed(theme, raw[src], 12)}</div>`)
     }

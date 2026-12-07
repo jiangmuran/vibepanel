@@ -30257,3 +30257,28 @@ that reason now removes it, and the test plants the copy itself rather than
 depending on losing the race. Three mutants (the removal, the rule, the
 poller's use of it) each went red. With both, `go test ./internal/httpapi`
 passed whole on this machine for the first time.
+
+### The README again: one diagonal, and more of what the panel does
+
+"主视觉还可以用那个两种风格划一刀", and the text was missing too much.
+
+- The hero is one picture for GitHub's light and dark pages: the same moment
+  photographed in both themes, laid exactly on top of each other and cut on a
+  diagonal, `hero.png` and `hero-zh.png` from the Chinese interface. The cut
+  goes through the transcript, which ends about 60% across; at 60% the dark
+  half was an empty terminal and read as a broken screenshot.
+- The phones are photographed after every desktop picture. The transcript is
+  printed at the desktop's width and re-wrapped by tmux for a phone; printing
+  it again per picture by respawning the pane left a desktop with an empty
+  terminal for a moment, and a trap on SIGWINCH with a sleep loop made the
+  session a shell (done) between the loop's sleeps. Now it is re-printed
+  once, at the phone's width, after the desktops.
+- The scratch tab is chosen and then checked; one run came out on the empty
+  test-watch tab. The mouse is moved off it, or the hover-only close button is
+  in the picture.
+- The text gained: a summary list, first run and `doctor`, the states table,
+  hooks, launch profiles and accounts, notes, archive, temporary sessions,
+  restarts and restore after a reboot, the git line and drag-to-terminal,
+  the chat commands and the assistant's `ok`, share pages and plugins in two
+  lines, TLS and in-place upgrades, `me notify`, environment variables, and
+  a short development section.
