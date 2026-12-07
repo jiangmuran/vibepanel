@@ -25,7 +25,7 @@ import { WebglAddon } from '@xterm/addon-webgl'
 // xterm.css is imported from styles.css so our overrides come after it.
 
 import type { PanelSocket } from '../protocol/socket'
-import { terminalTheme } from './theme'
+import { terminalMinContrast, terminalTheme } from './theme'
 import { t, useLang } from '../i18n'
 
 /**
@@ -265,6 +265,7 @@ export function TerminalView({
       rescaleOverlappingGlyphs: true,
       scrollback: 10_000,
       theme: terminalTheme(),
+      minimumContrastRatio: terminalMinContrast(),
       // The panel owns the scroll position on mobile, where the browser would
       // otherwise fight the touch-selection layer for the same gesture.
       smoothScrollDuration: 0,
@@ -1021,7 +1022,10 @@ export function TerminalView({
 
   // Repaint the palette in place when the theme changes.
   useEffect(() => {
-    if (termRef.current) termRef.current.options.theme = terminalTheme()
+    if (termRef.current) {
+      termRef.current.options.theme = terminalTheme()
+      termRef.current.options.minimumContrastRatio = terminalMinContrast()
+    }
   }, [themeKey])
 
   // The server decides who drives the grid from who is looking, and a terminal

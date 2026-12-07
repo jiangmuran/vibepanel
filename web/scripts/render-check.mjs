@@ -939,6 +939,53 @@ browser = await chromium.launch({ headless: true })
     note('FAIL', 'theme',
       `terminal background is ${lightTerm?.css ?? 'unknown'} in light mode (luminance ${lightTerm?.l.toFixed(3)})`)
   }
+
+  // A program's own pale RGB on the light terminal. An agent left on its dark
+  // theme prints its secondary text in its own pale colours, 2-3:1 on white,
+  // and it was reported as 「太浅了」. xterm's minimumContrastRatio, from
+  // --vp-term-min-contrast, lifts it; this prints a run of lavender letters
+  // (177,185,249: 1.9:1 on white) and counts pixels, which works whichever
+  // renderer drew them. Letters, not blocks: xterm draws block and box
+  // characters as background and never adjusts them, which is right for
+  // drawings and made the first version of this measure nothing.
+  await page.locator(MAIN_SCREEN).click()
+  await page.keyboard.type("printf 'PALE''MARK \\033[38;2;177;185;249m" + 'M'.repeat(40) + "\\033[0m\\n'")
+  await page.keyboard.press('Enter')
+  let paleShown = false
+  for (let i = 0; i < 30; i++) {
+    if ((await screenText(page)).includes('PALEMARK')) { paleShown = true; break }
+    await sleep(300)
+  }
+  await sleep(500)
+  const paleShot = await page.locator('[data-testid="main-terminal"]:visible .xterm-screen').first().screenshot().catch(() => null)
+  const pale = paleShot && await page.evaluate(async (b64) => {
+    const bm = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob())
+    const c = new OffscreenCanvas(bm.width, bm.height)
+    const x = c.getContext('2d')
+    x.drawImage(bm, 0, 0)
+    const d = x.getImageData(0, 0, bm.width, bm.height).data
+    // raw: the colour as printed. Unlifted, a 40-letter run leaves hundreds
+    // of these; lifted, none, and nothing else on this screen is that
+    // colour. lifted: bluish and dark, which the lifted run is (and the
+    // prompt's blue path is too, which is why raw is the deciding count).
+    let raw = 0, lifted = 0
+    for (let i = 0; i < d.length; i += 4) {
+      const [r, g, b] = [d[i], d[i + 1], d[i + 2]]
+      if (Math.abs(r - 177) <= 8 && Math.abs(g - 185) <= 8 && Math.abs(b - 249) <= 8) raw++
+      else if (b - r >= 15 && r < 150) lifted++
+    }
+    return { raw, lifted }
+  }, paleShot.toString('base64'))
+  if (!paleShown || !pale) {
+    note('FAIL', 'theme', 'the pale line never reached the light terminal, so its contrast floor went unmeasured')
+  } else if (pale.raw > 20 || pale.lifted < 200) {
+    note('FAIL', 'theme',
+      `a pale lavender line on the light terminal is drawn as printed (${pale.raw} px as printed, ${pale.lifted} px darkened): ` +
+      'the terminal\u2019s minimumContrastRatio is not --vp-term-min-contrast')
+  } else {
+    note('PASS', 'theme', `a pale lavender line on the light terminal is darkened to read (${pale.lifted} px lifted, ${pale.raw} as printed)`)
+  }
+
   if (!(await setTheme('dark'))) note('WARN', 'theme', 'could not return to the dark theme')
   await sleep(400)
 

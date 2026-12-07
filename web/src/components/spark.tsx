@@ -1,3 +1,4 @@
+import { useId } from 'react'
 /**
  * A small filled trend line, drawn from numbers already in hand.
  *
@@ -7,6 +8,30 @@
  *
  * No chart library, no fetch and no URL below this line.
  */
+
+/**
+ * The fill under a line fades to nothing at the floor instead of lying there
+ * as a flat tint. A flat 18% of coral on the dark ground was a brown slab
+ * under the usage line, and the same of blue under the monitor's was navy:
+ * the colour the eye picked up was the slab, not the line.
+ *
+ * The id is per instance (several of these share a page) and stripped to
+ * characters that need no escaping inside `url(#...)`.
+ */
+export function useFadeId(): string {
+  return 'vp-fade-' + useId().replace(/[^a-zA-Z0-9_-]/g, '')
+}
+
+export function Fade({ id, tone, top }: { id: string; tone: string; top: number }) {
+  return (
+    <defs>
+      <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stopColor={tone} stopOpacity={top} />
+        <stop offset="1" stopColor={tone} stopOpacity={0} />
+      </linearGradient>
+    </defs>
+  )
+}
 
 /** How these are drawn: a unit box, stretched by CSS. */
 const VIEW = { w: 100, h: 100 }
@@ -51,6 +76,7 @@ export function Spark({
   tone: string
   testid: string
 }) {
+  const fade = useFadeId()
   const line = sparkPoints(values, max)
   if (!line) return null
   return (
@@ -62,7 +88,8 @@ export function Spark({
       data-testid={testid}
       data-points={values.length}
     >
-      <polygon points={`0,${VIEW.h} ${line} ${VIEW.w},${VIEW.h}`} fill={tone} opacity="0.18" />
+      <Fade id={fade} tone={tone} top={0.3} />
+      <polygon points={`0,${VIEW.h} ${line} ${VIEW.w},${VIEW.h}`} fill={`url(#${fade})`} />
       <polyline
         points={line}
         fill="none"

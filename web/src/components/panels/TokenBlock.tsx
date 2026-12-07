@@ -220,14 +220,17 @@ function Figure({
  * name carries it inside as well. In a dark room at 2am the words are the part
  * that still works.
  *
- * The hues are the accent and the two state colours that are *not* used for
- * urgency in this panel, so a busy agent never looks like a warning.
+ * One hue, stepping down: the accent for the largest share and weaker mixes
+ * of it after. It was the accent, mint and blue, three hues in a strip already
+ * holding the accent's trend line, and in dark it read as unrelated colours
+ * placed side by side (「颜色好不协调」). The order is largest first, so a ramp
+ * says the same thing the widths do.
  */
 const TOOL_TONES = [
   'var(--vp-accent)',
-  'var(--vp-state-done)',
-  'var(--vp-state-working)',
-  'var(--vp-state-dead)',
+  'color-mix(in srgb, var(--vp-accent) 58%, var(--vp-surface-2))',
+  'color-mix(in srgb, var(--vp-accent) 32%, var(--vp-surface-2))',
+  'var(--vp-ink-3)',
 ]
 
 // The bar is a bar. The legend under it names the segments.

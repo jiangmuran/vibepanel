@@ -340,6 +340,81 @@ try {
     await ctx.close()
   }
 
+  // ── Ended ones fold under one line once there are two ────────────────────
+  // Five ended rows stacked above the projects pushed the work a screen down
+  // (「可以折叠一下」). One is drawn as itself; two or more are a line that
+  // opens, closed by default, remembered across a reload, and inert while
+  // closed so Tab does not walk into buttons nobody can see.
+  {
+    const area = 'ended-fold'
+    const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 860 } })
+    const page = await ctx.newPage()
+    page.on('pageerror', (e) => pageErrors.push(String(e)))
+    await signIn(page)
+    const pids = []
+    for (let i = 0; i < 3; i++) {
+      const sid = await startTemp(page, `${area}-${i}`)
+      pids.push((await json('/api/state')).sessions.find((x) => x.id === sid)?.projectId)
+      await api(`/api/sessions/${sid}`, { method: 'DELETE' })
+      await sleep(600)
+    }
+    await sleep(800)
+    const fold = page.locator('[data-testid="temp-ended-fold"]')
+    const rows = page.locator('[data-testid="temp-ended"]')
+    const listInert = () => page.evaluate(() => document.querySelector('[data-testid="temp-ended-list"]')?.inert ?? null)
+    // Measured as the list's own height: a folded row is clipped, not hidden,
+    // and Playwright's isVisible counts a clipped box as shown.
+    const anyRowShown = async () =>
+      (await page.evaluate(() => document.querySelector('[data-testid="temp-ended-list"]')?.getBoundingClientRect().height ?? 0)) > 1
+    if (!(await fold.isVisible().catch(() => false))) {
+      note('FAIL', area, 'three ended sessions are not folded under one line')
+    } else {
+      const label = await fold.innerText()
+      if (!/3/.test(label)) note('FAIL', area, `the fold does not say how many: ${JSON.stringify(label)}`)
+      if ((await fold.getAttribute('aria-expanded')) !== 'false') note('FAIL', area, 'the fold is not closed by default')
+      if (await anyRowShown()) note('FAIL', area, 'an ended row is drawn while the fold is closed')
+      if ((await listInert()) !== true) note('FAIL', area, 'the closed fold is not inert: Tab reaches its hidden buttons')
+      await fitsWidth(page, '[data-testid="temp-group"]', area)
+      await page.screenshot({ path: join(SHOTS, `${area}-closed.png`) })
+
+      await fold.click()
+      await sleep(500)
+      const listH = await page.evaluate(() => document.querySelector('[data-testid="temp-ended-list"]')?.getBoundingClientRect().height ?? 0)
+      const rowsH = await rows.evaluateAll((els) => els.reduce((n, e) => n + e.getBoundingClientRect().height, 0))
+      if ((await rows.count()) !== 3 || rowsH < 60 || listH < rowsH) {
+        note('FAIL', area, `opening the fold does not show the 3 ended rows (list ${listH}px, rows ${rowsH}px)`)
+      }
+      if ((await listInert()) !== false) note('FAIL', area, 'the open fold is still inert')
+      // The selection pill follows the row the fold pushed down. It is placed
+      // on render and the fold moves for 180ms after, so it stayed on the row
+      // that slid under it.
+      const off = await page.evaluate(() => {
+        const row = document.querySelector('[data-testid="session-row"][aria-current="true"]')
+        const pill = document.querySelector('[data-testid="selection-pill"]')
+        if (!row || !pill) return null
+        return Math.abs(row.getBoundingClientRect().top - pill.getBoundingClientRect().top)
+      })
+      if (off === null || off > 2) note('FAIL', area, `the selection pill is ${off}px off the selected row after the fold opened`)
+      await page.screenshot({ path: join(SHOTS, `${area}-open.png`) })
+
+      await page.reload()
+      await fold.waitFor({ timeout: 10000 })
+      await sleep(500)
+      if ((await fold.getAttribute('aria-expanded')) !== 'true') note('FAIL', area, 'the fold forgot it was open across a reload')
+
+      // Down to one: no fold, the row itself.
+      await api(`/api/ephemeral/${pids[0]}`, { method: 'DELETE' })
+      await api(`/api/ephemeral/${pids[1]}`, { method: 'DELETE' })
+      await sleep(1200)
+      if (await fold.isVisible().catch(() => false)) note('FAIL', area, 'one ended session is still behind a fold')
+      if (!(await rows.first().isVisible().catch(() => false))) note('FAIL', area, 'the one ended session is not drawn')
+      else note('PASS', area, 'two or more ended sessions fold under a count, closed and inert by default, remembered; one is drawn as itself')
+    }
+    for (const pid of pids) await api(`/api/ephemeral/${pid}`, { method: 'DELETE' }).catch(() => {})
+    await page.evaluate(() => localStorage.removeItem('vibepanel.tempEndedOpen'))
+    await ctx.close()
+  }
+
   // ── Where things go: the storage section, and moving temporary sessions ──
   for (const [w, h, area] of [[1280, 860, 'storage-desktop'], [390, 844, 'storage-phone']]) {
     const ctx = await browser.newContext({

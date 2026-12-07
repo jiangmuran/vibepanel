@@ -43,6 +43,7 @@ var BaseTokens = []string{
 	"--vp-term-blue", "--vp-term-magenta", "--vp-term-cyan", "--vp-term-white",
 	"--vp-term-bright-black", "--vp-term-bright-red", "--vp-term-bright-green", "--vp-term-bright-yellow",
 	"--vp-term-bright-blue", "--vp-term-bright-magenta", "--vp-term-bright-cyan", "--vp-term-bright-white",
+	"--vp-term-min-contrast",
 	"--vp-ease", "--vp-radius", "--vp-radius-lg", "--vp-control-h", "--vp-radius-control", "--vp-chrome-h",
 }
 

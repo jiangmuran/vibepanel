@@ -70,6 +70,7 @@ token --vp-term-cyan
 token --vp-term-fg
 token --vp-term-green
 token --vp-term-magenta
+token --vp-term-min-contrast
 token --vp-term-red
 token --vp-term-white
 token --vp-term-yellow

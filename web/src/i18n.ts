@@ -880,6 +880,7 @@ const DICT = {
   'temp.spanDay': { zh: '1 天', en: 'a day' },
   'temp.spanDays': { zh: '{n} 天', en: '{n} days' },
   'temp.ended': { zh: '已结束', en: 'Ended' },
+  'temp.endedCount': { zh: '已结束 {n} 个', en: '{n} ended' },
   'temp.goesIn': { zh: '{when}后删除', en: 'deleted in {when}' },
   'temp.goesSoon': { zh: '即将删除', en: 'deleted soon' },
   'temp.stays': { zh: '一直保留', en: 'kept until deleted' },

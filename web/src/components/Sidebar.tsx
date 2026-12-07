@@ -5,6 +5,7 @@ import { DisconnectedBar } from './Disconnected'
 import {
   Archive,
   ChevronLeft,
+  ChevronRight,
   Clock,
   GripVertical,
   ListOrdered,
@@ -152,6 +153,9 @@ const PANEL_REPO: GitRemote = {
 }
 
 
+/** Whether the folded list of ended temporary sessions is open. */
+const ENDED_OPEN_KEY = 'vibepanel.tempEndedOpen'
+
 /** The most urgent state among a project's sessions, for the collapsed rail. */
 /**
  * The one glyph the collapsed rail can show for a whole project.
@@ -252,6 +256,29 @@ export function Sidebar(props: SidebarProps) {
       .filter((p) => p.ephemeral && !running.has(p.id))
       .sort((a, b) => b.lastActiveAt - a.lastActiveAt)
   }, [projects, sessions])
+  // Ended temporary sessions fold under one line once there are two of them.
+  // Each is a name, a countdown and three buttons, and five of them stacked
+  // above the projects pushed the work a screen down for rows nobody needs
+  // until they want one back (「可以折叠一下」). One is not folded: a line
+  // saying "1 ended" in place of the row saves nothing. Closed by default and
+  // remembered, like the rest of the sidebar's choices.
+  const [endedOpen, setEndedOpen] = useState(() => {
+    try {
+      return localStorage.getItem(ENDED_OPEN_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  const toggleEnded = () => {
+    setEndedOpen((o) => {
+      try {
+        localStorage.setItem(ENDED_OPEN_KEY, o ? '0' : '1')
+      } catch {
+        // Private mode: the choice lasts as long as the page, which is fine.
+      }
+      return !o
+    })
+  }
   // The clock the ended rows count down against, a minute at a time and only
   // while there is one: "23 hours" read off a render from yesterday would be
   // the one number on the row that is wrong.
@@ -811,8 +838,37 @@ export function Sidebar(props: SidebarProps) {
             </div>
             <div className={pack.kids}>
               {temps.map(({ s, p }) => renderRow(s, p))}
-              {ended.map((p) => renderEnded(p))}
+              {ended.length === 1 && renderEnded(ended[0])}
             </div>
+            {ended.length > 1 && (
+              <div className="mt-0.5">
+                <button
+                  type="button"
+                  data-testid="temp-ended-fold"
+                  aria-expanded={endedOpen}
+                  onClick={toggleEnded}
+                  className={`flex w-full items-center gap-1.5 rounded-md ${pack.row} text-left text-vp-xs text-ink-3 transition-colors duration-200 ease-vp hover:bg-surface-2 hover:text-ink-2`}
+                >
+                  <ChevronRight
+                    size={12}
+                    aria-hidden="true"
+                    className={`shrink-0 transition-transform duration-200 ease-vp ${endedOpen ? 'rotate-90' : ''}`}
+                  />
+                  <span className="min-w-0 flex-1 truncate">{t('temp.endedCount', { n: ended.length })}</span>
+                </button>
+                {/* inert while closed: a folded row's three buttons are still
+                    in the DOM for the animation, and without it Tab walked
+                    into fifteen controls nobody could see. */}
+                <div className="vp-fold" data-open={endedOpen} data-testid="temp-ended-list" inert={!endedOpen}>
+                  {/* The rows' spacing one level inside the clipped box: on
+                      the box itself its top margin held the closed track 2px
+                      open. */}
+                  <div className="vp-fold-inner">
+                    <div className={pack.kids}>{ended.map((p) => renderEnded(p))}</div>
+                  </div>
+                </div>
+              </div>
+            )}
           </section>
         )}
         {named.map((p, index) => (

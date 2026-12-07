@@ -145,6 +145,41 @@ export function usePill(root: RefObject<HTMLElement | null>, pill: RefObject<HTM
     was.current = pill.current
     shown.current = syncPill(root.current, pill.current, selector, shown.current)
   })
+  // A fold opening above the selected row (`.vp-fold`, the ended temporary
+  // sessions) moves it for 180ms *after* the render that opened it, so the
+  // measurement above lands on the old layout and the pill stayed on whatever
+  // row slid under it. Followed every frame while a fold is moving, and once
+  // more where it stops.
+  useLayoutEffect(() => {
+    const box = root.current
+    if (!box) return
+    let raf = 0
+    let moving = 0
+    const tick = () => {
+      shown.current = syncPill(box, pill.current, selector, shown.current)
+      if (moving > 0) raf = requestAnimationFrame(tick)
+    }
+    const run = (e: TransitionEvent) => {
+      if (e.propertyName !== 'grid-template-rows') return
+      if (moving++ === 0) raf = requestAnimationFrame(tick)
+    }
+    const end = (e: TransitionEvent) => {
+      if (e.propertyName !== 'grid-template-rows' || moving === 0) return
+      if (--moving === 0) {
+        cancelAnimationFrame(raf)
+        tick()
+      }
+    }
+    box.addEventListener('transitionrun', run)
+    box.addEventListener('transitionend', end)
+    box.addEventListener('transitioncancel', end)
+    return () => {
+      cancelAnimationFrame(raf)
+      box.removeEventListener('transitionrun', run)
+      box.removeEventListener('transitionend', end)
+      box.removeEventListener('transitioncancel', end)
+    }
+  }, [root, pill, selector])
 }
 
 /** Moves the pill; returns whether it is now shown. */

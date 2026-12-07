@@ -1,3 +1,5 @@
+import { Fade, useFadeId } from '../spark'
+
 /**
  * A span of one number, as a line.
  *
@@ -32,6 +34,7 @@ export function Trend({
   width?: number
   height?: number
 }) {
+  const fade = useFadeId()
   if (values.length < 2) {
     return <span className="min-w-0 flex-1" style={{ height }} aria-hidden />
   }
@@ -55,7 +58,8 @@ export function Trend({
     >
       {/* The area under it, faint, so a low line still reads as a line rather
           than as a stray rule across an empty box. */}
-      <path d={`${line} L${width},${height} L0,${height} Z`} fill={tone} opacity="0.15" />
+      <Fade id={fade} tone={tone} top={0.28} />
+      <path d={`${line} L${width},${height} L0,${height} Z`} fill={`url(#${fade})`} />
       <path d={line} fill="none" stroke={tone} strokeWidth="1" vectorEffect="non-scaling-stroke" />
     </svg>
   )

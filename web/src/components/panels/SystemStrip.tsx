@@ -191,7 +191,7 @@ export function SystemStrip() {
       {sample.netReadable && (
         <div className="flex items-center gap-2 py-[3px]" data-testid="system-strip-network">
           <span className="w-12 shrink-0 truncate text-vp-xs text-ink-2">{t('monitor.network')}</span>
-          <Trend values={netScaled} tone={netCombined === null ? 'var(--vp-state-dead)' : 'var(--mon-s1)'} />
+          <Trend values={netScaled} tone={netCombined === null ? 'var(--vp-state-dead)' : 'var(--mon-ok)'} />
           <span className="w-9 shrink-0 text-right tabular text-vp-xs text-ink-2">
             {netCombined === null ? '—' : formatRateCompact(netCombined)}
           </span>

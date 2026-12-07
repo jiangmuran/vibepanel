@@ -30141,3 +30141,39 @@ run** when the check printed no summary.
   unreadable listing, the chat bridge's keys) failed under verify's load and
   passed alone, 15 runs each at v1.51.0 and at this commit. They are about
   restore and the chat bridge, which this release does not touch.
+
+### Dark with depth, one colour per strip, a light terminal that reads, ended rows that fold
+
+Four things reported from a real panel the day after 1.60.
+
+- Dark was "too black, no depth". The terminal card was #0f0f0e on a #141413
+  ground, darker than what it sat on, so it read as a hole rather than a
+  card. The ground is now #1b1b19 and the card #21211f, lighter than the
+  ground the way white is on light; surfaces moved up a step with it. Three
+  text tokens fell a few hundredths under 4.5:1 on the new surface-2 and
+  contrast.test said so; they moved up until it passed.
+- The right panel's usage strip was coral beside a blue monitor, and the
+  usage bar was coral, mint and blue. Monitor lines at ease are now ink, in
+  both themes; colour arrives with pressure (warn, crit) and the number
+  beside the line says the same. The usage bar is the accent stepping down.
+  The fill under every line fades to nothing instead of lying as a flat
+  tint, which on the dark ground was a brown or navy slab.
+- The light terminal's pale text was an agent left on its dark theme
+  printing #999 greys in its own RGB, 2.8:1 on white, where no palette
+  token reaches. `--vp-term-min-contrast` (4.5 in light, 1 in dark) feeds
+  xterm's `minimumContrastRatio`; at 7 orange went brown. render-check
+  prints a run of pale lavender letters and counts pixels, and goes red with
+  the option wired to 1. Its first version printed `█` blocks and measured
+  nothing: xterm treats block and box characters as background and never
+  adjusts them. The token is in BaseTokens and the plugin contract, so a
+  plugin theme may set it. The black bar behind the user's own messages is that
+  agent's dark theme too; Claude Code's Auto theme asks the terminal (OSC
+  11) and tmux already knows each client is light, so the fix there is a
+  setting, not panel code.
+- Five ended temporary sessions stacked above the projects. Two or more now
+  fold under "N ended", closed by default, remembered, `inert` while closed.
+  Opening it moved the selected row 120px after the render that placed the
+  selection pill, so the pill sat on whatever slid under it; `usePill` now
+  follows every frame while a `.vp-fold` is moving. temp-check measures the
+  closed list's height (Playwright calls a clipped row visible), the pill's
+  offset, inert and the reload, and each went red with its guard removed.

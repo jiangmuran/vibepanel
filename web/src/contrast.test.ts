@@ -188,3 +188,25 @@ describe('text contrast', () => {
     })
   }
 })
+
+// A program's own RGB is not in any palette above, so the terminal's floor is
+// what keeps it legible: an agent left on its dark theme prints secondary text
+// in #999-ish greys, 2.8:1 on the light terminal. The floor is a number, not a
+// colour, so it is read here rather than through token().
+describe('terminal contrast floor', () => {
+  const floor = (block: string) => {
+    const m = /--vp-term-min-contrast:\s*([\d.]+);/.exec(block)
+    if (!m) throw new Error('--vp-term-min-contrast is not declared')
+    return +m[1]
+  }
+  it('light lifts a program’s pale text to at least 4.5:1', () => {
+    expect(floor(base)).toBeGreaterThanOrEqual(4.5)
+  })
+  for (const [label, block] of Object.entries(themes)) {
+    it(`${label}: a #999 grey on the terminal reads once lifted, or already does`, () => {
+      const bg = token(block, '--vp-terminal-bg').rgb
+      const grey: RGB = [153, 153, 153]
+      expect(Math.max(ratio(grey, bg), floor(block))).toBeGreaterThanOrEqual(4.5)
+    })
+  }
+})

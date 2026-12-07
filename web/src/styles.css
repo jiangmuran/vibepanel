@@ -132,6 +132,13 @@
   --vp-term-bright-magenta: #ae3ec9;
   --vp-term-bright-cyan: #1098ad;
   --vp-term-bright-white: #1a1a18;
+  /* The floor xterm lifts any foreground to against the cell behind it. The
+     palette above is tuned for white, but programs also send their own RGB,
+     and an agent set to its dark theme prints its secondary text in greys
+     around #999 -- 2.8:1 on white, which is 「太浅了」. 4.5 brings those and any
+     pale truecolor up to readable and leaves the palette's hues alone; at 7
+     orange turned brown. Dim text gets half, as xterm defines it. */
+  --vp-term-min-contrast: 4.5;
 
   /* Fast-out deceleration with zero overshoot: responsive and calm. */
   --vp-ease: cubic-bezier(0.2, 0, 0, 1);
@@ -198,7 +205,11 @@
 
   /* Telemetry & chart palette — validated >= 3:1 against --vp-surface and
      CVD-safe across all pairs (protan/deutan >= 8, normal >= 15 OKLab*100). */
-  --mon-ok: #2d5be3;
+  /* A machine at ease is drawn in ink, not in a hue: a blue line beside the
+     usage block's accent read as two products in one panel (「颜色好不协调」).
+     Colour arrives with pressure -- warn, then crit -- and the number beside
+     every line says the same. */
+  --mon-ok: #6f6d66;
   --mon-warn: #c25e00;
   --mon-crit: #d92d20;
   --mon-s1: #2d5be3;
@@ -222,18 +233,18 @@
     /* Dark: charcoal with coral as the accent. Waiting is amber rather than
        orange so that it does not read as the accent; the triangle carries it
        either way (red line 4). */
-    --vp-bg: #141413;
-    --vp-surface: #1c1c1a;
-    --vp-surface-2: #262624;
-    --vp-elevated: rgb(20 20 19 / 0.88);
-    --vp-terminal-bg: #0f0f0e;
+    --vp-bg: #1b1b19;
+    --vp-surface: #252523;
+    --vp-surface-2: #30302d;
+    --vp-elevated: rgb(27 27 25 / 0.88);
+    --vp-terminal-bg: #21211f;
 
-    --vp-hairline: rgb(255 255 255 / 0.08);
-    --vp-hairline-strong: rgb(255 255 255 / 0.15);
+    --vp-hairline: rgb(255 255 255 / 0.09);
+    --vp-hairline-strong: rgb(255 255 255 / 0.16);
 
     --vp-ink: #f2f0ec;
     --vp-ink-2: #b9b6af;
-    --vp-ink-3: #99968f;
+    --vp-ink-3: #a3a099;
 
     --vp-accent: #ff8a5b;
     --vp-accent-ink: #1f0f06;
@@ -241,7 +252,7 @@
     --vp-find: rgb(255 214 10 / 0.22);
     --vp-find-current: rgb(255 159 10 / 0.44);
     --vp-find-ring: #ffd60a;
-    --vp-tok-comment: #8e96a5;
+    --vp-tok-comment: #98a0ae;
     --vp-tok-keyword: #e28fd9;
     --vp-tok-string: #8fd46e;
     --vp-tok-number: #f2a863;
@@ -280,6 +291,8 @@
     --vp-term-bright-magenta: #e599f7;
     --vp-term-bright-cyan: #66d9e8;
     --vp-term-bright-white: #ffffff;
+    /* Dark programs on a dark ground already read; nothing to lift. */
+    --vp-term-min-contrast: 1;
 
     --ui-accent-fill: #ff8a5b;
     --ui-accent-fill-hover: #ff9c72;
@@ -297,13 +310,13 @@
     --depth-card: 0 0 0 1px rgb(255 255 255 / 0.06), 0 2px 6px rgb(0 0 0 / 0.3), 0 14px 36px rgb(0 0 0 / 0.45);
     --depth-float: 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.04), 0 16px 40px rgb(0 0 0 / 0.5);
     --depth-modal: 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.05), 0 30px 80px rgb(0 0 0 / 0.6);
-    --ui-key-bg: #32312e;
-    --ui-key-press: #242321;
+    --ui-key-bg: #33322f;
+    --ui-key-press: #2b2a28;
     --ui-key-shadow: 0 1px 0 rgb(0 0 0 / 0.55);
     --ui-danger-fill: #ff6f66;
     --ui-danger-fill-ink: #1f0806;
 
-    --mon-ok: #4d7cfe;
+    --mon-ok: #a9a69e;
     --mon-warn: #f59f00;
     --mon-crit: #f97066;
     --mon-s1: #4d7cfe;
@@ -322,18 +335,18 @@
   --usage-kimi: #b4bb7a;
 
   color-scheme: dark;
-  --vp-bg: #141413;
-  --vp-surface: #1c1c1a;
-  --vp-surface-2: #262624;
-  --vp-elevated: rgb(20 20 19 / 0.88);
-  --vp-terminal-bg: #0f0f0e;
+  --vp-bg: #1b1b19;
+  --vp-surface: #252523;
+  --vp-surface-2: #30302d;
+  --vp-elevated: rgb(27 27 25 / 0.88);
+  --vp-terminal-bg: #21211f;
 
-  --vp-hairline: rgb(255 255 255 / 0.08);
-  --vp-hairline-strong: rgb(255 255 255 / 0.15);
+  --vp-hairline: rgb(255 255 255 / 0.09);
+  --vp-hairline-strong: rgb(255 255 255 / 0.16);
 
   --vp-ink: #f2f0ec;
   --vp-ink-2: #b9b6af;
-  --vp-ink-3: #99968f;
+  --vp-ink-3: #a3a099;
 
   --vp-accent: #ff8a5b;
   --vp-accent-ink: #1f0f06;
@@ -341,7 +354,7 @@
   --vp-find: rgb(255 214 10 / 0.22);
   --vp-find-current: rgb(255 159 10 / 0.44);
   --vp-find-ring: #ffd60a;
-  --vp-tok-comment: #8e96a5;
+  --vp-tok-comment: #98a0ae;
   --vp-tok-keyword: #e28fd9;
   --vp-tok-string: #8fd46e;
   --vp-tok-number: #f2a863;
@@ -380,6 +393,8 @@
   --vp-term-bright-magenta: #e599f7;
   --vp-term-bright-cyan: #66d9e8;
   --vp-term-bright-white: #ffffff;
+  /* Dark programs on a dark ground already read; nothing to lift. */
+  --vp-term-min-contrast: 1;
 
   --ui-accent-fill: #ff8a5b;
   --ui-accent-fill-hover: #ff9c72;
@@ -397,13 +412,13 @@
   --depth-card: 0 0 0 1px rgb(255 255 255 / 0.06), 0 2px 6px rgb(0 0 0 / 0.3), 0 14px 36px rgb(0 0 0 / 0.45);
   --depth-float: 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.04), 0 16px 40px rgb(0 0 0 / 0.5);
   --depth-modal: 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.05), 0 30px 80px rgb(0 0 0 / 0.6);
-  --ui-key-bg: #32312e;
-  --ui-key-press: #242321;
+  --ui-key-bg: #33322f;
+  --ui-key-press: #2b2a28;
   --ui-key-shadow: 0 1px 0 rgb(0 0 0 / 0.55);
   --ui-danger-fill: #ff6f66;
   --ui-danger-fill-ink: #1f0806;
 
-  --mon-ok: #4d7cfe;
+  --mon-ok: #a9a69e;
   --mon-warn: #f59f00;
   --mon-crit: #f97066;
   --mon-s1: #4d7cfe;

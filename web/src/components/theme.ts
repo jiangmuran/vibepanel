@@ -37,6 +37,17 @@ export function terminalTheme(): ITheme {
 }
 
 /**
+ * xterm's `minimumContrastRatio` for the current theme, from the same tokens.
+ *
+ * A theme that does not say (a plugin's) gets 1, xterm's own default: no
+ * lifting, which is what every theme had before light needed it.
+ */
+export function terminalMinContrast(): number {
+  const n = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--vp-term-min-contrast'))
+  return Number.isFinite(n) && n >= 1 ? Math.min(n, 21) : 1
+}
+
+/**
  * The themes styles.css carries a block for, in the order the toggle walks
  * them: the pair `system` chooses between.
  *
