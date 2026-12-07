@@ -9,12 +9,11 @@ import type { Key } from '../../i18n'
  * a grouping has to pass is that somebody who wants to change one thing can
  * guess which name it is under *without reading the other three*.
  *
- * The five, and what each answers:
+ * The five as first drawn, and what each answers (two more below):
  *
- *   - **Sessions** — what a session is started with, and how the panel learns
- *     what it is doing. Launch profiles and state reporting are two halves of
- *     one sentence, and this is where the "states are being guessed" notice
- *     lands.
+ *   - **Sessions** — what a session is started with, and what happens around
+ *     it. State reporting was here as "the other half of the sentence" until
+ *     it moved to Agents with the other files the panel writes for an agent.
  *   - **Notifications** — how you are told an agent wants you. Both mechanisms
  *     together: the permission this browser has, and the webhook that reaches
  *     a phone which is not looking at the panel. They were four sections
@@ -44,15 +43,35 @@ import type { Key } from '../../i18n'
  * on screen. Somebody hunting for it cannot read the rail — that is why they
  * are hunting for it.
  */
-export const SETTINGS_GROUPS = ['sessions', 'notify', 'account', 'resources', 'panel'] as const
+/*
+ * Seven since 2026-12, when two of the five had become the long ones:
+ *
+ *   - **Agents** came out of Sessions. Hooks, Claude Code's settings and the
+ *     share skill are what the panel writes into the agents' own home
+ *     directories; every row names a file outside the panel. In the middle of
+ *     Sessions they made it four screens long, between two things — launch
+ *     profiles and pasted images — that are about sessions and nothing else.
+ *   - **Display & input** came out of This panel. Theme, keeping the screen
+ *     on, keys, renderer and local echo are all kept in this browser; they
+ *     sat under the tmux socket and the restart button, so finding the theme
+ *     meant reading past the listening address. "Screen" is where somebody
+ *     looking for the screen setting looks, and "This panel" was not.
+ *
+ * Their order on the rail is the order somebody reaches for them: what runs,
+ * what it is wired to, how you hear about it, who can get in, the machine,
+ * this device, the server.
+ */
+export const SETTINGS_GROUPS = ['sessions', 'agents', 'notify', 'account', 'resources', 'device', 'panel'] as const
 
 export type SettingsGroup = (typeof SETTINGS_GROUPS)[number]
 
 export const GROUP_TITLE: Record<SettingsGroup, Key> = {
   sessions: 'grp.sessions',
+  agents: 'grp.agents',
   notify: 'grp.notify',
   account: 'grp.account',
   resources: 'grp.resources',
+  device: 'grp.device',
   panel: 'grp.panel',
 }
 
@@ -92,6 +111,8 @@ export const SETTINGS_SECTIONS = [
   'storage',
   'env',
   'restart',
+  'theme',
+  'screen',
   'keys',
   'renderer',
   'localEcho',
@@ -112,14 +133,17 @@ export const SECTION_GROUP: Record<SettingsSection, SettingsGroup> = {
   // made here first.
   accounts: 'sessions',
   profiles: 'sessions',
-  reporting: 'sessions',
+  // The three things the panel writes into an agent's own configuration. The
+  // sidebar's "states are being guessed" notice asks for `reporting` and
+  // lands here.
+  reporting: 'agents',
   // Beside reporting, because both edit the same file in somebody else's home
   // directory and the question "what is the panel allowed to write into my
   // agent's configuration" is one question, not two.
-  tune: 'sessions',
+  tune: 'agents',
   // Beside reporting and tune: all three are optional integrations the panel
   // writes inside the user's coding-agent home directories.
-  shareskill: 'sessions',
+  shareskill: 'agents',
   // Where a screenshot pasted into a terminal goes: about what a session
   // does, and next to the other things that write outside the panel.
   paste: 'sessions',
@@ -152,15 +176,20 @@ export const SECTION_GROUP: Record<SettingsSection, SettingsGroup> = {
   timezone: 'panel',
   env: 'panel',
   restart: 'panel',
-  // Kept in this browser, like the theme: the keys follow the keyboard in
-  // front of somebody.
-  keys: 'panel',
-  // Kept in this browser for the same reason: a renderer that draws wrong is
-  // this machine's GPU and driver, not the account.
-  renderer: 'panel',
-  // The same: what it draws wrong is this device's keyboard and input method.
-  localEcho: 'panel',
-  tour: 'panel',
+  // Everything below is kept in this browser, or is about the device in
+  // somebody's hand, and none of it is a fact about the server.
+  theme: 'device',
+  // Whether the screen sleeps is this phone's question; the laptop signed in
+  // to the same account wants the other answer.
+  screen: 'device',
+  // The keys follow the keyboard in front of somebody.
+  keys: 'device',
+  // A renderer that draws wrong is this machine's GPU and driver, not the
+  // account.
+  renderer: 'device',
+  // What it draws wrong is this device's keyboard and input method.
+  localEcho: 'device',
+  tour: 'device',
 }
 
 export function groupOf(section: SettingsSection): SettingsGroup {

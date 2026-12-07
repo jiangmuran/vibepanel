@@ -3,7 +3,7 @@ import { RotateCw } from 'lucide-react'
 
 import { t } from '../../i18n'
 import { rendererPreference, setRendererPreference } from '../renderer'
-import { Section } from './parts'
+import { Choices, Section } from './parts'
 
 /**
  * The terminal's renderer, for when the GPU one draws wrong.
@@ -20,25 +20,22 @@ export function RendererSettings() {
   return (
     <Section id="renderer" title={t('render.title')}>
       <p className="mb-2 text-vp-sm text-ink-2">{t('render.what')}</p>
-      <fieldset className="flex flex-col gap-1" data-testid="renderer-choice">
-        <legend className="sr-only">{t('render.title')}</legend>
-        {(['auto', 'dom'] as const).map((v) => (
-          <label key={v} className="flex items-center gap-2 text-vp-base text-ink">
-            <input
-              type="radio"
-              name="renderer"
-              value={v}
-              checked={choice === v}
-              onChange={() => {
-                setRendererPreference(v)
-                setChoice(v)
-              }}
-              data-testid={`renderer-${v}`}
-            />
-            {t(v === 'auto' ? 'render.auto' : 'render.dom')}
-          </label>
-        ))}
-      </fieldset>
+      <div data-testid="renderer-choice">
+        <Choices
+          name="renderer"
+          legend={t('render.title')}
+          testid="renderer"
+          value={choice}
+          options={[
+            { value: 'auto', label: t('render.auto') },
+            { value: 'dom', label: t('render.dom') },
+          ]}
+          onChange={(v) => {
+            setRendererPreference(v)
+            setChoice(v)
+          }}
+        />
+      </div>
       {choice !== loaded && (
         <div className="mt-3 flex items-center gap-3" data-testid="renderer-reload-note">
           <p className="text-vp-sm text-ink-2">{t('render.reload')}</p>

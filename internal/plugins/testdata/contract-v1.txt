@@ -105,6 +105,8 @@ cap write:notes
 cap write:state
 cap write:todos
 group account
+group agents
+group device
 group notify
 group panel
 group resources

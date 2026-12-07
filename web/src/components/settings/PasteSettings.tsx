@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 
 import { api } from '../../protocol/api'
 import { t } from '../../i18n'
-import { Section } from './parts'
+import { Choices, Question, Section } from './parts'
 
 /**
  * Where a screenshot pasted into a terminal goes.
@@ -61,7 +61,7 @@ export function PasteSettings() {
 
   return (
     <Section id="paste" title={t('paste.title')}>
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col">
         <Choice
           label={t('paste.where')}
           value={dir}
@@ -109,6 +109,9 @@ export function PasteSettings() {
  *
  * Both options are worth reading before choosing one, and a select shows the
  * one you already have. There are two and three of them; the whole set fits.
+ * Each question is a row with its answers beside it, rather than a heading
+ * over a column of radios: three questions stacked that way were nine lines
+ * that read as one list.
  */
 function Choice({
   label,
@@ -124,23 +127,8 @@ function Choice({
   testid: string
 }) {
   return (
-    <fieldset>
-      <legend className="mb-1 text-vp-sm text-ink-2">{label}</legend>
-      <div className="flex flex-col gap-1">
-        {options.map((o) => (
-          <label key={o.value} className="flex items-start gap-2 text-vp-base text-ink">
-            <input
-              type="radio"
-              name={testid}
-              checked={value === o.value}
-              onChange={() => onChange(o.value)}
-              data-testid={`${testid}-${o.value}`}
-              className="mt-1"
-            />
-            <span>{o.label}</span>
-          </label>
-        ))}
-      </div>
-    </fieldset>
+    <Question label={label}>
+      <Choices name={testid} legend={label} value={value} options={options} onChange={onChange} testid={testid} />
+    </Question>
   )
 }

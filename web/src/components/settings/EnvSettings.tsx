@@ -138,8 +138,12 @@ function Row({
   children: React.ReactNode
 }) {
   return (
-    <label className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-      <span className="w-56 shrink-0">
+    // Stacked until the section is wide enough for both columns. It was a
+    // wrapping flex row whose field could shrink to nothing, so on a phone
+    // it never wrapped: the inputs were 90px wide beside a 224px label and
+    // the certificate choice ran off the edge.
+    <label className="grid items-baseline gap-x-3 gap-y-1 @lg:grid-cols-[14rem_1fr]">
+      <span className="min-w-0">
         {label && <span className="block text-vp-base text-ink">{t(label)}</span>}
         <span className="block font-mono text-vp-xs text-ink-3">{name}</span>
       </span>
@@ -251,7 +255,7 @@ export function EnvSettings() {
                             values are the whole domain of this setting, and
                             typing `acme ` with a trailing space into the box
                             was a panel that started with TLS off. */}
-                        <div className="vp-segmented" data-testid="env-tls-mode">
+                        <div className="vp-segmented w-fit max-w-full" data-testid="env-tls-mode">
                           {TLS_MODES.map(([value, label]) => (
                             <button
                               key={value}
