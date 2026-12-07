@@ -30443,3 +30443,27 @@ the light theme were black when nothing else in it is.
   checks all three theme blocks declare the scrim. Both went red with one
   scrim put back in `Tour.tsx` and with the token taken out of the media
   block.
+
+## The terminal in the README is a recorded Claude Code run
+
+The pictures used to show a transcript typed into a shell script: plausible,
+and a first-time reader could not tell what was real. `scripts/readme-capture.sh`
+now gives a real Claude Code a real task in a throwaway Go repository under
+`/tmp/gateway-core` (so no home path reaches the OSC 8 links it prints), then
+reopens that one conversation with `--resume` in a light and a dark pane at
+every width a picture needs, and records each screen with its colours. The
+diagonal hero is one moment in both themes, so both halves have to say the
+same thing, and two runs never do. `scripts/readme-player.py` plays the
+recording that matches the pane's width and the picture's theme; the shell
+under it runs `git status` and `go test -race` against the files the agent
+wrote, which are committed under `docs/images/capture/gateway-core`.
+
+Three things went wrong on the way. The player was first embedded in a JS
+template literal, which ate `\n` and photographed a Python `SyntaxError` as the
+hero; it is a file now, and the shot script refuses a pane that is not playing.
+Both recordings came out dark: Claude Code's `auto` theme asks the terminal
+with OSC 11, a detached pane answers nothing, and `theme` in
+`~/.claude/settings.json` wins over `~/.claude.json` anyway, so each theme is
+recorded under a `CLAUDE_CONFIG_DIR` copy with the theme written into both
+files. And the phones were photographed on whichever session the panel chose,
+because the row to click was in the closed drawer.
