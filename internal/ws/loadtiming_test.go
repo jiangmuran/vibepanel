@@ -28,9 +28,9 @@ func (b *lockedBuffer) String() string {
 }
 
 func TestALoadTimingIsLoggedOnlyForAWatchedSessionWithPlausibleNumbers(t *testing.T) {
-	was := debugTiming
-	debugTiming = true
-	t.Cleanup(func() { debugTiming = was })
+	was := debugTiming.Load()
+	debugTiming.Store(true)
+	t.Cleanup(func() { debugTiming.Store(was) })
 
 	s := serveSession(t, "vp_ws_loadtiming", "true")
 	var logs lockedBuffer
@@ -67,9 +67,9 @@ func TestALoadTimingIsLoggedOnlyForAWatchedSessionWithPlausibleNumbers(t *testin
 }
 
 func TestALoadTimingIsSilentUnlessTimingIsSwitchedOn(t *testing.T) {
-	was := debugTiming
-	debugTiming = false
-	t.Cleanup(func() { debugTiming = was })
+	was := debugTiming.Load()
+	debugTiming.Store(false)
+	t.Cleanup(func() { debugTiming.Store(was) })
 
 	s := serveSession(t, "vp_ws_loadtiming_off", "true")
 	var logs lockedBuffer

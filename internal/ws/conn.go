@@ -612,7 +612,7 @@ func (c *Conn) handleControl(ctx context.Context, msg ClientMessage) {
 		c.mu.Lock()
 		s := c.byID[msg.SessionID]
 		c.mu.Unlock()
-		if s == nil || msg.Timing == nil || !msg.Timing.valid() || !debugTiming {
+		if s == nil || msg.Timing == nil || !msg.Timing.valid() || !debugTiming.Load() {
 			return
 		}
 		t := msg.Timing
@@ -865,7 +865,7 @@ func (c *Conn) runSubscribe(ctx context.Context, pend *pendingSub, msg ClientMes
 			firstFrameMS = time.Since(replayStarted).Milliseconds()
 		}
 	}
-	if debugTiming {
+	if debugTiming.Load() {
 		c.h.logger().Info("terminal subscribe",
 			"session", sessionID,
 			"hidden", latestHidden,

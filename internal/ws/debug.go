@@ -1,6 +1,9 @@
 package ws
 
-import "os"
+import (
+	"os"
+	"sync/atomic"
+)
 
 // debugTiming logs how long each subscribe took, when VIBEPANEL_DEBUG_TIMING
 // is set.
@@ -25,4 +28,12 @@ import "os"
 // exists: VIBEPANEL_DEBUG_CHUNKS dumps PTY chunks the same way.
 // internal/config already exempts the whole VIBEPANEL_DEBUG_ prefix from the
 // "nothing reads this variable" warning, so this needs registering nowhere.
-var debugTiming = os.Getenv("VIBEPANEL_DEBUG_TIMING") != ""
+//
+// Atomic because the tests flip it, and a connection left over from the test
+// before is still reading it on its own goroutine: as a plain bool that was a
+// data race the race detector failed a release build on.
+var debugTiming = func() *atomic.Bool {
+	var b atomic.Bool
+	b.Store(os.Getenv("VIBEPANEL_DEBUG_TIMING") != "")
+	return &b
+}()

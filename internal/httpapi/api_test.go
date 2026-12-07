@@ -102,7 +102,20 @@ func newUnconfiguredServer(t *testing.T) (*httptest.Server, *Server) {
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	// Closed once nothing holds a connection. sql.DB.Close does not wait for
+	// connections in use: a query in flight on some goroutine nothing joins
+	// keeps its connection, and when it lets go SQLite checkpoints the WAL
+	// into vibepanel.db and removes -wal and -shm -- while t.TempDir is
+	// removing the directory. A probe that listed the directory before and
+	// after a 300ms wait at teardown caught exactly that in two tests of one
+	// run, and CI failed a release on "unlinkat ...: directory not empty".
+	t.Cleanup(func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for db.SQL().Stats().InUse > 0 && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		db.Close()
+	})
 
 	mgr := session.NewManager(tm, 256<<10)
 	t.Cleanup(mgr.DetachAll)

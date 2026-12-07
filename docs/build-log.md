@@ -30177,3 +30177,23 @@ Four things reported from a real panel the day after 1.60.
   follows every frame while a `.vp-fold` is moving. temp-check measures the
   closed list's height (Playwright calls a clipped row visible), the pill's
   offset, inert and the reload, and each went red with its guard removed.
+
+### Two flakes that failed the 1.60.1 release build
+
+- `internal/ws`: the race detector caught `TestALoadTimingIsLogged…` writing
+  the package-level `debugTiming` while a connection left over from the test
+  before read it on its own goroutine. It is an `atomic.Bool` now.
+- `internal/httpapi`: "unlinkat …: directory not empty" again, on a test that
+  had passed. A probe that listed the test server's directory before and
+  after a 300ms wait at teardown caught `vibepanel.db` growing and `-wal`
+  and `-shm` disappearing *after* `db.Close()`, in two tests of one full
+  run: `sql.DB.Close` does not wait for connections in use, and the
+  checkpoint on the last one's release raced `t.TempDir`'s removal. The
+  harness now waits (bounded) for `InUse` to reach zero before closing; two
+  more full runs with the probe saw no late write.
+- Not fixed: on this machine a full `go test ./internal/httpapi` fails the
+  same four or five tests every run (a restore keeping its account, an
+  unreadable listing, the chat bridge's keys, the question menu, Claude
+  Code's reports) and each passes alone. A guess that the login shell was
+  still the foreground at the first poll was tested by slowing the start on
+  purpose, and the old test passed anyway, so that change was not kept.
