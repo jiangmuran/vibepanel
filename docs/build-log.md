@@ -30124,3 +30124,20 @@ One thing the first mutation run got wrong is worth keeping. A mutant that
 leaves a variable unused fails `tsc`, so the check never ran, and the
 script read "no FAIL lines" as *survived*. The script now reports **did not
 run** when the check printed no summary.
+
+### What verify found before 1.60
+
+- pages-check expected the share gate's default icon to be the old blue
+  square. The icon was redrawn with the two themes, and the check went on
+  looking for `#0A84FF`. It now looks for the new icon's mint and coral.
+- plugins-check ended with `plugins-check: ok`, not the `=== plugins check:`
+  line that `verify.sh` reads, so verify reported it as a check that did not
+  run, every time it passed. It now prints the same summary as the others.
+- tls-check imports playwright from the repository root, and found it only
+  because a `node_modules` once sat in the home directory. That is still so;
+  the run used a temporary `node_modules -> web/node_modules` link at the
+  root, as the note in `checks-in-a-tmp-worktree` says.
+- Three `internal/httpapi` tests (a restore keeping its account, an
+  unreadable listing, the chat bridge's keys) failed under verify's load and
+  passed alone, 15 runs each at v1.51.0 and at this commit. They are about
+  restore and the chat bridge, which this release does not touch.

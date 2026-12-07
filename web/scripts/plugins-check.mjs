@@ -718,8 +718,7 @@ try {
 
 console.log(`\nshots: ${SHOTS}`)
 const fails = findings.filter((f) => f.sev === 'fail')
-if (fails.length) {
-  console.log(`\n${fails.length} failure(s)`)
-  process.exit(1)
-}
-console.log('\nplugins-check: ok')
+// The line every check ends with: verify reads it, and without it reported
+// this check as one that did not run, every time it passed.
+console.log(`\n=== plugins check: ${fails.length} FAIL ===`)
+if (fails.length) process.exit(1)

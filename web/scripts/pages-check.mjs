@@ -927,7 +927,10 @@ window.__probe = (async () => {
       gateVisible &&
       leakedHeadline === 0 &&
       !gateTitle.includes('Secret Report') &&
-      gateIcon?.includes('%230A84FF') &&
+      // The panel's own icon (web/public/icon.svg): its mint bar and coral
+      // triangle. It was a blue square until the icon was redrawn.
+      gateIcon?.includes('%235fd08f') &&
+      gateIcon?.includes('%23ff8a5b') &&
       !gateIcon?.includes('%230f4d92') &&
       gateErrors.length === 0
     ) {
