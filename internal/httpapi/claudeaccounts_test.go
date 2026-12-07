@@ -229,6 +229,12 @@ func TestARestoreKeepsTheAccountTheSessionStartedWith(t *testing.T) {
 	if err := srv.DB.DeleteClaudeAccount(ctx, work.ID); err != nil {
 		t.Fatal(err)
 	}
+	// The copy the first restore wrote is there whether or not its pane got
+	// to delete it: that is a race with the reboot above, and on a fast
+	// machine the pane wins and nothing below would be tested.
+	if _, err := srv.writeRestoreFile(sess.ID, []byte("left by a pane that never ran")); err != nil {
+		t.Fatal(err)
+	}
 	err = srv.restoreSession(ctx, getSession(t, srv, sess.ID))
 	if !errors.Is(err, errClaudeAccountGone) {
 		t.Fatalf("restoring under a removed account: %v, want a refusal", err)

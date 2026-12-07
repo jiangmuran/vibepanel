@@ -622,3 +622,29 @@ func TestATabCompletionBellDoesNotUndoAManualOverride(t *testing.T) {
 		t.Errorf("state = %q from %q, want %q from %q", st, src, StateWaiting, SourceManual)
 	}
 }
+
+// The poll that lands between tmux's fork and its exec reads "tmux". For a
+// session launched as a program that is not a shell having finished; it is a
+// program not yet started. See PaneNotStarted for why the login shell's own
+// moment is not included.
+func TestAPaneThatHasNotStartedIsNotAtAShell(t *testing.T) {
+	for _, c := range []struct {
+		launch  []string
+		current string
+		want    bool
+	}{
+		{[]string{"sleep", "600"}, "tmux", true},
+		{[]string{"/usr/local/bin/htop"}, "tmux", true},
+		// Nothing launched: the pane becomes a shell, so "tmux" is on its way there.
+		{nil, "tmux", false},
+		// Launched as tmux, the name is the program.
+		{[]string{"/usr/bin/tmux", "attach"}, "tmux", false},
+		// Started: whatever it reads now is evidence.
+		{[]string{"sleep", "600"}, "sleep", false},
+		{[]string{"nix", "develop"}, "bash", false},
+	} {
+		if got := PaneNotStarted(c.launch, c.current); got != c.want {
+			t.Errorf("PaneNotStarted(%q, %q) = %v, want %v", c.launch, c.current, got, c.want)
+		}
+	}
+}

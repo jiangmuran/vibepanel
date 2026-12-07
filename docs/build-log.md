@@ -30235,6 +30235,25 @@ fork and its exec of `sleep`, when `pane_current_command` is `tmux`, and
 runners are fast enough to miss that window; this machine, running a panel
 with dozens of sessions, is not. It is a real if small fault and not only a
 test's: a session launched with an explicit non-agent command can read
-"done" (and fire a finished webhook) for one tick. Not changed here, because
-what `tmux` as the foreground command should mean is a decision for the
-detector, not for a README commit.
+"done" (and fire a finished webhook) for one tick.
+
+Fixed in the next commit. `session.PaneNotStarted`: "tmux" in the foreground
+of a session launched as something else is a pane that has not exec'd yet,
+not one back at a prompt (the launch is `sh -lc 'exec …'` under
+remain-on-exit, so a launched program never returns to a shell; it dies).
+Only "tmux": the login shell's own moment before its exec reads "bash", and
+so does a real subshell a launched `nix develop` leaves in the foreground, and
+the name cannot tell those apart. The poller's question is
+`paneIsAtAShell`, testable without a pane.
+
+The fifth, `TestARestoreKeepsTheAccountTheSessionStartedWith`, was a
+different race with a real fault behind it. The first restore writes a copy
+of the terminal for its pane to print and delete; the test's simulated reboot
+killed the pane while its login shell was still starting, so the copy
+stayed, and the later refused restore (account removed) left it there. On a
+machine that goes down at that moment the same thing happens, and a session
+whose account is gone is never restored again to clean it up. A refusal for
+that reason now removes it, and the test plants the copy itself rather than
+depending on losing the race. Three mutants (the removal, the rule, the
+poller's use of it) each went red. With both, `go test ./internal/httpapi`
+passed whole on this machine for the first time.

@@ -328,6 +328,17 @@ func (s *Server) restoreSession(ctx context.Context, rec store.Session) error {
 	// further down would leave behind.
 	accountEnv, err := s.claudeAccountEnv(ctx, rec.ClaudeAccountID)
 	if err != nil {
+		// And a copy an earlier restore wrote goes too. The pane deletes it
+		// once it has printed it, but a machine that goes down first leaves
+		// it -- a verbatim terminal, 0600 -- and under a removed account this
+		// session will never be restored to overwrite and delete it. Found by
+		// a test on a loaded machine, where the login shell was still starting
+		// when the test's simulated reboot killed it.
+		if errors.Is(err, errClaudeAccountGone) && isPlainID(rec.ID) {
+			if rerr := os.Remove(filepath.Join(s.Cfg.RestoreDir(), rec.ID+".scrollback")); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+				s.Log.Warn("restore: remove the earlier copy", "session", rec.ID, "err", rerr)
+			}
+		}
 		return err
 	}
 

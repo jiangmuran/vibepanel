@@ -779,3 +779,26 @@ func TestAStuckTmuxDoesNotHoldThePollForever(t *testing.T) {
 		t.Fatal("the tick was still waiting on tmux five seconds later")
 	}
 }
+
+// The question the state machine asks of a pane, on the three readings that
+// are a shell's name without being a shell at a prompt. The first one failed
+// TestAnUnreadableListingDoesNotEndEverySession on a loaded machine every run:
+// its first poll landed before tmux exec'd `sleep`, saw "tmux", and called the
+// session done before the listing it was testing had gone bad.
+func TestAShellsNameIsNotAlwaysAShell(t *testing.T) {
+	for _, c := range []struct {
+		launch  []string
+		current string
+		want    bool
+	}{
+		{nil, "bash", true},
+		{nil, "tmux", true},
+		{[]string{"sleep", "600"}, "tmux", false},
+		{[]string{"claude"}, "bash", false},
+		{[]string{"sleep", "600"}, "sleep", false},
+	} {
+		if got := paneIsAtAShell(c.launch, c.current); got != c.want {
+			t.Errorf("paneIsAtAShell(%q, %q) = %v, want %v", c.launch, c.current, got, c.want)
+		}
+	}
+}

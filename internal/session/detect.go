@@ -740,6 +740,29 @@ func SessionRunsAnAgent(launch []string, current string) bool {
 	return false
 }
 
+// PaneNotStarted reports whether the pane has not yet become what it was
+// started as: the moment between tmux's fork and its exec, when
+// #{pane_current_command} reads "tmux" (internal/tmux's Info.Command says
+// about 200ms; on a loaded machine it is longer).
+//
+// IsShellCommand counts "tmux" as a shell, which is right for the name and
+// for a nested client in a shell session, and wrong here. A session launched
+// as `sleep 600` read as a shell for that one poll, and "a shell with nothing
+// else to go on" is done: a green check, a "finished" webhook, then working
+// again on the next tick. It never comes back to a shell later, either: the
+// launch is `sh -lc 'exec …'` under remain-on-exit, so when the program ends
+// the pane is dead, not at a prompt.
+//
+// Only "tmux", and only when the launch was something else. A session with no
+// launch command becomes a shell, so "tmux" there is on its way to the right
+// answer. The login shell's own moment before its exec ("bash" for up to a
+// second or two) is not covered: a launched program can also leave a real
+// subshell in the foreground (`nix develop`), and the name alone cannot tell
+// those two apart. Agents have that covered by SessionRunsAnAgent.
+func PaneNotStarted(launch []string, current string) bool {
+	return current == "tmux" && len(launch) > 0 && baseName(launch[0]) != "tmux"
+}
+
 // baseName is filepath.Base without importing path/filepath for one call in a
 // package that is otherwise about bytes on a wire.
 func baseName(p string) string {

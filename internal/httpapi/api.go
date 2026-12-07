@@ -2770,8 +2770,7 @@ func (s *Server) pollOnce(ctx context.Context) error {
 				// Measured at 1.5s against a two-second poll, so a tick lands
 				// inside it. The notice at stateIsGuessed already asked both
 				// questions; the path that decides the glyph asked one.
-				ShellOnly: session.IsShellCommand(info.Command) &&
-					!session.SessionRunsAnAgent(row.LaunchCommand, info.Command),
+				ShellOnly: paneIsAtAShell(row.LaunchCommand, info.Command),
 			}, now)
 			if st != row.State || src != row.StateSource {
 				// setSessionState rather than the store's: it is what records
@@ -2885,6 +2884,16 @@ func deriveTitle(info tmux.Info, ptyTitle, agentTitle string, isScratch bool) st
 		return ""
 	}
 	return info.Command
+}
+
+// paneIsAtAShell is the detector's "back at a prompt" question, which is
+// narrower than "is this command a shell": a pane that is still starting an
+// agent (SessionRunsAnAgent) or has not exec'd anything yet (PaneNotStarted)
+// shows a shell's name without being at one.
+func paneIsAtAShell(launch []string, current string) bool {
+	return session.IsShellCommand(current) &&
+		!session.SessionRunsAnAgent(launch, current) &&
+		!session.PaneNotStarted(launch, current)
 }
 
 // isShell defers to the session package rather than keeping a second list.
