@@ -111,6 +111,26 @@ describe('the bundle', () => {
     }
   })
 
+  it('keeps a deck\'s drawing and its reader in chunks of their own, and out of the viewer', () => {
+    // The slides view and the .pptx reader: fetched the first time a deck is
+    // opened, and never by anything else. The reader is the larger and is
+    // only needed while a deck is read, so it is its own chunk beside the view.
+    const view = chunk('SlidesView-')
+    const reader = chunk('load-')
+    expect(view, 'the slides view is not a separate chunk').not.toBeNull()
+    expect(reader, 'the deck reader is not a separate chunk').not.toBeNull()
+    expect(view!.bytes, view!.name).toBeLessThanOrEqual(36_000)
+    expect(reader!.bytes, reader!.name).toBeLessThanOrEqual(56_000)
+    // Strings only the reader carries: the inflation it asks the browser
+    // for, and the slide-show actions a link can name.
+    expect(reader!.text).toContain('deflate-raw')
+    expect(reader!.text).toContain('ppaction://hlinkshowjump')
+    for (const c of [main!, viewer!, view!]) expect(c.text, c.name).not.toContain('deflate-raw')
+    // No font is fetched for a slide: the chunk names no web font and no URL
+    // scheme the network would answer.
+    expect(view!.text).not.toMatch(/@font-face|https?:\/\/fonts\./)
+  })
+
   it('keeps the notebook and the font specimen in chunks of their own', () => {
     // 7b: each is small, and only a notebook or a font ever needs it.
     const nb = chunk('NotebookView-')

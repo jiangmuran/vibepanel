@@ -32,3 +32,25 @@ export const wrapPreference = () => read(WRAP_KEY)
 export const setWrapPreference = (on: boolean) => write(WRAP_KEY, on)
 export const lineNumbersPreference = () => read(NUMBERS_KEY)
 export const setLineNumbersPreference = (on: boolean) => write(NUMBERS_KEY, on)
+
+/**
+ * A deck's speaker notes under the slide. Off by default, the one switch here
+ * that is, because on a phone the notes take room the slide needs; stored
+ * only when on, for the same reason the two above are stored only when off.
+ */
+export const SLIDE_NOTES_KEY = 'vibepanel.viewer.slideNotes'
+export function slideNotesPreference(): boolean {
+  try {
+    return localStorage.getItem(SLIDE_NOTES_KEY) === 'on'
+  } catch {
+    return false
+  }
+}
+export function setSlideNotesPreference(on: boolean) {
+  try {
+    if (on) localStorage.setItem(SLIDE_NOTES_KEY, 'on')
+    else localStorage.removeItem(SLIDE_NOTES_KEY)
+  } catch {
+    /* not remembered; the switch still works for this viewer */
+  }
+}

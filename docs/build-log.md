@@ -29964,3 +29964,163 @@ triangle, the state shapes in the two themes' colours. The PWA icons and
 the share pages' favicon are drawn from it, and
 `TestTheShareFaviconIsThePanelsIcon` fails when the favicon and
 `web/public/icon.svg` stop being the same drawing.
+
+## Slides, drawn from the file and nothing else
+
+A `.pptx` used to open as a zip: its table of contents, `ppt/slides/slide1.xml`
+and the rest. It now opens as its slides (`docs/file-preview.md`, "Slides").
+
+The server's part is one function, `browse.IsPresentation`, which looks in the
+central directory the archive listing already reads for a
+`ppt/presentation.xml` entry. It does not open the entry. A `.docx` renamed
+`.pptx` is still an archive, and a deck renamed `.zip` is a deck. The
+browser then reads the file whole from the download route, the way pdf.js
+does, and draws it itself. No dependency was added. The zip reader is
+`DecompressionStream`, and the XML reader is about two hundred lines. Every
+dependency that draws PPTX in a browser either fetches what it does not
+have or pulls in a canvas library ten times the size.
+
+**No external resources** was the requirement, and it holds by
+construction, not by a filter:
+
+- A picture is read from the zip and drawn as a `blob:` URL.
+- A relationship with `TargetMode="External"` is never resolved to
+  anything fetchable. A linked picture is a box that says it is linked. A
+  hyperlink outside is a span with a title, not an `<a>`, so there is
+  nothing a click or a prefetch could follow.
+- Fonts are the deck's names followed by the system stack, never
+  `@font-face`.
+
+`preview-check` records every request the page makes while a deck is open
+and fails on one that is not the panel's. `bundle.test.ts` fails if the
+slides chunk names a font service.
+
+The bounds are the archive listing's, restated for a reader that inflates:
+
+- The cap is counted on the inflated bytes, because the directory's claimed
+  size is the attacker's number.
+- Entries, slides and XML depth have limits.
+- A `DOCTYPE` is skipped without expanding what it declares.
+- `zip.test.ts` makes a four-megabyte bomb that claims a hundred bytes and
+  watches it stop.
+
+Three things went wrong on the way:
+
+- **Present mode was a black screen.** The stage's size observer was
+  created when the viewer mounted, and the show's container did not exist
+  yet, so it measured nothing and never measured again. It is now a
+  component of its own that measures what it mounts.
+- **The active thumbnail's `font-weight` leaked into every slide drawn in
+  it.** A slide inherits from wherever it is placed, so `.vp-slide` now
+  resets weight, style and line height.
+- **The footer pushed the viewer's chunk past its 80 KB line.** It moved
+  into the slides chunk, the way the archive's and the database's footers
+  live in theirs.
+
+Checked against the fixture, which `make.py` writes part by part (eight
+slides: inheritance, numbering, shapes, pictures, a table, a chart, a hidden
+slide, vertical CJK text), and against fourteen real decks on this machine.
+Those decks are not committed. All fourteen parse, the largest (48 slides)
+in about 115 ms, and none made a request outside the panel.
+
+### What three audits of it found
+
+A security read, a rendering review against ECMA-376, and a person's hands
+on it at six sizes in both themes and languages.
+
+**Nothing could leave the panel.** Every place a string from the file reaches
+the DOM was traced, and none reaches a URL. **Freezing the tab was another
+matter.** The reader runs on the main thread, so a hang there freezes the
+whole panel, terminals included. Each of these was measured with a deck of a
+few kilobytes:
+
+- **One slide listed three thousand times** was read three thousand times.
+  Slide parts are now read once each.
+- **A master of four thousand shapes under every slide** was read again for
+  every slide. A master's and a layout's art is now read once per colour
+  map, shared between slides, and counted once.
+- **Budgets were per part, never per deck.** There is now a total for
+  inflated XML (256 MB) and one for elements across the deck (60,000).
+  What goes past either is counted in the "not drawn" footer.
+- **The attribute regex was quadratic.** On a run of name characters with
+  no `=`, it was 1.5 s at 80,000 characters. A scanner now reads attributes
+  left to right.
+- **The DOCTYPE skip searched for `[` to the end of the file.** It did so
+  for every DOCTYPE, so 120,000 of them took 850 ms. It now searches only up
+  to the declaration's `>`.
+- **A table row recounted its cells for every cell:** 3.3 s at 16,000.
+- **A chart value of 1.7e308** made `niceScale`'s maximum Infinity. The
+  tick loop never ended. The scale is now checked for a finite span, and
+  the ticks are capped at a dozen.
+- **`startAt` near 2^53 wrote that many Roman numerals.** Past 3999 the
+  number is now written in Arabic.
+- **A slide size of 0 or 1 EMU** made every scale infinite. The size is now
+  clamped to PowerPoint's own range.
+- **Charts had no cap on their series.** It is now 64.
+
+`hostile.test.ts` holds one deck for each of these. Every case asserts a
+time or a count, so a guard that is removed fails the test, not the machine.
+
+That last point was learnt the hard way. The first version of the loader's
+cap test streamed a megabyte at a time without end. With the cap mutated
+away, that stream ate tens of gigabytes in the five seconds before the
+timeout, on the machine that also runs the panel. The stream now ends 16 MB
+past the cap. Every mutation runs in a `systemd-run --scope` with
+`MemoryMax=4G`. A mutant that goes red counts only if an assertion failed,
+not because the scope killed it.
+
+The rendering review found ten bugs; all are fixed, each with a test in
+`rules.test.ts`:
+
+- **Table header text was black on the accent.** The table style's text
+  colour was a last resort, but the master's `otherStyle` always supplies
+  `tx1`. That colour now sits where a shape's `fontRef` does: above the
+  masters, below the cell's own lists.
+- **A table with no style id was drawn in the deck's `def` style.** `def`
+  is the style for the next table inserted, not for this one.
+- **Find marks were cut into master text.** Master and layout paragraphs
+  counted their keys from 0, the same as the slide's. They now take
+  negative keys.
+- **Titles had spaces inside words.** Runs were joined with a space.
+- **Notes lost their line breaks.**
+- **A flipped group mirrored its text.** Outlines and pictures still
+  mirror; text now reads the right way round.
+- **Links did not use the theme's `hlink` colour.** They do now, and the
+  bullet in front keeps the text's colour.
+- **Wingdings and Symbol bullets were drawn as `§` and `Ø`.** They are now
+  mapped to the shapes they stand for.
+- **Charts drew several things wrong:**
+  - a bar chart's first category was at the top;
+  - an axis set to `maxMin` was ignored;
+  - `c:order` was ignored;
+  - a bar-and-line combination drew its line as bars;
+  - scatters were spaced by index, not by their x values;
+  - radars were drawn as lines.
+
+The hands-on run found four problems:
+
+- **The focus started on the breadcrumb in every viewer, not just this
+  one.** The body's layout effect focuses the box, and the body sits inside
+  the box. A child's layout effect runs before its ancestor's ref is
+  attached, so on the first open there was no box yet, and
+  `useDialogFocus` then picked the first button. `preview-check` asserted
+  only that the focus was *inside* the viewer, which the breadcrumb is.
+  It now asserts the element.
+- **The show did not say when it had ended.**
+- **On a phone on its side, the rail took a quarter of the width** from a
+  slide 140 px high.
+- **Notes and Present had no label on a phone.**
+
+Two smaller focus losses turned up while checking:
+
+- Following a link on a slide unmounts the link, and the focus fell to
+  `<body>`.
+- Ending the show did the same.
+
+The arrow keys then did nothing in either case. `preview-check` presses an
+arrow after each.
+
+One thing the first mutation run got wrong is worth keeping. A mutant that
+leaves a variable unused fails `tsc`, so the check never ran, and the
+script read "no FAIL lines" as *survived*. The script now reports **did not
+run** when the check printed no summary.

@@ -37,6 +37,7 @@ export type ViewerAction =
   | 'stopEditing'
   | 'prevTable'
   | 'nextTable'
+  | 'present'
 
 export interface KeyLike {
   key: string
@@ -75,6 +76,12 @@ export interface KeyContext {
    * line, and Shift with them extends a selection everywhere.
    */
   tables?: boolean
+  /**
+   * The file on screen is a deck, one slide at a time. Then the arrows, the
+   * space bar, Home and End turn slides as they do in every slide viewer,
+   * and `p` presents: nothing on a slide scrolls sideways or takes typing.
+   */
+  slides?: boolean
 }
 
 /**
@@ -120,6 +127,24 @@ export function viewerAction(e: KeyLike, ctx: KeyContext): ViewerAction | null {
         return 'firstPage'
       case 'G':
         return 'lastPage'
+    }
+  }
+  if (ctx.slides) {
+    switch (e.key) {
+      case 'ArrowLeft':
+      case 'ArrowUp':
+        return e.shiftKey ? null : 'prevPage'
+      case 'ArrowRight':
+      case 'ArrowDown':
+        return e.shiftKey ? null : 'nextPage'
+      case ' ':
+        return e.shiftKey ? 'prevPage' : 'nextPage'
+      case 'Home':
+        return 'firstPage'
+      case 'End':
+        return 'lastPage'
+      case 'p':
+        return 'present'
     }
   }
   if (ctx.tables && !e.shiftKey) {

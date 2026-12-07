@@ -528,6 +528,278 @@ def binary():
     put('bin/zlib.dat', zlib.compress(b'x' * 10000))
 
 
+# ── slides ────────────────────────────────────────────────────────────────
+# A deck written part by part, so every thing the viewer draws is in it on
+# purpose and named: placeholders that inherit their place from the layout,
+# theme colours with modifiers, levels and numbering, shapes, a group, a
+# cropped picture and a round one, a picture in a format no browser draws, a
+# linked one, a table in the default style with a merge, a chart from its
+# cached numbers, a hidden slide, vertical Chinese, notes, and both kinds of
+# link. Each slide's words are distinct, so preview-check can find them.
+
+NS = ('xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+      'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"')
+RT = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+
+
+def rels(items):
+    body = ''.join(
+        f'<Relationship Id="{i}" Type="{RT}/{t}" Target="{tg}"{" TargetMode=\"External\"" if ext else ""}/>'
+        for i, t, tg, ext in items)
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + body + '</Relationships>')
+
+
+def xfrm(x, y, w, h, extra=''):
+    e = 12700  # points to EMU
+    return f'<a:xfrm{extra}><a:off x="{x*e}" y="{y*e}"/><a:ext cx="{w*e}" cy="{h*e}"/></a:xfrm>'
+
+
+def sp(id_, name, x=None, y=None, w=None, h=None, ph=None, geom='rect', fill='', ln='', body='', av='', rot=''):
+    nvpr = f'<p:nvPr><p:ph {ph}/></p:nvPr>' if ph else '<p:nvPr/>'
+    pos = xfrm(x, y, w, h, rot) if x is not None else ''
+    geo = '' if ph and x is None else f'<a:prstGeom prst="{geom}"><a:avLst>{av}</a:avLst></a:prstGeom>'
+    tx = f'<p:txBody><a:bodyPr/><a:lstStyle/>{body}</p:txBody>' if body else ''
+    return (f'<p:sp><p:nvSpPr><p:cNvPr id="{id_}" name="{name}"/><p:cNvSpPr/>{nvpr}</p:nvSpPr>'
+            f'<p:spPr>{pos}{geo}{fill}{ln}</p:spPr>{tx}</p:sp>')
+
+
+def para(*runs, ppr=''):
+    return f'<a:p>{ppr}' + ''.join(runs) + '</a:p>'
+
+
+def run(t, rpr='<a:rPr lang="en-US"/>'):
+    return f'<a:r>{rpr}<a:t>{t}</a:t></a:r>'
+
+
+def slide_xml(tree, extra_attrs='', bg=''):
+    return (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld {NS}{extra_attrs}><p:cSld>{bg}<p:spTree>'
+            '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
+            f'{tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>')
+
+
+def slides():
+    theme = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><a:theme {NS} name="Fixture"><a:themeElements>'
+             '<a:clrScheme name="Fixture"><a:dk1><a:sysClr val="windowText" lastClr="1B1B18"/></a:dk1>'
+             '<a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="12694B"/></a:dk2>'
+             '<a:lt2><a:srgbClr val="EFEEE8"/></a:lt2><a:accent1><a:srgbClr val="12694B"/></a:accent1>'
+             '<a:accent2><a:srgbClr val="FF8A5B"/></a:accent2><a:accent3><a:srgbClr val="3E7CB1"/></a:accent3>'
+             '<a:accent4><a:srgbClr val="E0B53A"/></a:accent4><a:accent5><a:srgbClr val="8C5E3C"/></a:accent5>'
+             '<a:accent6><a:srgbClr val="5B8C5A"/></a:accent6><a:hlink><a:srgbClr val="0563C1"/></a:hlink>'
+             '<a:folHlink><a:srgbClr val="954F72"/></a:folHlink></a:clrScheme>'
+             '<a:fontScheme name="Fixture"><a:majorFont><a:latin typeface="Georgia"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont>'
+             '<a:minorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme>'
+             '<a:fmtScheme name="Fixture"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
+             '<a:solidFill><a:schemeClr val="phClr"><a:tint val="50000"/></a:schemeClr></a:solidFill>'
+             '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst>'
+             '<a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>'
+             '<a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>'
+             '<a:ln w="28575"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst>'
+             '<a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle>'
+             '<a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst>'
+             '<a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
+             '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>')
+    lvl = lambda n, sz, mar, extra='': (f'<a:lvl{n}pPr marL="{mar}" indent="-228600">{extra}<a:defRPr sz="{sz}">'
+                                        f'<a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl{n}pPr>')
+    master = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sldMaster {NS}><p:cSld>'
+              '<p:bg><p:bgPr><a:gradFill><a:gsLst><a:gs pos="0"><a:schemeClr val="bg1"/></a:gs>'
+              '<a:gs pos="100000"><a:schemeClr val="bg2"/></a:gs></a:gsLst><a:lin ang="5400000"/></a:gradFill></p:bgPr></p:bg><p:spTree>'
+              '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
+              + sp(2, 'Title', 40, 30, 640, 70, ph='type="title"')
+              + sp(3, 'Body', 40, 120, 640, 360, ph='type="body" idx="1"')
+              # A band along the bottom of every slide: the master's own art.
+              + sp(4, 'Band', 0, 528, 720, 12, fill='<a:solidFill><a:schemeClr val="accent1"/></a:solidFill>')
+              + '</p:spTree></p:cSld>'
+              '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" '
+              'accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>'
+              '<p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/><p:sldLayoutId id="2147483650" r:id="rId2"/></p:sldLayoutIdLst>'
+              '<p:txStyles><p:titleStyle><a:lvl1pPr algn="l"><a:defRPr sz="3600" b="1"><a:solidFill><a:schemeClr val="tx2"/></a:solidFill>'
+              '<a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle><p:bodyStyle>'
+              + lvl(1, 2400, 228600, '<a:buFont typeface="Arial"/><a:buChar char="&#8226;"/>')
+              + lvl(2, 2000, 685800, '<a:buFont typeface="Arial"/><a:buChar char="&#8211;"/>')
+              + lvl(3, 1800, 1143000, '<a:buFont typeface="Arial"/><a:buChar char="&#8226;"/>')
+              + '</p:bodyStyle><p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>')
+    layout = lambda name, tree: (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sldLayout {NS}><p:cSld name="{name}"><p:spTree>'
+                                 '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
+                                 + tree + '</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>')
+    title_layout = layout('Title Slide',
+                          sp(2, 'Title', 60, 170, 600, 90, ph='type="ctrTitle"')
+                          + sp(3, 'Subtitle', 60, 270, 600, 50, ph='type="subTitle" idx="1"'))
+    content_layout = layout('Title and Content', sp(2, 'Title', 40, 30, 640, 70, ph='type="title"')
+                            + sp(3, 'Content', 40, 120, 640, 380, ph='idx="1"'))
+
+    notes = lambda text: (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:notes {NS}><p:cSld><p:spTree>'
+                          '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
+                          + sp(2, 'Notes', 0, 0, 500, 300, ph='type="body" idx="1"', body=para(run(text)))
+                          + '</p:spTree></p:cSld></p:notes>')
+
+    S = []
+    # 1. The title slide: both placeholders take their places from the layout.
+    S.append((slide_xml(sp(2, 'Title', ph='type="ctrTitle"', body=para(run('Quarterly fixture deck')))
+                        + sp(3, 'Subtitle', ph='type="subTitle" idx="1"', body=para(run('Drawn from the file, nothing fetched')))),
+              [('rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml', False),
+               ('rId2', 'notesSlide', '../notesSlides/notesSlide1.xml', False)],
+              notes('Speaker notes say welcome to the fixture.')))
+    # 2. Levels, numbering, run styles, and both kinds of link.
+    bullets = ''.join([
+        para(run('First level point')),
+        para(run('Second level, '), run('bold', '<a:rPr lang="en-US" b="1"/>'), run(' and '),
+             run('accent italic', '<a:rPr lang="en-US" i="1"><a:solidFill><a:schemeClr val="accent2"><a:lumMod val="75000"/></a:schemeClr></a:solidFill></a:rPr>'),
+             ppr='<a:pPr lvl="1"/>'),
+        para(run('Numbered one'), ppr='<a:pPr marL="342900" indent="-342900"><a:buAutoNum type="arabicPeriod"/></a:pPr>'),
+        para(run('Numbered two'), ppr='<a:pPr marL="342900" indent="-342900"><a:buAutoNum type="arabicPeriod"/></a:pPr>'),
+        para(run('A link outside', '<a:rPr lang="en-US"><a:hlinkClick r:id="rId3"/></a:rPr>'),
+             run(' and '), run('a jump to the table', '<a:rPr lang="en-US"><a:hlinkClick r:id="rId4" action="ppaction://hlinksldjump"/></a:rPr>')),
+    ])
+    S.append((slide_xml(sp(2, 'Title', ph='type="title"', body=para(run('Levels and numbering')))
+                        + sp(3, 'Content', ph='idx="1"', body=bullets)),
+              [('rId1', 'slideLayout', '../slideLayouts/slideLayout2.xml', False),
+               ('rId2', 'notesSlide', '../notesSlides/notesSlide2.xml', False),
+               ('rId3', 'hyperlink', 'https://example.com/never-fetched', True),
+               ('rId4', 'slide', 'slide5.xml', False)],
+              notes('Second slide notes mention the numbering.')))
+    # 3. Shapes: geometry, gradient, shadow, arrow, a group, rotation.
+    grad = ('<a:gradFill><a:gsLst><a:gs pos="0"><a:schemeClr val="accent1"/></a:gs>'
+            '<a:gs pos="100000"><a:schemeClr val="accent3"/></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>')
+    shadow = '<a:effectLst><a:outerShdw blurRad="76200" dist="38100" dir="2700000"><a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr></a:outerShdw></a:effectLst>'
+    centre = lambda t, c='FFFFFF': para(run(t, f'<a:rPr lang="en-US" sz="1600" b="1"><a:solidFill><a:srgbClr val="{c}"/></a:solidFill></a:rPr>'), ppr='<a:pPr algn="ctr"/>')
+    group = ('<p:grpSp><p:nvGrpSpPr><p:cNvPr id="20" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr>'
+             '<a:xfrm><a:off x="6096000" y="4064000"/><a:ext cx="2540000" cy="1016000"/><a:chOff x="0" y="0"/><a:chExt cx="5080000" cy="2032000"/></a:xfrm></p:grpSpPr>'
+             + sp(21, 'Group left', 0, 0, 180, 160, geom='ellipse', fill='<a:solidFill><a:schemeClr val="accent4"/></a:solidFill>')
+             + sp(22, 'Group right', 220, 0, 180, 160, geom='diamond', fill='<a:solidFill><a:schemeClr val="accent5"/></a:solidFill>')
+             + '</p:grpSp>')
+    S.append((slide_xml(sp(2, 'Title', ph='type="title"', body=para(run('Shapes on a slide')))
+                        + sp(4, 'Rounded', 40, 120, 200, 110, geom='roundRect', fill=grad, body=centre('Gradient box'))
+                        + sp(5, 'Ellipse', 270, 120, 150, 110, geom='ellipse',
+                             fill='<a:solidFill><a:schemeClr val="accent2"/></a:solidFill>' + shadow, body=centre('Oval', '1B1B18'))
+                        + sp(6, 'Arrow', 450, 140, 200, 70, geom='rightArrow', fill='<a:solidFill><a:schemeClr val="accent3"/></a:solidFill>')
+                        + sp(7, 'Star', 60, 280, 120, 120, geom='star5', fill='<a:solidFill><a:srgbClr val="E0B53A"/></a:solidFill>',
+                             ln='<a:ln w="19050"><a:solidFill><a:srgbClr val="8C5E3C"/></a:solidFill></a:ln>')
+                        + sp(8, 'Connector', 220, 300, 200, 80, geom='line',
+                             ln='<a:ln w="28575"><a:solidFill><a:schemeClr val="tx2"/></a:solidFill><a:prstDash val="dash"/><a:tailEnd type="triangle"/></a:ln>')
+                        + sp(9, 'Tilted', 440, 250, 200, 50, rot=' rot="-600000"', fill='<a:noFill/>',
+                             ln='<a:ln w="12700"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:ln>', body=centre('Tilted label', '12694B'))
+                        + group),
+              [('rId1', 'slideLayout', '../slideLayouts/slideLayout2.xml', False)], None))
+    # 4. Pictures: cropped, round, a format browsers do not draw, a linked one.
+    pic = lambda id_, name, rid, x, y, w, h, extra='', geom='rect', link=False: (
+        f'<p:pic><p:nvPicPr><p:cNvPr id="{id_}" name="{name}" descr="{name}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>'
+        f'<p:blipFill><a:blip r:{"link" if link else "embed"}="{rid}"/>{extra}<a:stretch><a:fillRect/></a:stretch></p:blipFill>'
+        f'<p:spPr>{xfrm(x, y, w, h)}<a:prstGeom prst="{geom}"><a:avLst/></a:prstGeom></p:spPr></p:pic>')
+    S.append((slide_xml(sp(2, 'Title', ph='type="title"', body=para(run('Pictures from the file')))
+                        + pic(10, 'Cropped photo', 'rId2', 40, 130, 260, 180, '<a:srcRect l="10000" t="10000" r="10000" b="10000"/>')
+                        + pic(11, 'Round photo', 'rId2', 330, 130, 180, 180, geom='ellipse')
+                        + pic(12, 'Vector drawing', 'rId3', 540, 130, 140, 100)
+                        + pic(13, 'Linked picture', 'rId4', 540, 250, 140, 100, link=True)),
+              [('rId1', 'slideLayout', '../slideLayouts/slideLayout2.xml', False),
+               ('rId2', 'image', '../media/image1.png', False),
+               ('rId3', 'image', '../media/image2.emf', False),
+               ('rId4', 'image', 'https://example.com/never-fetched.png', True)], None))
+    # 5. A table in the default style, with a merged header.
+    cell = lambda t, extra='': f'<a:tc{extra}><a:txBody><a:bodyPr/><a:lstStyle/>{para(run(t))}</a:txBody><a:tcPr/></a:tc>'
+    merged = '<a:tc hMerge="1"><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></a:txBody><a:tcPr/></a:tc>'
+    rows = (f'<a:tr h="508000">{cell("Region")}{cell("Quarter totals", " gridSpan=\"2\"")}{merged}</a:tr>'
+            + ''.join(f'<a:tr h="406400">{cell(r)}{cell(a)}{cell(b)}</a:tr>' for r, a, b in
+                      [('North', '120', '135'), ('South', '98', '110'), ('East', '143', '150')]))
+    table = ('<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="30" name="Table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>'
+             f'<p:xfrm><a:off x="508000" y="1651000"/><a:ext cx="7620000" cy="2133600"/></p:xfrm><a:graphic>'
+             '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>'
+             '<a:tblPr firstRow="1" bandRow="1"><a:tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}</a:tableStyleId></a:tblPr>'
+             '<a:tblGrid><a:gridCol w="2540000"/><a:gridCol w="2540000"/><a:gridCol w="2540000"/></a:tblGrid>'
+             + rows + '</a:tbl></a:graphicData></a:graphic></p:graphicFrame>')
+    S.append((slide_xml(sp(2, 'Title', ph='type="title"', body=para(run('A table of regions'))) + table),
+              [('rId1', 'slideLayout', '../slideLayouts/slideLayout2.xml', False)], None))
+    # 6. A chart, from the numbers cached with it.
+    chart_frame = ('<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="40" name="Chart"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>'
+                   '<p:xfrm><a:off x="508000" y="1524000"/><a:ext cx="8128000" cy="4826000"/></p:xfrm><a:graphic>'
+                   '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+                   '<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId2"/></a:graphicData></a:graphic></p:graphicFrame>')
+    S.append((slide_xml(sp(2, 'Title', ph='type="title"', body=para(run('Revenue by quarter'))) + chart_frame),
+              [('rId1', 'slideLayout', '../slideLayouts/slideLayout2.xml', False),
+               ('rId2', 'chart', '../charts/chart1.xml', False)], None))
+    # 7. Hidden: in the file and in the rail, skipped when presenting.
+    S.append((slide_xml(sp(2, 'Title', ph='type="title"', body=para(run('A hidden slide')))
+                        + sp(3, 'Content', ph='idx="1"', body=para(run('Only for the appendix'))), ' show="0"'),
+              [('rId1', 'slideLayout', '../slideLayouts/slideLayout2.xml', False)], None))
+    # 8. Chinese, across and down.
+    vert = ('<p:sp><p:nvSpPr><p:cNvPr id="50" name="Vertical"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>'
+            + xfrm(560, 120, 80, 380) + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>'
+            '<p:txBody><a:bodyPr vert="eaVert"/><a:lstStyle/>' + para(run('竖排的中文标题', '<a:rPr lang="zh-CN" sz="2800"/>')) + '</p:txBody></p:sp>')
+    S.append((slide_xml(sp(2, 'Title', ph='type="title"', body=para(run('中文幻灯片', '<a:rPr lang="zh-CN"/>')))
+                        + sp(3, 'Content', 40, 120, 480, 380, ph='idx="1"',
+                             body=para(run('第一点：从文件里画出来', '<a:rPr lang="zh-CN"/>')) + para(run('第二点：不加载外部资源', '<a:rPr lang="zh-CN"/>')))
+                        + vert),
+              [('rId1', 'slideLayout', '../slideLayouts/slideLayout2.xml', False)], None))
+
+    cats = ['Q1', 'Q2', 'Q3', 'Q4']
+    ser = lambda i, name, vals, color: (
+        f'<c:ser><c:idx val="{i}"/><c:order val="{i}"/><c:tx><c:strRef><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>{name}</c:v></c:pt></c:strCache></c:strRef></c:tx>'
+        f'<c:spPr><a:solidFill><a:schemeClr val="{color}"/></a:solidFill></c:spPr>'
+        '<c:cat><c:strRef><c:strCache><c:ptCount val="4"/>' + ''.join(f'<c:pt idx="{k}"><c:v>{c}</c:v></c:pt>' for k, c in enumerate(cats)) + '</c:strCache></c:strRef></c:cat>'
+        '<c:val><c:numRef><c:numCache><c:ptCount val="4"/>' + ''.join(f'<c:pt idx="{k}"><c:v>{v}</c:v></c:pt>' for k, v in enumerate(vals)) + '</c:numCache></c:numRef></c:val></c:ser>')
+    chart = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+             'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:autoTitleDeleted val="1"/><c:plotArea>'
+             '<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>'
+             + ser(0, 'Product', [120, 135, 150, 170], 'accent1') + ser(1, 'Services', [80, 95, 90, 110], 'accent2')
+             + '</c:barChart></c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>')
+
+    n = len(S)
+    pres = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:presentation {NS}>'
+            '<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>'
+            + ''.join(f'<p:sldId id="{256 + i}" r:id="rId{10 + i}"/>' for i in range(n))
+            + '</p:sldIdLst><p:sldSz cx="9144000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>')
+    pres_rels = rels([('rId1', 'slideMaster', 'slideMasters/slideMaster1.xml', False),
+                      ('rId2', 'theme', 'theme/theme1.xml', False)]
+                     + [(f'rId{10 + i}', 'slide', f'slides/slide{i + 1}.xml', False) for i in range(n)])
+    png = io.BytesIO()
+    img = Image.new('RGB', (320, 220), (18, 105, 75))
+    d = ImageDraw.Draw(img)
+    for k in range(0, 320, 40):
+        d.rectangle([k, 0, k + 19, 220], fill=(255, 138, 91))
+    d.ellipse([110, 60, 210, 160], fill=(255, 255, 255))
+    img.save(png, 'PNG')
+    ct = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+          '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+          '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
+          '<Default Extension="emf" ContentType="image/x-emf"/>'
+          '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/></Types>')
+    parts = {
+        '[Content_Types].xml': ct,
+        '_rels/.rels': rels([('rId1', 'officeDocument', 'ppt/presentation.xml', False)]),
+        'ppt/presentation.xml': pres,
+        'ppt/_rels/presentation.xml.rels': pres_rels,
+        'ppt/theme/theme1.xml': theme,
+        'ppt/slideMasters/slideMaster1.xml': master,
+        'ppt/slideMasters/_rels/slideMaster1.xml.rels': rels([('rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml', False),
+                                                             ('rId2', 'slideLayout', '../slideLayouts/slideLayout2.xml', False),
+                                                             ('rId3', 'theme', '../theme/theme1.xml', False)]),
+        'ppt/slideLayouts/slideLayout1.xml': title_layout,
+        'ppt/slideLayouts/slideLayout2.xml': content_layout,
+        'ppt/slideLayouts/_rels/slideLayout1.xml.rels': rels([('rId1', 'slideMaster', '../slideMasters/slideMaster1.xml', False)]),
+        'ppt/slideLayouts/_rels/slideLayout2.xml.rels': rels([('rId1', 'slideMaster', '../slideMasters/slideMaster1.xml', False)]),
+        'ppt/charts/chart1.xml': chart,
+        'ppt/media/image1.png': png.getvalue(),
+        # The header of an EMF and nothing a browser can draw.
+        'ppt/media/image2.emf': b'\x01\x00\x00\x00' + bytes(80),
+    }
+    for i, (xml, rel, note) in enumerate(S):
+        parts[f'ppt/slides/slide{i + 1}.xml'] = xml
+        parts[f'ppt/slides/_rels/slide{i + 1}.xml.rels'] = rels(rel)
+        if note:
+            parts[f'ppt/notesSlides/notesSlide{i + 1}.xml'] = note
+    os.makedirs(os.path.join(OUT, 'slides'), exist_ok=True)
+    stamp = (2026, 12, 1, 0, 0, 0)
+    with zipfile.ZipFile(os.path.join(OUT, 'slides/deck.pptx'), 'w', zipfile.ZIP_DEFLATED) as z:
+        for name, body in parts.items():
+            z.writestr(zipfile.ZipInfo(name, stamp), body, zipfile.ZIP_DEFLATED)
+    # A presentation by its parts' names that is nothing inside: the viewer's
+    # "could not be read" or "no slides", never a blank stage.
+    with zipfile.ZipFile(os.path.join(OUT, 'slides/broken.pptx'), 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr(zipfile.ZipInfo('[Content_Types].xml', stamp), ct)
+        z.writestr(zipfile.ZipInfo('ppt/presentation.xml', stamp), '<p:presentation><p:sldIdLst><p:sldId r:id="rId9"/>')
+
+
 if __name__ == '__main__':
     if os.path.isdir(OUT):
         shutil.rmtree(OUT)
@@ -541,3 +813,4 @@ if __name__ == '__main__':
     archives()
     database()
     binary()
+    slides()

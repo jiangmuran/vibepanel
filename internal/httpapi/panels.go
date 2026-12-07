@@ -416,15 +416,22 @@ func servePreview(w http.ResponseWriter, r *http.Request, abs string, f *os.File
 	name := filepath.Base(abs)
 
 	if kind, mime := browse.SniffMedia(head, info.Size()); kind != browse.KindBinary {
+		// A zip that is a presentation is drawn rather than listed. Asked
+		// only of a zip, so nothing else pays for reading a directory.
+		if kind == browse.KindArchive && browse.IsPresentation(f, info.Size(), head) {
+			kind = browse.KindSlides
+		}
 		// The viewer asks with meta=1 and streams a medium from the inline
 		// route, so here it wants the kind and nothing else -- and no cap,
 		// because nothing is read. Video and audio are answered the same way
 		// either way: a tab that predates them treats an unknown kind as one
 		// it cannot draw, and has no use for the bytes.
 		// An archive and a database likewise: the viewer reads them from
-		// their listing routes, and their bytes are nothing to draw.
+		// their listing routes, and their bytes are nothing to draw. A deck
+		// is read whole from the download route by the viewer, which draws
+		// it in the browser.
 		if r.URL.Query().Get("meta") == "1" || kind == browse.KindVideo || kind == browse.KindAudio ||
-			kind == browse.KindArchive || kind == browse.KindSQLite {
+			kind == browse.KindArchive || kind == browse.KindSQLite || kind == browse.KindSlides {
 			setAttachmentHeaders(w, name)
 			w.Header().Set("X-Preview-Kind", string(kind))
 			w.Header().Set("X-Preview-Type", mime)

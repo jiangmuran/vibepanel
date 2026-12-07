@@ -144,3 +144,43 @@ func TestTheListingRoutes(t *testing.T) {
 		t.Errorf("the project held %v and holds %v", names(before), names(after))
 	}
 }
+
+// A zip that is a presentation is answered as slides, with none of its
+// bytes: the viewer reads the file from the download route and draws it.
+// Any other zip is still an archive, listed.
+func TestADeckIsAnsweredAsSlides(t *testing.T) {
+	ts, _ := newTestServer(t)
+	root := t.TempDir()
+	mk := func(name string, parts ...string) {
+		t.Helper()
+		var b bytes.Buffer
+		z := zip.NewWriter(&b)
+		for _, p := range parts {
+			w, _ := z.Create(p)
+			_, _ = w.Write([]byte("<x/>"))
+		}
+		_ = z.Close()
+		if err := os.WriteFile(filepath.Join(root, name), b.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("deck.pptx", "[Content_Types].xml", "ppt/presentation.xml")
+	// The name says nothing either way: a deck called .zip is a deck, and a
+	// document called .pptx is a zip.
+	mk("deck.zip", "ppt/presentation.xml")
+	mk("letter.pptx", "word/document.xml")
+	project := postJSON[store.Project](t, ts, "/api/projects", `{"path":"`+root+`","name":"decks"}`)
+	for name, want := range map[string]string{"deck.pptx": "slides", "deck.zip": "slides", "letter.pptx": "archive"} {
+		for _, meta := range []string{"", "&meta=1"} {
+			res, err := ts.Client().Get(ts.URL + "/api/projects/" + project.ID + "/preview?path=" + url.QueryEscape(name) + meta)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			if res.Header.Get("X-Preview-Kind") != want || len(body) != 0 {
+				t.Errorf("%s%s: %q with %d bytes, want %s and none", name, meta, res.Header.Get("X-Preview-Kind"), len(body), want)
+			}
+		}
+	}
+}

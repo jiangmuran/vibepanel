@@ -23,6 +23,7 @@ import type { Markup } from '../../protocol/api'
 import type { ArchiveListing, DBListing } from '../../protocol/listings'
 import type { ArchiveFooter as ArchiveFooterT } from './ArchiveView'
 import type { SqliteFooter as SqliteFooterT } from './SqliteView'
+import type { SlidesFooter as SlidesFooterT } from './SlidesView'
 import type { FileEntry } from '../../protocol/wire'
 import { copyTextInGesture } from '../../clipboard'
 import { safeText } from '../text'
@@ -49,7 +50,9 @@ import { crumbs, neighbours } from './nav'
 import {
   lineNumbersPreference,
   setLineNumbersPreference,
+  setSlideNotesPreference,
   setWrapPreference,
+  slideNotesPreference,
   wrapPreference,
 } from './prefs'
 import { findMatches, firstMatchFrom, lineEndings, parseGoTo, splitLines, stepMatch } from './text'
@@ -60,6 +63,8 @@ import { MAX_ZOOM, MIN_ZOOM, zoomAbout, percent, type Zoom } from './zoom'
 import { lineSeparator } from './editlangs'
 import type { EditorHandle } from './FileEditor'
 import { LeavingPortal } from '../Presence'
+import type { Deck } from './slides/model'
+import { SLIDES_MAX_BYTES, stepSlide } from './slides/step'
 
 /**
  * The document renderer, fetched the first time a Markdown file is opened.
@@ -111,6 +116,16 @@ const PdfView = lazy(() =>
   })),
 )
 
+/**
+ * A deck's slides, fetched the first time one is opened; the reader is a
+ * chunk of its own beside it (slides/load.ts), so neither is in the viewer.
+ */
+const SlidesView = lazy(() =>
+  import('./SlidesView').catch(() => ({
+    default: () => <p className="px-5 py-4 text-vp-base text-ink-2">{t('viewer.stale')}</p>,
+  })),
+)
+
 /** An archive's table of contents: only an archive needs it. */
 const ArchiveView = lazy(() =>
   import('./ArchiveView').catch(() => ({
@@ -132,6 +147,9 @@ const ArchiveFooter = lazy<ComponentType<ComponentProps<typeof ArchiveFooterT>>>
 )
 const SqliteFooter = lazy<ComponentType<ComponentProps<typeof SqliteFooterT>>>(() =>
   import('./SqliteView').then((m) => ({ default: m.SqliteFooter }), () => ({ default: () => null })),
+)
+const SlidesFooter = lazy<ComponentType<ComponentProps<typeof SlidesFooterT>>>(() =>
+  import('./SlidesView').then((m) => ({ default: m.SlidesFooter }), () => ({ default: () => null })),
 )
 
 /** What is on screen: a file, the reason there is not one, or the wait. */
@@ -158,6 +176,8 @@ type View =
    * the strip stays, so another table is still one key away.
    */
   | { kind: 'sqlite'; db: DBListing; shown: string; pending: boolean; failed: string | null }
+  /** A deck, read in the browser (slides/pptx.ts), and its text for Source. */
+  | { kind: 'slides'; deck: Deck; outline: string }
   | { kind: 'tooBig' }
   | { kind: 'none' }
 
@@ -222,6 +242,14 @@ export function FileViewer(props: ViewerProps) {
   const onClose = guard(props.onClose)
   const onOpen = guard(props.onOpen)
   const onReveal = guard(props.onReveal)
+  // The focus starts on the dialog, not its first button, so the first key
+  // is the file's. Here and not only in the body below: the body is inside
+  // the box, and a child's layout effect runs before its ancestor's ref is
+  // attached, so on the first open the body found no box, and
+  // useDialogFocus then gave the focus to the breadcrumb.
+  useLayoutEffect(() => {
+    if (!boxRef.current?.contains(document.activeElement)) boxRef.current?.focus()
+  }, [])
   useDialogFocus(boxRef, onClose, { escape: false })
   return (
     <LeavingPortal>
@@ -320,12 +348,18 @@ function FileContent({
   // reload after a refused save is a new editor and a save is not.
   const [reads, setReads] = useState(0)
   const [reload, setReload] = useState(0)
+  // A PDF's pages or a deck's slides: how many, and the one on screen.
+  const [pageCount, setPageCount] = useState(0)
+  const [pageNow, setPageNow] = useState(0)
   // The file the listings below were asked for, so an answer for the one
   // before is not drawn as this one's.
   const pathNow = useRef(entry.path)
   useEffect(() => {
     pathNow.current = entry.path
     let cancelled = false
+    // A deck is a download of up to two hundred megabytes; leaving the file
+    // stops it rather than letting it finish into nothing.
+    const abort = new AbortController()
     const failed = (e: unknown) => {
       if (!cancelled) setView({ kind: 'error', message: e instanceof Error ? e.message : String(e) })
     }
@@ -360,6 +394,36 @@ function FileContent({
             .then((db) => !cancelled && setView({ kind: 'sqlite', db, shown: db.table, pending: false, failed: null }), failed)
           return
         }
+        // A deck is read here, in the browser, from the download: the
+        // server's part was saying what it is.
+        if (p.kind === 'slides') {
+          if (entry.size > SLIDES_MAX_BYTES) {
+            setView({ kind: 'error', message: t('slides.tooBig', { size: formatBytes(entry.size), limit: formatBytes(SLIDES_MAX_BYTES) }) })
+            return
+          }
+          import('./slides/load')
+            .then(async (m) => {
+              const deck = await m.loadDeck(api.downloadURL(projectId, entry.path), abort.signal)
+              if (cancelled) return
+              if (deck.slides.length === 0) {
+                setView({ kind: 'error', message: t('slides.empty') })
+                return
+              }
+              const outline = m.outline(deck, {
+                slide: (n) => t('slides.slideN', { n }),
+                hidden: t('slides.hidden'),
+                notes: t('slides.notes'),
+              })
+              setPageCount(deck.slides.length)
+              setPageNow(0)
+              setView({ kind: 'slides', deck, outline })
+            })
+            .catch((e: unknown) => {
+              if (cancelled) return
+              setView({ kind: 'error', message: t('slides.unreadable', { reason: e instanceof Error ? e.message : String(e) }) })
+            })
+          return
+        }
         // A medium: streamed by the element that draws it, from the inline
         // route -- no copy in memory, no cap, ranges for a video to seek with.
         setView({ kind: p.kind, url: api.inlineURL(projectId, entry.path) })
@@ -368,8 +432,9 @@ function FileContent({
     )
     return () => {
       cancelled = true
+      abort.abort()
     }
-  }, [projectId, entry.path, entry.name, initialLine, reload])
+  }, [projectId, entry.path, entry.name, entry.size, initialLine, reload])
 
   // Editing (docs/file-preview.md, "Editing"). A text file the server sent
   // whole, as UTF-8, with one kind of line ending: a cut file would be saved
@@ -430,13 +495,29 @@ function FileContent({
   // A PDF's pages: how many, the one at the top of the view, and a page to go
   // to. The zoom and its keys are the image's.
   const pdf = view.kind === 'pdf'
-  const [pageCount, setPageCount] = useState(0)
-  const [pageNow, setPageNow] = useState(0)
   const [pageGoTo, setPageGoTo] = useState<{ page: number; seq: number } | null>(null)
   const pageSeq = useRef(0)
   const toPage = (n: number) => {
     if (pageCount === 0) return
-    setPageGoTo({ page: Math.max(0, Math.min(pageCount - 1, n)), seq: ++pageSeq.current })
+    const to = Math.max(0, Math.min(pageCount - 1, n))
+    // A deck shows one slide at a time, so going to one is showing it.
+    if (view.kind === 'slides') setPageNow(to)
+    else setPageGoTo({ page: to, seq: ++pageSeq.current })
+  }
+  // A deck: drawn unless Source is on, presenting or not, notes or not.
+  const slides = view.kind === 'slides' && !source
+  const [presenting, setPresenting] = useState(false)
+  const [notes, setNotes] = useState(slideNotesPreference)
+  const toggleNotes = () => {
+    setNotes((n) => {
+      setSlideNotesPreference(!n)
+      return !n
+    })
+  }
+  /** One slide on, or back; past the hidden ones while presenting. */
+  const stepSlides = (dir: 1 | -1) => {
+    if (view.kind !== 'slides') return
+    setPageNow((n) => stepSlide(view.deck, n, dir, presenting))
   }
   const onPdfFail = useCallback((f: PdfFailure) => {
     setView({
@@ -463,8 +544,9 @@ function FileContent({
     )
   }
   // Source for a database is its schema, as the database holds it: the line
-  // body, so find and go to line work on it as on any other text.
-  const text = view.kind === 'text' ? view.text : sqlite && source ? dbSchema : ''
+  // body, so find and go to line work on it as on any other text. A deck's
+  // is its words, slide by slide, with the notes.
+  const text = view.kind === 'text' ? view.text : sqlite && source ? dbSchema : view.kind === 'slides' && source ? view.outline : ''
   const binary = view.kind === 'binary'
   // A binary is drawn as hexdump -C lines in the same body, so find and go to
   // line work on its bytes as they do on a log (hex.ts).
@@ -498,8 +580,12 @@ function FileContent({
   // A font is a binary drawn as a specimen; Source is its bytes. One past the
   // cap is only its bytes: a specimen loads the whole file.
   const font = view.kind === 'binary' && entry.size <= FONT_MAX_BYTES ? fontFormat(view.bytes) : null
-  const rendered = drawn || lang !== null || font !== null || sqlite
-  const plain = (view.kind === 'text' && (source || !drawn)) || (binary && (source || font === null)) || (sqlite && source)
+  const rendered = drawn || lang !== null || font !== null || sqlite || view.kind === 'slides'
+  const plain =
+    (view.kind === 'text' && (source || !drawn)) ||
+    (binary && (source || font === null)) ||
+    (sqlite && source) ||
+    (view.kind === 'slides' && source)
   // The tree and the table take find as well; they count their own matches,
   // and so do an archive's entries and a database's rows.
   const structured = (view.kind === 'text' && !source && (json !== null || table !== null)) || archive || (sqlite && !source)
@@ -554,7 +640,7 @@ function FileContent({
     })
   }
   const openFind = () => {
-    if (!plain && !structured && !pdf) return
+    if (!plain && !structured && !pdf && !slides) return
     setGotoOpen(false)
     setFindOpen(true)
     // Selected, so a second Ctrl+F replaces the query instead of appending.
@@ -596,6 +682,12 @@ function FileContent({
     const sel = window.getSelection()
     if (!el || !sel) return
     if (showsImage || view.kind === 'video' || view.kind === 'audio') sel.removeAllRanges()
+    else if (slides) {
+      // The notes are the text a deck has to select; the slides are pictures of it.
+      const n = el.querySelector('[data-testid="slide-notes"]')
+      if (n) sel.selectAllChildren(n)
+      else sel.removeAllRanges()
+    }
     else sel.selectAllChildren(el)
   }
 
@@ -609,7 +701,10 @@ function FileContent({
   const act = (a: ViewerAction) => {
     switch (a) {
       case 'close':
-        onClose()
+        // Escape while presenting leaves the show, not the file: where the
+        // browser gives no full screen, the key arrives here.
+        if (presenting) setPresenting(false)
+        else onClose()
         return
       case 'closeFind':
         closeFind()
@@ -624,7 +719,7 @@ function FileContent({
         openFind()
         return
       case 'goToLine':
-        if (!plain && !(pdf && pageCount > 0)) return
+        if (!plain && !((pdf || slides) && pageCount > 0)) return
         setFindOpen(false)
         setGotoOpen(true)
         requestAnimationFrame(() => gotoRef.current?.select())
@@ -653,10 +748,10 @@ function FileContent({
       // An image's, and only while one is drawn.
       case 'zoomIn':
       case 'zoomOut':
-        if (showsImage || pdf) zoomStep(a === 'zoomIn' ? 1 : -1)
+        if (showsImage || pdf || slides) zoomStep(a === 'zoomIn' ? 1 : -1)
         return
       case 'zoomReset':
-        if (showsImage || pdf) zoomTo('fit')
+        if (showsImage || pdf || slides) zoomTo('fit')
         return
       case 'selectAll':
         selectBody()
@@ -671,10 +766,15 @@ function FileContent({
         void stopEditing()
         return
       case 'prevPage':
-        toPage(pageNow - 1)
+        if (slides) stepSlides(-1)
+        else toPage(pageNow - 1)
         return
       case 'nextPage':
-        toPage(pageNow + 1)
+        if (slides) stepSlides(1)
+        else toPage(pageNow + 1)
+        return
+      case 'present':
+        if (slides) setPresenting((p) => !p)
         return
       case 'firstPage':
         toPage(0)
@@ -701,7 +801,8 @@ function FileContent({
       inField,
       findOpen: findOpen || gotoOpen,
       mac: isMac(),
-      pages: pdf && pageCount > 0,
+      pages: (pdf || slides) && pageCount > 0,
+      slides,
       editing,
       tables: view.kind === 'sqlite' && !source && view.db.tables.length > 1,
     })
@@ -723,9 +824,9 @@ function FileContent({
   }, [])
 
   const goto = () => {
-    const line = parseGoTo(gotoValue, pdf ? pageCount : lines.length)
+    const line = parseGoTo(gotoValue, pdf || slides ? pageCount : lines.length)
     if (line === null) return
-    if (pdf) toPage(line)
+    if (pdf || slides) toPage(line)
     else setScrollTo({ line, seq: ++scrollSeq.current })
     setGotoOpen(false)
     // The input that had the focus is about to go; without this it falls to
@@ -741,6 +842,7 @@ function FileContent({
     if (font !== null) return t('viewer.specimen')
     if (table !== null) return t('viewer.table')
     if (sqlite) return t('db.tables')
+    if (view.kind === 'slides') return t('slides.view')
     if (drawn) return t('preview.rendered.short')
     return t('viewer.highlighted')
   }
@@ -861,7 +963,7 @@ function FileContent({
             </div>
           )}
           <span className="flex-1" />
-          {(plain || structured || pdf) && !editing && (
+          {(plain || structured || pdf || slides) && !editing && (
             <button
               type="button"
               onClick={() => (findOpen ? closeFind() : openFind())}
@@ -998,9 +1100,11 @@ function FileContent({
               autoFocus
               inputMode="numeric"
               data-testid="viewer-goto"
-              aria-label={pdf ? t('viewer.gotoPage') : t('viewer.goto')}
+              aria-label={slides ? t('slides.goto') : pdf ? t('viewer.gotoPage') : t('viewer.goto')}
               placeholder={
-                pdf
+                slides
+                  ? t('slides.gotoPlaceholder', { n: pageCount.toLocaleString() })
+                  : pdf
                   ? t('viewer.gotoPagePlaceholder', { n: pageCount.toLocaleString() })
                   : t('viewer.gotoPlaceholder', { n: lines.length.toLocaleString() })
               }
@@ -1090,6 +1194,26 @@ function FileContent({
                 </Suspense>
               ) : null
             }
+            slidesBody={
+              view.kind === 'slides' ? (
+                <Suspense fallback={null}>
+                  <SlidesView
+                    deck={view.deck}
+                    slide={pageNow}
+                    onSlide={(n) => setPageNow(Math.max(0, Math.min(view.deck.slides.length - 1, n)))}
+                    zoom={zoom}
+                    onZoom={setZoom}
+                    scaleRef={imageScale}
+                    query={findOpen ? query : ''}
+                    current={current}
+                    onCount={onCount}
+                    notes={notes}
+                    presenting={presenting}
+                    onPresenting={setPresenting}
+                  />
+                </Suspense>
+              ) : null
+            }
             imageBody={
               showsImage ? (
                 <ImageView
@@ -1169,6 +1293,22 @@ function FileContent({
           <ZoomControls zoom={zoom} onStep={zoomStep} onTo={zoomTo} />
           {copied && <span className="text-ink">{t('viewer.pathCopied')}</span>}
         </footer>
+      )}
+      {view.kind === 'slides' && (
+        <Suspense fallback={null}>
+          <SlidesFooter
+            deck={view.deck}
+            slide={pageNow}
+            source={source}
+            lines={lines.length}
+            size={entry.size}
+            notes={notes}
+            onNotes={toggleNotes}
+            onPresent={() => setPresenting(true)}
+            zoomControls={<ZoomControls zoom={zoom} onStep={zoomStep} onTo={zoomTo} />}
+            copied={copied}
+          />
+        </Suspense>
       )}
       {view.kind === 'archive' && (
         <Suspense fallback={null}>
@@ -1305,6 +1445,7 @@ function Body({
   plain,
   drawnBody,
   pdfBody,
+  slidesBody,
   imageBody,
   structured,
   download,
@@ -1319,6 +1460,7 @@ function Body({
   /** A drawing of its own that is neither find's tree nor table: a notebook. */
   drawnBody: React.ReactNode
   pdfBody: React.ReactNode
+  slidesBody: React.ReactNode
   imageBody: React.ReactNode
   structured: React.ReactNode
   download: () => void
@@ -1376,6 +1518,8 @@ function Body({
       return structured
     case 'sqlite':
       return plain ? plainBody : structured
+    case 'slides':
+      return plain ? plainBody : slidesBody
     case 'text':
       if (plain) return plainBody
       if (drawnBody) return drawnBody

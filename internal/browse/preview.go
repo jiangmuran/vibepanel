@@ -31,13 +31,17 @@ const (
 	// server (archive.go, sqlite.go).
 	KindArchive Kind = "archive"
 	KindSQLite  Kind = "sqlite"
+	// KindSlides is a zip that is a presentation (.pptx and its relatives,
+	// IsPresentation). Its bytes are read and drawn by the viewer itself,
+	// from the download route; this kind is only the answer to "what is it".
+	KindSlides Kind = "slides"
 )
 
 // Kinds is every kind the preview route answers with, in the order the client
 // lists them: TestThePreviewKindsMatchTheClient compares it with PreviewKind
 // in web/src/protocol/wire.ts, so a kind added here is a kind the panel was
 // told about.
-var Kinds = []Kind{KindText, KindBinary, KindImage, KindPDF, KindVideo, KindAudio, KindArchive, KindSQLite}
+var Kinds = []Kind{KindText, KindBinary, KindImage, KindPDF, KindVideo, KindAudio, KindArchive, KindSQLite, KindSlides}
 
 // SniffMedia is SniffMagic and then the file viewer's further kinds: video,
 // audio, two image formats SniffMagic leaves out, and the archives and

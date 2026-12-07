@@ -730,6 +730,38 @@ const DICT = {
   'nb.htmlAsText': { zh: 'HTML，按文本显示', en: 'HTML, shown as text' },
   'viewer.binary': { zh: '二进制', en: 'Binary' },
   'viewer.pageOf': { zh: '第 {i} / {n} 页', en: 'Page {i} of {n}' },
+  'slides.of': { zh: '第 {i} / {n} 张', en: 'Slide {i} of {n}' },
+  'slides.slideN': { zh: '第 {n} 张', en: 'Slide {n}' },
+  'slides.view': { zh: '幻灯片', en: 'Slides' },
+  'slides.goto': { zh: '跳到幻灯片', en: 'Go to slide' },
+  'slides.gotoPlaceholder': { zh: '第几张（共 {n} 张）', en: 'Slide (of {n})' },
+  'slides.rail': { zh: '全部幻灯片', en: 'All slides' },
+  'slides.hidden': { zh: '隐藏', en: 'Hidden' },
+  'slides.hiddenNote': { zh: '放映时跳过', en: 'skipped when presenting' },
+  'slides.notes': { zh: '备注', en: 'Notes' },
+  'slides.noNotes': { zh: '这张没有备注。', en: 'This slide has no notes.' },
+  'slides.present': { zh: '放映', en: 'Present' },
+  'slides.stop': { zh: '退出放映', en: 'Stop' },
+  'slides.ended': { zh: '放映结束。单击或按 → 退出。', en: 'End of the show. Click or press → to leave.' },
+  'slides.unreadable': { zh: '这个演示文稿读不出来：{reason}', en: 'This presentation could not be read: {reason}' },
+  'slides.tooBig': {
+    zh: '{size}，超过在这里显示幻灯片的上限 {limit}。',
+    en: '{size}, past the {limit} limit for showing slides here.',
+  },
+  'slides.empty': { zh: '这个演示文稿里没有幻灯片。', en: 'This presentation has no slides.' },
+  'slides.jump': { zh: '跳到第 {n} 张', en: 'Go to slide {n}' },
+  'slides.link': { zh: '链接：{url}（不会从这里打开）', en: 'Link: {url} (not opened from here)' },
+  'slides.linked': { zh: '链接的图片，没有加载', en: 'Linked picture, not loaded' },
+  'slides.unsupported': { zh: '{format} 图片，浏览器画不出来', en: '{format} picture, which browsers do not draw' },
+  'slides.video': { zh: '视频，显示的是封面', en: 'A video, shown as its poster' },
+  'slides.audio': { zh: '音频', en: 'Audio' },
+  'slides.chart': { zh: '图表', en: 'Chart' },
+  'slides.object': { zh: '嵌入对象：{name}', en: 'Embedded object: {name}' },
+  'slides.notDrawn': { zh: '{n} 处没画出', en: '{n} not drawn' },
+  'slides.help': {
+    zh: '方向键和空格翻页，Home/End 到首尾，p 放映，加减号缩放。',
+    en: 'Arrows, space and PgUp/PgDn turn slides, Home and End go to the ends, p presents, plus and minus zoom.',
+  },
   'viewer.gotoPage': { zh: '跳到页', en: 'Go to page' },
   'viewer.gotoPagePlaceholder': { zh: '页码（共 {n} 页）', en: 'Page (of {n})' },
   'viewer.pdfHelp': {
@@ -2615,7 +2647,7 @@ export function tKey(key: string, params?: Record<string, string | number>): str
   let out = entry[current] ?? entry.en
   if (params) {
     for (const [k, v] of Object.entries(params)) {
-      out = out.replaceAll(`{${k}}`, String(v))
+      out = out.replaceAll(`{${k}}`, () => String(v))
     }
   }
   return out
@@ -2626,7 +2658,7 @@ export function t(key: Key, params?: Record<string, string | number>): string {
   let out = entry[current] ?? entry.en
   if (params) {
     for (const [k, v] of Object.entries(params)) {
-      out = out.replaceAll(`{${k}}`, String(v))
+      out = out.replaceAll(`{${k}}`, () => String(v))
     }
   }
   return out

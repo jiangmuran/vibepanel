@@ -129,4 +129,26 @@ describe('viewerAction', () => {
       expect(viewerAction(key(k, { altKey: true }), db), k).toBeNull()
     }
   })
+
+  it('turns slides with the arrows, the space bar, Home and End, and presents with p', () => {
+    const deck: KeyContext = { ...body, pages: true, slides: true }
+    expect(viewerAction(key('ArrowRight'), deck)).toBe('nextPage')
+    expect(viewerAction(key('ArrowDown'), deck)).toBe('nextPage')
+    expect(viewerAction(key('ArrowLeft'), deck)).toBe('prevPage')
+    expect(viewerAction(key('ArrowUp'), deck)).toBe('prevPage')
+    expect(viewerAction(key(' '), deck)).toBe('nextPage')
+    expect(viewerAction(key(' ', { shiftKey: true }), deck)).toBe('prevPage')
+    expect(viewerAction(key('Home'), deck)).toBe('firstPage')
+    expect(viewerAction(key('End'), deck)).toBe('lastPage')
+    expect(viewerAction(key('p'), deck)).toBe('present')
+    // A PDF scrolls, so its arrows and space bar are the browser's.
+    for (const k of ['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', ' ', 'Home', 'End', 'p']) {
+      expect(viewerAction(key(k), { ...body, pages: true }), k).toBeNull()
+      // In the find box every one of them is the box's.
+      expect(viewerAction(key(k), { ...finding, pages: true, slides: true }), k).toBeNull()
+      expect(viewerAction(key(k, { ctrlKey: true }), deck), k).toBeNull()
+    }
+    // Shift with an arrow extends a selection in the notes.
+    expect(viewerAction(key('ArrowRight', { shiftKey: true }), deck)).toBeNull()
+  })
 })

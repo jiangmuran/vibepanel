@@ -301,7 +301,7 @@ having, and each is its own batch because each brings its own parser.
 | `sqlite` | `SQLite format 3\0` | its tables from the server, opened read-only and immutable: each table's name, row count and columns, and the first 200 rows of the one chosen, drawn by the table body; the schema under Source |
 | spreadsheet | XLSX, XLS, ODS by magic and name | each sheet as a table, the sheet names as a strip, cells as their formatted text; the table body from batch 4 |
 | document | DOCX by magic and name | the text with its headings, lists, tables and pictures, through a conversion in the browser into a sandboxed frame with no scripts and no network: an opaque origin, the same line the project's own HTML is drawn on. Word's styling is not kept; the words and the pictures are. |
-| slides | PPTX | later; not in these four |
+| `slides` | a zip with `ppt/presentation.xml` in its directory; the server answers the kind, never the bytes | each slide drawn in the browser from the file and nothing else, at its own size and scaled: the layout and master under it, the theme's colours and fonts, text with its levels, bullets and numbering, shapes, pictures, tables, charts from their cached numbers, groups, SmartArt's drawing. Thumbnails beside it (a strip under it on a phone), notes under it, find over the words and the notes, Source as an outline, and presenting. Described in "Slides" below. |
 
 What a server reads for these is bounded like everything else it reads: an
 archive's central directory and tar headers, never an entry's bytes; a
@@ -333,19 +333,60 @@ same -- italic, in the quieter ink, and marked in the DOM -- since `NULL` is
 also a string somebody stored. Source is the tables' and views' statements,
 in the line body, so find and go to line work on the schema.
 
+### Slides
+
+A deck is a zip of XML. The server only says that a zip is one (a directory
+entry named `ppt/presentation.xml`, read from the central directory it
+already reads for archives); the browser fetches the file from the download
+route, at most 200 MB, and reads it in `web/src/components/viewer/slides/`:
+its own zip reader over `DecompressionStream('deflate-raw')`, a small XML
+reader, and the inheritance OOXML is made of -- slide, layout, master,
+theme, the colour map between them, placeholders matched by index and then
+by type, text styles cascading through seven levels. Nothing new is a
+dependency.
+
+**Nothing is fetched for a deck but the deck.** A picture is drawn from its
+part in the zip as a `blob:` URL, revoked when the viewer closes. A picture
+the file only links to, a linked video, a hyperlink: none is followed. A
+linked picture is a box that says so; a link outside is underlined with
+where it points as its title, and is not an `<a>`; a link to another slide
+is a jump. Text is drawn in the fonts the deck names when the machine has
+them, and otherwise in the panel's system stack, Latin and CJK -- never a
+web font. `preview-check` counts the requests a deck makes beyond the panel
+and fails on one.
+
+What a browser cannot draw is a box that names it: EMF, WMF and TIFF
+pictures, video, audio, an embedded object without a picture of itself. The
+footer counts them ("2 not drawn"), by kind in its title.
+
+Everything read is bounded, because a deck is somebody's upload: an entry
+inflates to at most its own cap (24 MB of XML, 64 MB for a picture, 384 MB
+of pictures in all), counted on what comes out, not what the directory
+claims, so a zip bomb stops at the cap; 20,000 entries; 3,000 slides; XML
+nested deeper than 256 is dropped; a `DOCTYPE` is skipped and no entity it
+declares is expanded. A part that fails is a slide without it, not a deck
+that fails.
+
+Presenting is the slide alone on black, the whole screen where the browser
+gives it and the window where it does not (an iPhone gives it to video
+only); hidden slides are skipped, a click goes forward and the left third
+back, a swipe turns, and Escape ends the show before it closes the viewer.
+
 ### Keys, added
 
 | key | does |
 |---|---|
 | PgUp PgDn, `g` `G` | previous and next page, first and last, in a PDF |
 | ← → | previous and next sheet in a spreadsheet, previous and next table in a database |
+| ← → ↑ ↓, space, shift+space, Home End | previous and next slide, first and last, in a deck |
+| `p` | present the deck from the slide on screen |
 
 ### Dependencies, added
 
 `pdfjs-dist` (the worker as its own chunk), `xlsx` (SheetJS, the community
 build), `mammoth` for DOCX. Each is a lazy chunk fetched by the first file of
 its kind, with its own line in `bundle.test.ts`. Fonts, notebooks, archives,
-SQLite and encodings need nothing new: `FontFace`, the renderers already
+SQLite, encodings and slides need nothing new: `FontFace`, the renderers already
 built, and Go's standard library (`archive/zip`, `archive/tar`,
 `compress/gzip`) plus the SQLite driver the store already uses.
 

@@ -181,6 +181,10 @@ const KIND = [
   [/\.pdf$/, 'pdf'],
   // Nine megabytes of 0x07: mostly control characters, so its bytes (batch 5).
   [/^large\/nine-megabytes\.bin$/, 'binary'],
+  // Decks, drawn in the browser from the file. One that names a slide it
+  // does not have is a presentation with nothing to show: said, not blank.
+  [/^slides\/broken\.pptx$/, 'error'],
+  [/^slides\//, 'slides'],
   // Listed by the server (7c). The header of a database and nothing after
   // it is a database SQLite says it cannot read.
   [/^archives\//, 'archive'],
@@ -291,7 +295,7 @@ try {
   // Every file at the widest; the narrower shapes take one of each kind and the
   // awkward names, which is where a layout breaks.
   const SAMPLE = files.filter((f) =>
-    /README|src\/app\.ts|config\.json|table\.csv|table\.tsv|huge\.png|manual\.pdf|fifty-thousand|nine-mega|中文|very-long|minified|page\.html|bundle\.zip|analysis\.ipynb|fixture\.otf|utf16|project\.zip|climbs\.tar|app\.sqlite/.test(f))
+    /README|src\/app\.ts|config\.json|table\.csv|table\.tsv|huge\.png|manual\.pdf|fifty-thousand|nine-mega|中文|very-long|minified|page\.html|bundle\.zip|analysis\.ipynb|fixture\.otf|utf16|project\.zip|climbs\.tar|app\.sqlite|deck\.pptx/.test(f))
   let opened = 0
   for (const shape of SHAPES) {
     const ctx = await contextFor(shape)
@@ -408,6 +412,9 @@ try {
     // Focus starts in the viewer, so a key works without a click first.
     const focusInside = await page.evaluate((sel) => document.querySelector(sel).contains(document.activeElement), VIEWER)
     if (!focusInside) note('FAIL', 'keys', 'the focus is not in the viewer when it opens')
+    // On the viewer itself, not its first button: inside, but on the
+    // breadcrumb, is a ring on it after the first key and Enter opening Files.
+    if ((await page.evaluate(() => document.activeElement?.dataset.testid)) === 'viewer-crumb') note('FAIL', 'keys', 'the focus starts on the breadcrumb')
 
     // Code is the line body with colour; `s` is the same body without.
     await page.waitForFunction((sel) => document.querySelector(`${sel} [data-testid="viewer-text"]`)?.dataset.lang === 'python', VIEWER, { timeout: 10000 }).catch(() => {})
@@ -1343,6 +1350,205 @@ try {
     if (z === 'fit' || !(Number(z) > 0)) note('FAIL', 'pdf', `phone: a pinch did not zoom (${z})`)
     await page.screenshot({ path: join(SHOTS, 'pdf-phone.png') })
     note('PASS', 'pdf', `phone: fitted to 320, touch-action pan-x pan-y, a pinch zoomed to ${z}`)
+    await ctx.close()
+  }
+
+  // ── slides ───────────────────────────────────────────────────────────────
+  // A deck is read in the browser from the file (slides/pptx.ts) and drawn
+  // one slide at a time. What is held to: nothing leaves the panel for it --
+  // not a font, not the linked picture, not the link; each slide's words are
+  // on screen where the fixture put them; the keys turn slides; notes, find,
+  // Source and presenting work; presenting skips the hidden slide and Escape
+  // leaves the show before the viewer; a phone swipes.
+  {
+    const ctx = await contextFor({ width: 1280, height: 800, scheme: 'light' })
+    const page = await ctx.newPage()
+    const outside = []
+    page.on('request', (q) => {
+      const u = q.url()
+      if (!u.startsWith(BASE) && !u.startsWith('blob:') && !u.startsWith('data:')) outside.push(u)
+    })
+    const errs = []
+    page.on('pageerror', (e) => errs.push(String(e)))
+    await filesAtRoot(page)
+    const v = await openFile(page, 'slides/deck.pptx')
+    const view = v.locator('[data-testid="viewer-slides"]')
+    await view.waitFor({ timeout: 10000 })
+    const at = () => view.getAttribute('data-slide')
+    const footer = () => v.locator('[data-testid="viewer-page"]').innerText()
+    // The focus is on the viewer, not its first button: a ring on the
+    // breadcrumb after the first arrow key was what a person saw.
+    const focused = await page.evaluate(() => document.activeElement?.dataset.testid ?? document.activeElement?.tagName)
+    if (focused === 'viewer-crumb') note('FAIL', 'slides', 'the focus starts on the breadcrumb')
+    if ((await view.getAttribute('data-slides')) !== '8') note('FAIL', 'slides', `the deck has ${await view.getAttribute('data-slides')} slides, want 8`)
+    if ((await v.locator('[data-testid="slide-thumb"]').count()) !== 8) note('FAIL', 'slides', 'the rail does not have a thumbnail per slide')
+    const stage = v.locator('[data-testid="slide-stage"]')
+    const words = async () => stage.evaluate((el) => el.textContent)
+    if (!(await words()).includes('Quarterly fixture deck')) note('FAIL', 'slides', `slide 1 reads ${JSON.stringify((await words()).slice(0, 80))}`)
+    // The title is where its layout puts it: in the upper half, indented.
+    const title = await stage.evaluate((el) => {
+      const t = [...el.querySelectorAll('p')].find((p) => p.textContent === 'Quarterly fixture deck')
+      const s = el.querySelector('.vp-slide').getBoundingClientRect()
+      const r = t.getBoundingClientRect()
+      return { x: (r.left - s.left) / s.width, y: (r.top - s.top) / s.height }
+    })
+    if (!(title.x > 0.05 && title.x < 0.2 && title.y > 0.25 && title.y < 0.5)) note('FAIL', 'slides', `the title is at ${JSON.stringify(title)} of the slide, not where its layout puts it`)
+
+    // The keys: the arrows, End, Home, the space bar.
+    for (const [key, want] of [['ArrowRight', '2'], ['ArrowRight', '3'], ['ArrowLeft', '2'], ['End', '8'], ['Home', '1'], [' ', '2']]) {
+      await page.keyboard.press(key)
+      if ((await at()) !== want) note('FAIL', 'slides', `${JSON.stringify(key)} went to slide ${await at()}, want ${want}`)
+    }
+    if (!(await footer()).includes('2')) note('FAIL', 'slides', `the footer says ${JSON.stringify(await footer())} on slide 2`)
+    // The jump inside the deck goes to the table; the link outside is not a
+    // link anything follows.
+    await stage.locator('[role="link"]').click()
+    if ((await at()) !== '5') note('FAIL', 'slides', `the jump to the table went to slide ${await at()}`)
+    if (!(await stage.locator('[data-testid="slide-table"]').count())) note('FAIL', 'slides', 'slide 5 has no table')
+    // The link clicked went with its slide; the keys still turn slides.
+    await page.keyboard.press('Home')
+    await page.keyboard.press('ArrowRight')
+    if ((await at()) !== '2') note('FAIL', 'slides', `after the jump, Home and → went to slide ${await at()}, want 2: the focus left the viewer`)
+    if (await stage.locator('a[href]').count()) note('FAIL', 'slides', 'a slide has an <a href>: a link a click would follow')
+    if ((await stage.locator('[data-testid="slide-link"]').getAttribute('title', { timeout: 3000 }).catch(() => null))?.includes('example.com') !== true) {
+      note('FAIL', 'slides', 'the link outside does not say where it points')
+    }
+
+    // Pictures: the PNG drawn from the file, the EMF and the linked one boxes.
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowRight')
+    const pics = await stage.locator('[data-testid="slide-picture"]').evaluateAll((els) => els.map((e) => e.dataset.media))
+    if (JSON.stringify(pics) !== JSON.stringify(['drawn', 'drawn', 'emf', 'linked'])) note('FAIL', 'slides', `slide 4's pictures are ${JSON.stringify(pics)}`)
+    const drawn = await stage.locator('[data-testid="slide-picture"] img').first().evaluate((i) => ({ src: i.src.slice(0, 5), w: i.naturalWidth }))
+    if (drawn.src !== 'blob:' || drawn.w !== 320) note('FAIL', 'slides', `the picture is ${JSON.stringify(drawn)}, want a blob of 320px`)
+    if (!(await v.locator('[data-testid="slides-skipped"]').innerText()).includes('2')) note('FAIL', 'slides', 'the footer does not count the two pictures not drawn')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowRight')
+    const bars = await stage.locator('[data-testid="slide-chart"] rect').count()
+    if (bars < 8) note('FAIL', 'slides', `the chart has ${bars} rects, want the eight bars`)
+    // The hidden slide says so in words.
+    await page.keyboard.press('ArrowRight')
+    if ((await at()) !== '7' || !(await v.locator('[data-testid="slide-hidden"]').count())) note('FAIL', 'slides', 'slide 7 is not marked hidden on the stage')
+    if (!(await footer()).toLowerCase().includes('hidden')) note('FAIL', 'slides', `the footer on the hidden slide says ${JSON.stringify(await footer())}`)
+
+    // Notes, from the toggle, and remembered.
+    await page.keyboard.press('Home')
+    await v.locator('[data-testid="slides-notes-toggle"]').click()
+    const notesText = await v.locator('[data-testid="slide-notes"]').innerText().catch(() => '')
+    if (!notesText.includes('Speaker notes say welcome')) note('FAIL', 'slides', `the notes read ${JSON.stringify(notesText)}`)
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowRight')
+    if (!(await v.locator('[data-testid="slide-notes"]').innerText()).includes('no notes')) note('FAIL', 'slides', 'a slide without notes does not say so')
+    await v.locator('[data-testid="slides-notes-toggle"]').click()
+
+    // Find goes to the slide a match is on and marks it, on the slide.
+    await page.keyboard.press('Home')
+    await page.keyboard.press('Control+f')
+    await v.locator('[data-testid="viewer-find"]').fill('numbered')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction((sel) => document.querySelector(`${sel} [data-testid="viewer-slides"]`)?.dataset.slide === '2', VIEWER, { timeout: 3000 }).catch(() => {})
+    if ((await at()) !== '2') note('FAIL', 'slides', `find took the deck to slide ${await at()}, want 2`)
+    const marks = await stage.locator('mark.vp-slide-hit').count()
+    const current = await stage.locator('mark.vp-slide-hit[data-current]').count()
+    if (marks !== 2 || current !== 1) note('FAIL', 'slides', `find marked ${marks} with ${current} current, want 2 and 1`)
+    // In a note too: the second slide's notes mention the numbering.
+    await v.locator('[data-testid="viewer-find"]').fill('notes mention')
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Escape')
+
+    // Source: the words, slide by slide, in the line body.
+    await page.keyboard.press('s')
+    const src = await v.locator('[data-testid="viewer-text"]').evaluate((el) => el.textContent).catch(() => '')
+    if (!src.includes('# Slide 1') || !src.includes('Speaker notes say welcome')) note('FAIL', 'slides', `Source reads ${JSON.stringify(src.slice(0, 80))}`)
+    await page.keyboard.press('s')
+
+    // Presenting: the whole screen, past the hidden slide, out with Escape
+    // and the viewer still open.
+    await page.keyboard.press('End')
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('p')
+    const show = page.locator('[data-testid="slide-show"]')
+    await show.waitFor({ timeout: 3000 }).catch(() => note('FAIL', 'slides', '`p` did not present'))
+    // The full screen is granted asynchronously.
+    const full = await page.waitForFunction(() => document.fullscreenElement?.dataset.testid === 'slide-show', null, { timeout: 3000 }).then(() => true, () => false)
+    if (!full) note('WARN', 'slides', 'presenting did not take the full screen')
+    const shown = await show.locator('.vp-slide').boundingBox()
+    if (!shown || shown.width < 1000) note('FAIL', 'slides', `presenting draws the slide ${shown?.width}px wide on a 1280 screen`)
+    await page.keyboard.press('ArrowRight')
+    if ((await at()) !== '8') note('FAIL', 'slides', `presenting went from 6 to ${await at()}, want 8: past the hidden slide`)
+    // Past the last: the end, which says so; back returns to the slide.
+    await page.keyboard.press('ArrowRight')
+    if (!(await show.locator('[data-testid="slide-show-end"]').count())) note('FAIL', 'slides', 'past the last slide the show does not say it has ended')
+    await page.keyboard.press('ArrowLeft')
+    if ((await show.locator('[data-testid="slide-show-end"]').count()) || (await at()) !== '8') note('FAIL', 'slides', 'back from the end is not the last slide')
+    await page.keyboard.press('Escape')
+    await show.waitFor({ state: 'detached', timeout: 3000 }).catch(() => note('FAIL', 'slides', 'Escape did not end the show'))
+    if (!(await page.locator(VIEWER).count())) note('FAIL', 'slides', 'Escape while presenting closed the viewer as well')
+    // And the viewer's keys work again: the show took the focus with it.
+    await page.keyboard.press('ArrowLeft')
+    if ((await at()) !== '7') note('FAIL', 'slides', `← after the show went to slide ${await at()}, want 7: the focus did not come back`)
+
+    // Zoom: + makes it larger than fitted, 0 fits again.
+    await page.keyboard.press('+')
+    if ((await view.getAttribute('data-zoom')) === 'fit') note('FAIL', 'slides', '+ did not zoom the slide')
+    await page.keyboard.press('0')
+    if ((await view.getAttribute('data-zoom')) !== 'fit') note('FAIL', 'slides', '0 did not fit the slide')
+
+    if (outside.length) note('FAIL', 'slides', `the deck asked the network for ${JSON.stringify(outside.slice(0, 3))}`)
+    if (errs.length) note('FAIL', 'slides', errs[0].slice(0, 200))
+    await page.screenshot({ path: join(SHOTS, 'slides-desktop.png') })
+    note('PASS', 'slides', `8 slides, keys, a jump, pictures from the file, notes, find, Source, presenting past the hidden slide; ${outside.length} requests outside`)
+    await ctx.close()
+  }
+  // A phone: the rail is a strip under the slide, the slide fits the width,
+  // and a swipe turns it.
+  {
+    const ctx = await contextFor({ width: 390, height: 844, scheme: 'dark', phone: true })
+    const page = await ctx.newPage()
+    await filesAtRoot(page)
+    const v = await openFile(page, 'slides/deck.pptx')
+    const view = v.locator('[data-testid="viewer-slides"]')
+    await view.waitFor({ timeout: 10000 })
+    const geo = await page.evaluate((sel) => {
+      const root = document.querySelector(`${sel} [data-testid="viewer-slides"]`)
+      const rail = root.querySelector('[data-testid="slide-rail"]').getBoundingClientRect()
+      const slide = root.querySelector('[data-testid="slide-stage"] .vp-slide').getBoundingClientRect()
+      return { railBelow: rail.top >= slide.bottom, slideW: slide.width, sideways: document.documentElement.scrollWidth > innerWidth + 1 }
+    }, VIEWER)
+    if (!geo.railBelow) note('FAIL', 'slides', 'phone: the rail is not under the slide')
+    if (geo.slideW < 330) note('FAIL', 'slides', `phone: the slide is ${geo.slideW}px wide on a 390 screen`)
+    if (geo.sideways) note('FAIL', 'slides', 'phone: the page scrolls sideways')
+    const r = await v.locator('[data-testid="slide-stage"]').boundingBox()
+    const cdp = await ctx.newCDPSession(page)
+    const touch = (x) => ({ touchPoints: [{ x, y: r.y + r.height / 2, id: 1, radiusX: 4, radiusY: 4, force: 1 }] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', ...touch(r.x + r.width * 0.8) })
+    for (let i = 1; i <= 8; i++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', ...touch(r.x + r.width * (0.8 - i * 0.07)) })
+      await sleep(16)
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await sleep(200)
+    if ((await view.getAttribute('data-slide')) !== '2') note('FAIL', 'slides', `phone: a swipe left went to slide ${await view.getAttribute('data-slide')}, want 2`)
+    await page.screenshot({ path: join(SHOTS, 'slides-phone.png') })
+    note('PASS', 'slides', `phone: the rail under a ${Math.round(geo.slideW)}px slide, a swipe turned it`)
+    await ctx.close()
+  }
+  // A phone on its side: the rail beside the slide, but narrow, so the
+  // slide is not a stamp.
+  {
+    const ctx = await contextFor({ width: 844, height: 390, scheme: 'light', phone: true })
+    const page = await ctx.newPage()
+    await filesAtRoot(page)
+    const v = await openFile(page, 'slides/deck.pptx')
+    await v.locator('[data-testid="viewer-slides"]').waitFor({ timeout: 10000 })
+    await sleep(300)
+    const rail = await v.locator('[data-testid="slide-rail"]').boundingBox()
+    const slide = await v.locator('[data-testid="slide-stage"] .vp-slide').boundingBox()
+    if (!rail || rail.width > 120) note('FAIL', 'slides', `landscape phone: the rail is ${rail?.width}px wide`)
+    if (!slide || slide.height < 150) note('FAIL', 'slides', `landscape phone: the slide is ${slide?.height}px high`)
+    await page.screenshot({ path: join(SHOTS, 'slides-landscape.png') })
+    note('PASS', 'slides', `landscape phone: a ${Math.round(rail?.width ?? 0)}px rail beside a ${Math.round(slide?.height ?? 0)}px slide`)
     await ctx.close()
   }
 

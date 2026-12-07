@@ -227,6 +227,8 @@ export type FilePreview =
   | { kind: 'image' | 'pdf' | 'video' | 'audio'; mime: string }
   /** Read from its own listing route, so only its kind comes back here. */
   | { kind: 'archive' | 'sqlite' }
+  /** A deck: the viewer reads the file and draws it, so only its kind comes back here. */
+  | { kind: 'slides' }
   | { kind: 'tooBig' }
   | { kind: 'none' }
 
@@ -1723,7 +1725,7 @@ export const api = {
       await res.arrayBuffer()
       return { kind, mime: res.headers.get('X-Preview-Type') ?? '' }
     }
-    if (kind === 'archive' || kind === 'sqlite') {
+    if (kind === 'archive' || kind === 'sqlite' || kind === 'slides') {
       await res.arrayBuffer()
       return { kind }
     }
