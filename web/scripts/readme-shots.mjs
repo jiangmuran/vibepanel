@@ -5,7 +5,7 @@
 // Not a check. It boots the panel on a throwaway socket, home and data
 // directory, stages one believable working day (three projects, sessions in
 // every state, a scratch shell, two weeks of token usage), photographs it in
-// both themes, and lays the photographs out in frames.
+// both themes, and puts each photograph on nothing but rounded corners.
 //
 // It is committed because the previous set was made by a script that was not,
 // and when the themes changed nobody could make the pictures again: the README
@@ -253,6 +253,30 @@ try {
       'internal/resources/budget.go': 'package resources\n',
     }
     for (const [f, body] of Object.entries(files)) writeFileSync(join(repo, f), body)
+    // A deck to open in the viewer: the preview fixture's own, less the two
+    // slides that exist to test failure (a picture no browser draws, a hidden
+    // slide) and with a title a person would give it. Edited here rather than
+    // kept as a second binary, so it cannot drift from the fixture.
+    execFileSync('python3', ['-I', '-c', `
+import re, sys, zipfile
+src, dst = sys.argv[1], sys.argv[2]
+zin = zipfile.ZipFile(src)
+pres = zin.read('ppt/presentation.xml').decode()
+rels = zin.read('ppt/_rels/presentation.xml.rels').decode()
+drop = set()
+for n in ('slide4.xml', 'slide7.xml'):
+    m = re.search(r'Id="(rId\\d+)"[^>]*Target="slides/' + n + '"', rels)
+    drop.add(m.group(1))
+pres = re.sub(r'<p:sldId [^>]*r:id="(rId\\d+)"/>', lambda m: '' if m.group(1) in drop else m.group(0), pres)
+with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as z:
+    for i in zin.infolist():
+        b = zin.read(i.filename)
+        if i.filename == 'ppt/presentation.xml':
+            b = pres.encode()
+        elif i.filename == 'ppt/slides/slide1.xml':
+            b = b.decode().replace('Quarterly fixture deck', 'Quarterly review').replace('Drawn from the file, nothing fetched', 'Platform team, Q4').encode()
+        z.writestr(i, b)
+`, join(ROOT, 'web', 'scripts', 'fixtures', 'preview', 'files', 'slides', 'deck.pptx'), join(repo, 'quarterly-review.pptx')])
     const git = (...a) => execFileSync('git', ['-C', repo, '-c', 'user.name=dev', '-c', 'user.email=dev@example.invalid', ...a])
     git('init', '-q', '-b', 'main')
     git('add', '-A')
@@ -321,6 +345,16 @@ try {
     // Every client sizes the pane only once it takes control, and the last one
     // to have taken it was the other theme's phone.
     await page.locator('[data-testid="take-control"]').click({ timeout: 2000 }).catch(() => {})
+    // The transcript again, at the size this client just gave the pane. It
+    // was printed once at whatever size the first client had, and tmux
+    // re-wrapped it for every other: on the phone the terminal opened on
+    // "nal/resources   0.412s", the tail of a line cut by the reflow. The
+    // hook's state is reported again after it, since fresh output is newer
+    // evidence than the report it replaced.
+    await sleep(600)
+    execFileSync('tmux', ['-L', SOCKET, 'respawn-pane', '-k', '-t', `=${cg.tmuxName}:`, 'sh', '-c', `clear; cat ${join(HOME, '.transcripts', 'cgroup')}; exec sleep 7200`])
+    await sleep(1200)
+    await report(cg, 'waiting')
     // The scratch strip on the shell, whichever tab was last left open.
     await page.locator('[role="tab"], button').filter({ hasText: /^shell$/ }).first().click({ timeout: 2000 }).catch(() => {})
     await sleep(3000)
@@ -335,43 +369,34 @@ try {
       raw[`desk-${theme}-${lang}`] = await shot(page, `desk-${theme}-${lang}`)
       await ctx.close()
       if (lang === 'en') {
-        // The pairs are two windows side by side, so they are photographed
-        // narrower: at the workbench's width each came out a letterbox.
-        const { ctx, page } = await open({ viewport: { width: 1120, height: 860 } }, theme, locale)
-        // A file open in the viewer.
+        const { ctx, page } = await open({ viewport: { width: 1440, height: 860 } }, theme, locale)
+        // A deck open in the viewer, on its chart.
         await page.locator('[data-testid="panel-tab-files"]').click().catch(() => {})
-        await page.locator('[data-testid="file-entry"]').filter({ hasText: 'AGENTS.md' }).first().click().catch(() => {})
-        await page.locator('[data-testid="file-viewer"]').waitFor({ timeout: 8000 }).catch(() => {})
+        await page.locator('[data-testid="file-entry"]').filter({ hasText: 'quarterly-review.pptx' }).first().click()
+        await page.locator('[data-testid="slide-stage"]').waitFor({ timeout: 10000 })
+        await page.locator('[data-testid="slide-thumb"]').nth(4).click()
         await sleep(1200)
-        raw[`viewer-${theme}`] = await shot(page, `viewer-${theme}`)
+        // The rail scrolled so the chosen thumbnail is in view, which left the
+        // one above it cut through its middle at the top edge. A whole
+        // thumbnail at the top instead.
+        await page.evaluate(() => {
+          const rail = document.querySelector('[data-testid="slide-rail"]')
+          const thumbs = rail?.querySelectorAll('[data-testid="slide-thumb"]')
+          if (rail && thumbs?.[1]) rail.scrollTop += thumbs[1].getBoundingClientRect().top - rail.getBoundingClientRect().top - 8
+        })
+        await sleep(600)
+        raw[`slides-${theme}`] = await shot(page, `slides-${theme}`)
         await page.keyboard.press('Escape')
-        await sleep(800)
-        // Settings, on its agents group.
-        await page.locator('[data-testid="settings-open"]').first().click()
-        // Notifications: Sessions lists hook files under this run's throwaway
-        // home, and This panel prints its data directory.
-        await page.locator('[data-testid="settings-group-notify"]').click().catch(() => {})
-        await sleep(1000)
-        raw[`settings-${theme}`] = await shot(page, `settings-${theme}`)
-        await page.locator('[data-testid="settings-close"]').click().catch(() => {})
         await sleep(800)
         // The token dashboard.
-        await page.locator('[data-testid="dock-open-tokens"]').click().catch(() => {})
-        await sleep(1500)
+        await page.locator('[data-testid="dock-open-tokens"]').click()
+        await sleep(1800)
         raw[`usage-${theme}`] = await shot(page, `usage-${theme}`)
-        await page.keyboard.press('Escape')
-        await sleep(600)
-        // The chat bridge.
-        await page.goto(`${BASE}/chat`, { waitUntil: 'networkidle' })
-        await sleep(1500)
-        raw[`chat-${theme}`] = await shot(page, `chat-${theme}`)
         await ctx.close()
       }
     }
     // A phone: the terminal with its keys, the panel sheet, the drawer.
-    // 797 tall, not 844: the frame draws the status bar above it, and the
-    // panel's own header under a rounded corner was cut in half.
-    const phone = { viewport: { width: 390, height: 797 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true }
+    const phone = { viewport: { width: 390, height: 780 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true }
     {
       const { ctx, page } = await open(phone, theme, 'zh-CN')
       raw[`phone-term-${theme}`] = await shot(page, `phone-term-${theme}`)
@@ -391,101 +416,60 @@ try {
   }
 
   // ── Layout ───────────────────────────────────────────────────────────────
+  // Each picture is the panel's own pixels, corner to corner, with rounded
+  // corners and a hairline, on a transparent ground. The first set put every
+  // screenshot inside a drawn browser window on a gradient, which on GitHub
+  // read as a white margin round a grey box round the picture, and the theme
+  // comparison was two windows cut on a diagonal that did not meet
+  // (「图片有白边 切的位置不对齐」). Nothing here is drawn that the panel did
+  // not draw, except the corner and the line that says where the picture ends.
   const url = (p) => `data:image/png;base64,${readFileSync(p).toString('base64')}`
   const icon = readFileSync(join(ROOT, 'web', 'public', 'icon.svg'), 'utf8')
-  const GROUND = {
-    light: 'radial-gradient(120% 90% at 20% 0%, #ffffff 0%, #f1f0ec 55%, #e9e8e3 100%)',
-    dark: 'radial-gradient(120% 90% at 20% 0%, #24231f 0%, #161614 55%, #10100f 100%)',
-  }
   const FONT = `font-family: Inter, 'Inter Variable', -apple-system, 'Segoe UI', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;`
-  // A window: the panel in a browser frame with a soft shadow.
-  const win = (theme, src, label = 'panel.dev.internal:18443') => `
-    <div class="win ${theme}">
-      <div class="bar"><i></i><i></i><i></i><span>${label}</span></div>
-      <img src="${url(src)}">
-    </div>`
-  const css = `
-    *{box-sizing:border-box;margin:0}
-    body{${FONT}}
-    .stage{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center}
-    .win{border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
-    .win.light{background:#fbfbf9;box-shadow:0 0 0 1px rgb(20 20 15/.08),0 2px 6px rgb(20 20 15/.06),0 30px 70px rgb(20 20 15/.16)}
-    .win.dark{background:#1c1c1a;box-shadow:0 0 0 1px rgb(255 255 255/.08),0 2px 6px rgb(0 0 0/.4),0 30px 80px rgb(0 0 0/.6)}
-    .bar{height:34px;display:flex;align-items:center;gap:8px;padding:0 14px;position:relative;flex:none}
-    .light .bar{background:#f3f2ee;border-bottom:1px solid rgb(20 20 15/.07)}
-    .dark .bar{background:#232321;border-bottom:1px solid rgb(255 255 255/.06)}
-    .bar i{width:11px;height:11px;border-radius:50%;display:block}
-    .light .bar i{background:#d9d8d3}.dark .bar i{background:#3a3936}
-    .bar span{position:absolute;left:50%;transform:translateX(-50%);font-size:12px;padding:3px 12px;border-radius:6px}
-    .light .bar span{background:#e8e7e2;color:#55544f}.dark .bar span{background:#2e2d2a;color:#a19f99}
-    .win img{display:block;width:100%}
-    .phone{border-radius:54px;padding:11px;overflow:hidden}
-    .phone.light{background:#ecebe6;box-shadow:0 0 0 1px rgb(20 20 15/.1),0 30px 70px rgb(20 20 15/.18)}
-    .phone.dark{background:#0b0b0a;box-shadow:0 0 0 1px rgb(255 255 255/.1),0 30px 80px rgb(0 0 0/.65)}
-    .phone .screen{border-radius:44px;overflow:hidden}
-    .screen.light{background:#f4f3ef;color:#1a1a17}.screen.dark{background:#151514;color:#f2f0ec}
-    .status{height:30px;display:flex;align-items:center;justify-content:space-between;padding:4px 26px 0 30px;font-size:11px}
-    .status span{font-size:7px;letter-spacing:1px}
-    .phone img{display:block;width:100%}
-  `
+  const RING = { light: 'rgb(20 20 15 / .14)', dark: 'rgb(255 255 255 / .14)' }
+  const framed = (theme, src, radius) =>
+    `<div style="border-radius:${radius}px;overflow:hidden;box-shadow:0 0 0 1px ${RING[theme]};line-height:0"><img src="${url(src)}" style="display:block;width:100%"></div>`
+  const css = `*{box-sizing:border-box;margin:0}html,body{background:transparent}body{${FONT}}`
+  // CSS pixels in, twice as many device pixels out. One pixel of padding all
+  // round so the hairline, which is drawn outside the box, is in the picture.
   const render = async (name, w, h, body, scale = 2) => {
-    // The README's sizes are odd numbers of device pixels (1485, 1185), so the
-    // viewport is rounded up and the picture clipped to the exact size.
-    const ctx = await browser.newContext({ viewport: { width: Math.ceil(w / scale), height: Math.ceil(h / scale) }, deviceScaleFactor: scale })
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: scale })
     const page = await ctx.newPage()
     await page.setContent(`<!doctype html><html><head><style>${css}</style></head><body>${body}</body></html>`)
     await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode().catch(() => {}))))
-    await page.screenshot({ path: join(OUT, `${name}.png`), clip: { x: 0, y: 0, width: w / scale, height: h / scale } })
+    // The picture is the first element's box, not the viewport: what is not
+    // drawn is not in the picture, so there is no margin to be uneven.
+    await page.locator('body > *').first().screenshot({ path: join(OUT, `${name}.png`), omitBackground: true })
     await ctx.close()
     console.log(`  ${name}.png`)
   }
-
+  // A desktop picture: the 1440x860 window at 1200 wide.
+  const DESK = { w: 1200, h: Math.round((1200 * 860) / 1440) }
   for (const theme of ['light', 'dark']) {
-    // Hero: the workbench in a window.
-    await render(`hero-${theme}`, 2400, 1485, `
-      <div class="stage" style="width:1200px;height:742.5px;background:${GROUND[theme]}">
-        <div style="width:1128px">${win(theme, raw[`desk-${theme}-en`])}</div>
-      </div>`)
-    // The file viewer beside the settings.
-    await render(`viewer-settings-${theme}`, 2400, 1088, `
-      <div class="stage" style="width:1200px;height:544px;background:${GROUND[theme]};gap:28px;padding:0 28px">
-        <div style="flex:1">${win(theme, raw[`viewer-${theme}`])}</div>
-        <div style="flex:1">${win(theme, raw[`settings-${theme}`])}</div>
-      </div>`)
-    // Usage beside the chat bridge.
-    await render(`observability-${theme}`, 2400, 1088, `
-      <div class="stage" style="width:1200px;height:544px;background:${GROUND[theme]};gap:28px;padding:0 28px">
-        <div style="flex:1">${win(theme, raw[`usage-${theme}`])}</div>
-        <div style="flex:1">${win(theme, raw[`chat-${theme}`])}</div>
-      </div>`)
-    // Three phones.
-    await render(`mobile-showcase-${theme}`, 2400, 1185, `
-      <div class="stage" style="width:1200px;height:592.5px;background:${GROUND[theme]};gap:64px">
-        ${['term', 'sheet', 'drawer'].map((k) => `
-          <div class="phone ${theme}" style="width:252px"><div class="screen ${theme}"><div class="status"><b>9:41</b><span>●●● ▮</span></div><img src="${url(raw[`phone-${k}-${theme}`])}"></div></div>`).join('')}
+    for (const [name, src] of [['hero', `desk-${theme}-en`], ['slides', `slides-${theme}`], ['usage', `usage-${theme}`]]) {
+      await render(`${name}-${theme}`, DESK.w + 2, DESK.h + 2,
+        `<div style="padding:1px;width:${DESK.w + 2}px">${framed(theme, raw[src], 12)}</div>`)
+    }
+    // Three phones, the same size, tops level, even gaps, no device drawn.
+    const pw = 360, gap = 60
+    const ph = Math.round((pw * 780) / 390)
+    await render(`mobile-${theme}`, pw * 3 + gap * 2 + 2, ph + 2, `
+      <div style="padding:1px;display:flex;gap:${gap}px;align-items:flex-start">
+        ${['term', 'sheet', 'drawer'].map((k) => `<div style="width:${pw}px">${framed(theme, raw[`phone-${k}-${theme}`], 28)}</div>`).join('')}
       </div>`)
   }
-
-  // The two themes, one session, split on a diagonal.
-  await render('themes-showcase', 2400, 1350, `
-    <div class="stage" style="width:1200px;height:675px;background:linear-gradient(115deg,#f1f0ec 0 50%,#141413 50% 100%)">
-      <div style="position:relative;width:1110px;height:600px">
-        <div style="position:absolute;inset:0;clip-path:polygon(0 0,58% 0,42% 100%,0 100%)">${win('light', raw['desk-light-en'])}</div>
-        <div style="position:absolute;inset:0;clip-path:polygon(58% 0,100% 0,100% 100%,42% 100%)">${win('dark', raw['desk-dark-en'])}</div>
-      </div>
-    </div>`)
 
   // The architecture, drawn rather than photographed.
   const ARCH = {
     en: {
-      v: ['Viewers · any device', 'Browsers, phones, chat apps', ['Web / WSS', 'Passkey & TLS', 'Telegram / Feishu / WeChat', 'Share walls'], 'The page is a window, not the state. Close it, switch devices, or reload mid-build.'],
+      v: ['Viewers · any device', 'Browsers, phones, chat apps', ['Web / WSS', 'Passkey & TLS', 'Telegram / Feishu / WeChat', 'Share pages'], 'The page is a window, not the state. Close it, switch devices, or reload mid-build.'],
       wire: ['HTTPS / WSS', 'No telemetry'],
       c: ['Control plane · one binary', 'vibepanel', '(CGO_ENABLED=0)', ['Embedded SQLite', 'Verified upgrade', 'Viewer & editor', 'API & CLI'], 'Never owns a session PTY: restarting or upgrading the panel leaves every agent untouched.'],
       link: ['tmux -L vibepanel', 'Outlives the panel'],
       s: ['vibepanel-sessions.scope · its own pool', 'Agent processes under tmux', 'Its own memory ceiling: a runaway build is stopped there, and the panel keeps answering.'],
     },
     zh: {
-      v: ['查看端 · 任意设备', '浏览器 · 手机 · 聊天软件', ['Web / WSS', 'Passkey 与 TLS', 'Telegram / 飞书 / 微信', '分享大屏'], '页面只是一扇窗，不保存状态。关掉、换设备、构建中途刷新都可以。'],
+      v: ['查看端 · 任意设备', '浏览器 · 手机 · 聊天软件', ['Web / WSS', 'Passkey 与 TLS', 'Telegram / 飞书 / 微信', '分享页'], '页面只是一扇窗，不保存状态。关掉、换设备、构建中途刷新都可以。'],
       wire: ['HTTPS / WSS', '不上报任何数据'],
       c: ['控制面 · 单个二进制', 'vibepanel', '(CGO_ENABLED=0)', ['内置 SQLite', '校验后升级', '查看器与编辑器', 'API 与 CLI'], '从不持有会话的 PTY：重启或升级面板，所有 agent 都不受影响。'],
       link: ['tmux -L vibepanel', '比面板活得久'],
@@ -494,7 +478,7 @@ try {
   }
   const PALETTE = {
     light: { ground: '#f4f3ef', card: '#ffffff', line: 'rgb(20 20 15 / .09)', ink: '#1a1a17', ink2: '#5b5a55', chip: '#f1f0ec', accent: '#12694b', accentBg: '#e7f1ec', accentLine: 'rgb(18 105 75 / .28)', warn: '#c2560f', work: '#2d5be3' },
-    dark: { ground: '#151514', card: '#1e1e1c', line: 'rgb(255 255 255 / .08)', ink: '#f2f0ec', ink2: '#a19f99', chip: '#2a2927', accent: '#ff8a5b', accentBg: '#2a1f1a', accentLine: 'rgb(255 138 91 / .32)', warn: '#ffb35c', work: '#7f9cff' },
+    dark: { ground: '#1b1b19', card: '#252523', line: 'rgb(255 255 255 / .08)', ink: '#f2f0ec', ink2: '#a19f99', chip: '#2a2927', accent: '#ff8a5b', accentBg: '#2a1f1a', accentLine: 'rgb(255 138 91 / .32)', warn: '#ffb35c', work: '#7f9cff' },
   }
   for (const lang of ['en', 'zh']) {
     for (const theme of ['light', 'dark']) {
@@ -505,14 +489,17 @@ try {
       const eyebrow = (x, c = p.ink2, upper = true) => `<div style="font-size:10.5px;letter-spacing:${upper ? '.07em' : '0'};${upper ? 'text-transform:uppercase;' : ''}font-weight:600;color:${c}">${x}</div>`
       const title = (x, small = '') => `<div style="font-size:15px;font-weight:650;letter-spacing:-.01em;white-space:nowrap;color:${p.ink}">${x} <span style="font-weight:400;font-size:12.5px;color:${p.ink2}">${small}</span></div>`
       const body = (x) => `<div style="font-size:12.5px;line-height:1.55;color:${p.ink2}">${x}</div>`
-      const conn = ([a, b], dashed) => `<div style="width:136px;flex:none;display:flex;flex-direction:column;align-items:center;gap:6px">
+      const conn = ([a, b], dashed) => `<div style="width:136px;flex:none;align-self:center;display:flex;flex-direction:column;align-items:center;gap:6px">
           <code style="font:11.5px ui-monospace,Menlo,monospace;color:${p.ink}">${a}</code>
           <div style="width:100%;border-top:1.5px ${dashed ? 'dashed' : 'solid'} ${dashed ? p.accent : p.line}"></div>
           <div style="font-size:11px;color:${dashed ? p.accent : p.ink2};font-weight:${dashed ? 600 : 400}">${b}</div></div>`
       const agents = [['▲', p.warn, 'claude'], ['●', p.work, 'codex'], ['✓', p.accent, 'opencode']]
         .map(([g, c, n]) => `<span style="background:${p.card};border:1px solid ${p.line};border-radius:7px;padding:3px 9px;font-size:11.5px;color:${p.ink}"><b style="color:${c}">${g}</b> ${n}</span>`).join('')
-      await render(`arch-${lang}-${theme}`, 2250, 585, `
-        <div class="stage" style="width:1125px;height:292.5px;background:${p.ground};padding:0 20px">
+      // On nothing, like the photographs: the cards are the picture.
+      // Three cards the same height, edges level: a short card centred
+      // between two tall ones read as a layout that slipped.
+      await render(`arch-${lang}-${theme}`, 1125, 400, `
+        <div style="width:1125px;display:flex;align-items:stretch;padding:1px">
           ${card(eyebrow(t.v[0]) + title(t.v[1]) + `<div style="display:flex;flex-wrap:wrap;gap:6px">${chips(t.v[2])}</div>` + body(t.v[3]))}
           ${conn(t.wire, false)}
           ${card(eyebrow(t.c[0]) + title(t.c[1], t.c[2]) + `<div style="display:flex;flex-wrap:wrap;gap:6px">${chips(t.c[3])}</div>` + body(t.c[4]))}
@@ -523,7 +510,7 @@ try {
   }
 
   // The icon, as the README's header shows it.
-  await render('icon', 384, 384, `<div style="width:192px;height:192px">${icon.replace('<svg', '<svg width="192" height="192"')}</div>`)
+  await render('icon', 192, 192, `<div style="width:192px;height:192px">${icon.replace('<svg', '<svg width="192" height="192"')}</div>`)
 
   console.log(`\nwrote to ${OUT}${process.env.KEEP_RAW ? ` (raw in ${RAW})` : ''}`)
 } catch (err) {

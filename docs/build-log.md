@@ -30197,3 +30197,44 @@ Four things reported from a real panel the day after 1.60.
   Code's reports) and each passes alone. A guess that the login shell was
   still the foreground at the first poll was tested by slowing the start on
   purpose, and the old test passed anyway, so that change was not kept.
+
+## 2026-12-07 — A README with pictures that are only the panel
+
+「图片有白边 切的位置不对齐 好丑啊」, and the share wall was still in it.
+
+- Every picture had been a screenshot inside a drawn browser window on a
+  gradient. On GitHub that read as a white margin round a grey box round the
+  panel, and the theme comparison was two windows cut on a diagonal that did
+  not meet. Now each picture is the panel's own pixels, edge to edge, with
+  rounded corners and a hairline on a transparent ground, cropped to the
+  element rather than the viewport. Checked on GitHub's white and its
+  `#0d1117` before committing.
+- Out: the diagonal theme pair, the viewer-and-settings pair, the usage-and-
+  chat pair, the share editor and the share wall, and six pictures nothing
+  referenced. In: the slides viewer on a chart (the fixture deck less its two
+  failure slides, made in the script so it cannot drift), the token
+  dashboard alone, and three bare phones level and evenly spaced.
+- The phone terminal opened on "nal/resources 0.412s": the transcript had
+  been printed once at the first client's width and re-wrapped by tmux for
+  every other. The script redraws it at the size of the client taking the
+  picture.
+- The architecture's three cards are one height now; a short card centred
+  between two tall ones looked like a layout that slipped.
+- The text says what the panel does and drops the stale "v1.43.x" and the
+  sixteen-row table of checks, which belongs to AGENTS.md, not to someone
+  deciding whether to install this.
+
+### The httpapi tests that failed here every run, diagnosed
+
+head-check for this change failed the same four tests as before, and this
+time `TestAnUnreadableListingDoesNotEndEverySession` failed alone too, with
+the session already `done` before the bad listing. A probe listing the pane
+made it pass, which named the cause: the first poll lands between tmux's
+fork and its exec of `sleep`, when `pane_current_command` is `tmux`, and
+`IsShellCommand` counts `tmux` as a shell, so the detector says "done". CI's
+runners are fast enough to miss that window; this machine, running a panel
+with dozens of sessions, is not. It is a real if small fault and not only a
+test's: a session launched with an explicit non-agent command can read
+"done" (and fire a finished webhook) for one tick. Not changed here, because
+what `tmux` as the foreground command should mean is a decision for the
+detector, not for a README commit.
