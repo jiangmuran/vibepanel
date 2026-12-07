@@ -73,7 +73,7 @@ func TestTuneLeavesEverythingElseAlone(t *testing.T) {
 	}
 	before := `{
   "model": "opus",
-  "theme": "dark",
+  "outputStyle": "Explanatory",
   "env": {"SOMETHING_ELSE": "keep me"},
   "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "/x/report.sh done"}]}]}
 }`
@@ -92,8 +92,9 @@ func TestTuneLeavesEverythingElseAlone(t *testing.T) {
 	}
 	doc := read(t, path)
 
-	if doc["model"] != "opus" || doc["theme"] != "dark" {
-		t.Errorf("unrelated keys changed: model=%v theme=%v", doc["model"], doc["theme"])
+	// Not theme, which was the example here until it joined the list.
+	if doc["model"] != "opus" || doc["outputStyle"] != "Explanatory" {
+		t.Errorf("unrelated keys changed: model=%v outputStyle=%v", doc["model"], doc["outputStyle"])
 	}
 	env, _ := doc["env"].(map[string]any)
 	if env["SOMETHING_ELSE"] != "keep me" {
@@ -275,5 +276,94 @@ func TestEveryTweakSpeaksBothLanguages(t *testing.T) {
 		if strings.EqualFold(strings.TrimSpace(tw.What), key) {
 			t.Errorf("%s: the description just repeats the key", key)
 		}
+	}
+}
+
+// writeDoc puts a settings.json in place, for the upgrade tests.
+func writeDoc(t *testing.T, home string, doc map[string]any) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(settingsIn(home)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(doc)
+	if err := os.WriteFile(settingsIn(home), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// tunedBefore is a file somebody said yes to before theme was on the list,
+// with their own dark theme in it.
+func tunedBefore(t *testing.T, home string) {
+	t.Helper()
+	doc := map[string]any{"theme": "dark", "model": "opus"}
+	for _, tw := range Tweaks() {
+		if !tw.Late {
+			if err := place(doc, tw.Path, tw.Want); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	writeDoc(t, home, doc)
+}
+
+// Somebody who said yes to the list gets the key added since, once, and a
+// change they make back afterwards is theirs.
+func TestAnUpdateGivesANewKeyToSomebodyWhoSaidYes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	tunedBefore(t, home)
+	marker := filepath.Join(t.TempDir(), "offered.json")
+
+	wrote, err := UpgradeTune(marker)
+	if err != nil {
+		t.Fatalf("UpgradeTune: %v", err)
+	}
+	doc := read(t, settingsIn(home))
+	if doc["theme"] != "auto" || len(wrote) != 1 || wrote[0] != "theme" {
+		t.Fatalf("theme = %v, wrote %v; want auto, [theme]", doc["theme"], wrote)
+	}
+	if doc["model"] != "opus" {
+		t.Errorf("model = %v: a key the panel does not own was lost", doc["model"])
+	}
+
+	// They set it back. The next start leaves it.
+	doc["theme"] = "dark"
+	writeDoc(t, home, doc)
+	if wrote, err := UpgradeTune(marker); err != nil || len(wrote) != 0 {
+		t.Fatalf("second start wrote %v (err %v)", wrote, err)
+	}
+	if got := read(t, settingsIn(home))["theme"]; got != "dark" {
+		t.Errorf("theme = %v: the person's own answer was overwritten", got)
+	}
+}
+
+// Somebody who never said yes -- no file, or a file without the rest of the
+// list -- gets nothing, and is not asked again on the next start.
+func TestAnUpdateWritesNothingForSomebodyWhoDidNotSayYes(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T, home string){
+		"no file":   func(*testing.T, string) {},
+		"their own": func(t *testing.T, home string) { writeDoc(t, home, map[string]any{"theme": "dark"}) },
+		"half the list": func(t *testing.T, home string) {
+			writeDoc(t, home, map[string]any{"theme": "dark", "autoUploadSessions": false})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			setup(t, home)
+			before, _ := os.ReadFile(settingsIn(home))
+			marker := filepath.Join(t.TempDir(), "offered.json")
+
+			if wrote, err := UpgradeTune(marker); err != nil || len(wrote) != 0 {
+				t.Fatalf("wrote %v (err %v) without consent", wrote, err)
+			}
+			after, _ := os.ReadFile(settingsIn(home))
+			if string(before) != string(after) {
+				t.Errorf("the file changed:\n%s\n->\n%s", before, after)
+			}
+			if _, err := os.Stat(marker); err != nil {
+				t.Errorf("the key was not recorded as offered: %v", err)
+			}
+		})
 	}
 }

@@ -1206,9 +1206,15 @@ func (c *Conn) applyScheme(sessionID string, dark *bool) {
 	// Codex drew its message box for a light terminal inside a dark one.
 	// 「codex 用户消息框的文字和背景颜色一样」, measured as a 222,224,227
 	// background under light-grey default text.
-	c.h.Manager.RememberScheme(*dark)
-	if s != nil {
-		s.live.SetScheme(*dark)
+	//
+	// Only a palette that became the session's: a phone glancing at a session
+	// a desk drives does not decide what the next one is drawn for.
+	if s == nil {
+		c.h.Manager.RememberScheme(*dark)
+		return
+	}
+	if s.live.SetScheme(c.clientID, *dark) {
+		c.h.Manager.RememberScheme(*dark)
 	}
 }
 

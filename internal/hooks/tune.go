@@ -1,8 +1,11 @@
 package hooks
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"sort"
 )
 
 // Settings the panel offers to change in ~/.claude/settings.json, beyond hooks.
@@ -39,6 +42,9 @@ type Tweak struct {
 	// yes to.
 	What   string
 	WhatZH string
+	// Late marks a key added after people had already said yes to the list.
+	// UpgradeTune gives it to them on the panel's next start; see there.
+	Late bool
 }
 
 // Say picks the language. Anything but "zh" is English, so a missing or
@@ -102,6 +108,23 @@ func Tweaks() []Tweak {
 			Want:   "0",
 			What:   "the anthropic-billing-header (cc_version, cc_entrypoint) is not sent",
 			WhatZH: "不再发送 anthropic-billing-header（cc_version、cc_entrypoint）",
+		},
+		{
+			// What makes Claude Code's colours the panel's. "auto" asks the
+			// terminal for its background (OSC 11), which the panel answers
+			// from the browser's theme, and turns on mode 2031, so a running
+			// Claude Code repaints itself when the theme changes -- measured
+			// against tmux 3.6 and Claude Code 2.1.337. On "dark" it never
+			// asks, and on a light panel drew its dark message bars and diff
+			// blocks inside a white terminal.
+			//
+			// Here rather than in .claude.json because this file wins: theme
+			// "auto" in .claude.json under "dark" here is still dark.
+			Path:   []string{"theme"},
+			Want:   "auto",
+			What:   "the theme follows the terminal, so the panel's light and dark (the CLI calls it Auto (match terminal))",
+			WhatZH: "主题跟随终端，也就是跟随面板的浅色和深色（CLI 的说法是 Auto (match terminal)）",
+			Late:   true,
 		},
 	}
 }
@@ -280,4 +303,102 @@ func keyOf(path []string) string {
 		out += s
 	}
 	return out
+}
+
+// UpgradeTune gives the Late keys to somebody who already said yes to the
+// rest, once, on the panel's next start after an update.
+//
+// The consent is read off the file, the way UpgradeClaude reads it off the
+// hooks: every key that is not Late already says what this list would write,
+// which is what saying yes at install or on the settings page leaves behind
+// and nothing else does. Somebody who said no, or never ran it, has none of
+// them and gets nothing.
+//
+// Once per key, and the record is offeredPath rather than the file, because a
+// key the panel wrote can be changed back. Somebody who sets the theme to dark
+// again after this ran has answered, and the next start must not overwrite the
+// answer. A key is recorded as offered whether or not it was written, so the
+// test is made once, against the file as it was when the key arrived.
+//
+// Returns the keys it wrote.
+func UpgradeTune(offeredPath string) ([]string, error) {
+	offered := map[string]bool{}
+	if b, err := os.ReadFile(offeredPath); err == nil {
+		var keys []string
+		if json.Unmarshal(b, &keys) == nil {
+			for _, k := range keys {
+				offered[k] = true
+			}
+		}
+	}
+	var fresh []Tweak
+	for _, tw := range Tweaks() {
+		if tw.Late && !offered[keyOf(tw.Path)] {
+			fresh = append(fresh, tw)
+		}
+	}
+	if len(fresh) == 0 {
+		return nil, nil
+	}
+
+	editMu.Lock()
+	defer editMu.Unlock()
+	st, err := InspectTune()
+	if err != nil {
+		// Not JSON: nothing is written and nothing recorded, so the next
+		// start asks again once the file is readable.
+		return nil, err
+	}
+	// No file means none of the rest is there either, which answers it.
+	consented := true
+	late := map[string]bool{}
+	for _, tw := range fresh {
+		late[keyOf(tw.Path)] = true
+	}
+	for i, tw := range Tweaks() {
+		if !tw.Late && !st.Rows[i].Same {
+			consented = false
+		}
+	}
+
+	var wrote []string
+	if consented {
+		doc, err := readSettings(st.Path)
+		if err != nil {
+			return nil, err
+		}
+		for i, tw := range Tweaks() {
+			if late[keyOf(tw.Path)] && !st.Rows[i].Same {
+				if err := place(doc, tw.Path, tw.Want); err != nil {
+					return nil, err
+				}
+				wrote = append(wrote, keyOf(tw.Path))
+			}
+		}
+		if len(wrote) > 0 {
+			if info, lerr := os.Lstat(st.Path); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+				return nil, fmt.Errorf("hooks: %s is a symlink; apply the Claude Code settings from the settings page", st.Path)
+			}
+			if err := backup(st.Path); err != nil {
+				return nil, err
+			}
+			if err := writeSettings(st.Path, doc); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	for k := range late {
+		offered[k] = true
+	}
+	keys := make([]string, 0, len(offered))
+	for k := range offered {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	b, _ := json.Marshal(keys)
+	if err := os.MkdirAll(filepath.Dir(offeredPath), 0o700); err != nil {
+		return wrote, err
+	}
+	return wrote, os.WriteFile(offeredPath, b, 0o600)
 }

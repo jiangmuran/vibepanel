@@ -30467,3 +30467,40 @@ with OSC 11, a detached pane answers nothing, and `theme` in
 recorded under a `CLAUDE_CONFIG_DIR` copy with the theme written into both
 files. And the phones were photographed on whichever session the panel chose,
 because the row to click was in the closed drawer.
+
+## Claude Code's colours follow whoever drives the session
+
+Claude Code on a light panel drew dark message bars and dark diff blocks. Not
+a rendering problem: `~/.claude/settings.json` said `"theme": "dark"`, so it
+never asked. With `"auto"` it asks the terminal for its background (OSC 11),
+which the panel already answers from the browser's theme, and it turns on mode
+2031, so it repaints itself when told the palette changed. Measured by driving
+a real tmux 3.6 client under Claude Code 2.1.337: light answer, light colours;
+`997;1n`, dark within a second; `997;2n`, light again. Repainting in the
+renderer was never needed. The program draws its own colours when it is told
+which way round the terminal is.
+
+Two changes follow.
+
+- **The palette follows control.** `SetScheme` was last-writer-wins: a phone
+  on the dark theme glancing at a session a light desk drives repainted the
+  desk's agent dark, and back again when the desk next spoke. Each viewer's
+  palette is now recorded and only the controller's is the session's. Taking
+  control takes the palette with it, and a grid frozen for a viewer who left
+  keeps that viewer's palette as it keeps their size. The manager's default for
+  sessions attached before anybody speaks remembers only a palette that became
+  some session's.
+- **`theme: "auto"` is on the Claude Code list** (`internal/hooks/tune.go`), so
+  the installer and the settings page offer it with the rest. It is in
+  `settings.json` and not `.claude.json` because `settings.json` wins: `auto` in
+  one under `dark` in the other is still dark.
+
+The list was only ever applied when somebody said yes, at install or on the
+settings page, so a key added later reached nobody who had already answered.
+`UpgradeTune` runs at start and gives a key marked `Late` to a file that
+already has every other key on the list, which is what saying yes leaves
+behind. It does this once per key, recorded in `hooks/tune-offered.json` under
+the data directory and not in the file: a theme somebody sets back to dark
+afterwards is their answer, and the next start must leave it. A guard that a
+missing file is not consent turned out to be redundant under mutation (a
+missing file has none of the rest either) and was removed.
