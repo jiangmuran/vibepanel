@@ -30282,3 +30282,84 @@ passed whole on this machine for the first time.
   the chat commands and the assistant's `ok`, share pages and plugins in two
   lines, TLS and in-place upgrades, `me notify`, environment variables, and
   a short development section.
+
+## 2026-12-07 — Keeping the screen on, and the settings put in order
+
+### 不息屏
+
+A phone propped beside the keyboard to watch an agent went dark every thirty
+seconds. `web/src/wakeLock.ts` is the only thing that touches
+`navigator.wakeLock`: a `ScreenKeeper` whose one `apply()` decides whether
+the lock should be held, fed by the preference, `visibilitychange`, the idle
+timer and interaction (pointerdown, keydown, input and wheel on `window` in
+the capture phase, because xterm stops propagation of every key it handles
+and a bubble listener never hears terminal typing).
+
+- Per device, `localStorage["vibepanel.screen"]`: `always`, `5`/`15`/`30`
+  (minutes without interaction), or `system`. Nothing stored means `always`
+  on a coarse pointer and `system` on a mouse.
+- The browser releases the lock whenever the page is hidden and never gives
+  it back, so it is asked for again on every return to visible. A lock
+  released while visible (battery saver) is reported, not re-requested from
+  its own release handler, or a refusing browser is asked in a loop.
+- Status is `off | insecure | unsupported | requesting | held | hidden |
+  idle | refused`, written to `<html data-wake-lock>` and shown under the
+  choice. `insecure` (plain http: the API does not exist outside a secure
+  context) and `unsupported` (iOS Safari before 16.4) are separate sentences,
+  because one is fixed by https and the other only by another browser.
+- Headless Chromium refuses every screen lock (`refused` at every width in
+  the first screenshots), so render-check gives its pages a fake
+  `navigator.wakeLock` and a switchable visibility, and uses Playwright's
+  clock for the fifteen minutes. Removing the re-acquire on visible
+  (`k.visibility()` in the hook's listener) turned that step red.
+
+### Settings: five groups to seven, three folds, fewer walls
+
+Read in both languages and themes at 1440, 820 and 390 wide before touching
+it. What it was, what it is, and why:
+
+| before | after |
+|---|---|
+| **Sessions**: Claude accounts, launch profiles, state reporting, Claude Code settings, share skill, pasted images, idle archive, temporary sessions — four screens | **Sessions**: accounts, profiles, pasted images, idle archive, temporary sessions |
+| | **Agents** (new): state reporting, Claude Code settings, share skill |
+| Notifications, Account, Resources | unchanged |
+| **This panel**: theme, update, status, storage, time zone, network and access, restart, keys, renderer, local echo, first run | **This panel**: update, status, storage; *folded*: time zone, network and access, restart |
+| | **Display & input** (new): theme, keep the screen on, keys; *folded*: renderer and local echo; first run |
+
+- Agents came out of Sessions because every row of those three names a file
+  in an agent's home directory; between launch profiles and pasted images
+  they made Sessions four screens long. The "states are being guessed"
+  notice asks for `reporting` and now lands on Agents (the wiring test's
+  pinned group changed with it, on purpose).
+- Display & input came out of This panel because all of it is kept in the
+  browser, and it sat under the tmux socket and the restart button: finding
+  the theme meant reading past the listening address. The screen setting is
+  there, where somebody looking for "screen" looks.
+- Folds (`Fold` in settings/parts.tsx, a `<details>`) for what is set once:
+  the environment file is a wall of eight fields, and the renderer and local
+  echo are ways out of a terminal that draws wrong. A deep link to a folded
+  section opens its fold (`OpenAtContext`).
+- Walls redrawn: pasted images was three questions stacked as nine radio
+  lines, now three label/answer rows; keys, renderer and local echo are
+  answers on one line; Claude Code's settings were a four-column table that
+  broke `attribution.commit` mid-word on a phone, now a list of key, value
+  and description; the environment fields were a flex row whose input shrank
+  to 90px beside a 224px label on a phone, now stacked below `@lg`; the
+  activity log's fixed columns ran the address off a phone's edge, now two
+  lines per entry below `@lg`.
+- The dialog is one height at `@xl` and up, so pressing a rail item no longer
+  moves the rail under the pointer. That needed a container on the backdrop:
+  no ancestor declared one, so every `@xl:` written against the dialog had
+  matched nothing at any width.
+- English that was never in the dictionary: the hooks restart notice, Copy,
+  the status rows ("on tmux … attached", "any address", certificate days).
+- A shorter Sessions found a focus-trap bug: `useDialogFocus` counted every
+  radio as a Tab stop, so the dialog's "last" element was an unchecked radio
+  the browser never tabs to, and Tab from the checked one before it left the
+  dialog. render-check's thirty presses had never reached the end of the
+  four-screen Sessions; they reach it now. A named radio group is one stop.
+- Plugins may name the two new groups: `plugins.SettingsGroups` and the v1
+  contract file gained `agents` and `device` (contracts only grow).
+- Checks: render-check's rail counts are 7, the hooks steps go to Agents, the
+  renderer and local echo steps go to Display & input and open the fold
+  through its summary; shots.mjs photographs all seven.

@@ -81,6 +81,7 @@ import { copyTextInGesture } from './clipboard'
 import { notifyOnArchivedWaiting, notifyOnNotice, notifyOnResourceAlert, notifyOnWaiting } from './notify'
 import { readSkipped, shouldNotice, writeSkipped } from './components/updateView'
 import { t, useLang } from './i18n'
+import { useScreenKeeper } from './wakeLock'
 import { PluginHeaderItems, usePlugins } from './components/plugins/slots'
 import { extTabs as pluginTabs } from './components/plugins/host'
 import { onOpen as onPluginOpen } from './components/plugins/open'
@@ -278,6 +279,9 @@ const KEEP_TERMINALS = 3
 
 export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void }) {
   useLang()
+  // Signed in and looking at the console: the only time the screen is worth
+  // keeping on. Not on the sign-in page, and not on a share page.
+  useScreenKeeper()
   const socket = useMemo(() => new PanelSocket(), [])
   const disconnected = useDisconnected(socket)
   const narrow = useMediaQuery(NARROW_QUERY)

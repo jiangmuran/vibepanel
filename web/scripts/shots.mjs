@@ -585,7 +585,7 @@ try {
       if (wants('settings', size)) {
         await page.locator('[data-testid="settings-open"]').first().click().catch(() => {})
         await sleep(800)
-        for (const group of ['sessions', 'notify', 'account', 'resources', 'panel']) {
+        for (const group of ['sessions', 'agents', 'notify', 'account', 'resources', 'device', 'panel']) {
           await page.locator(`[data-testid="settings-group-${group}"]`).click().catch(() => {})
           await sleep(700)
           await shoot(page, `x-settings-${group}-${tag}`)

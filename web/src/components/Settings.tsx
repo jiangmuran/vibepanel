@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Bell, Gauge, MemoryStick, MessageSquare, Puzzle, Share2, Terminal, UserRound, X } from 'lucide-react'
+import { ArrowUpRight, Bell, Bot, Gauge, MemoryStick, MessageSquare, MonitorSmartphone, Puzzle, Share2, Terminal, UserRound, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
 import { api } from '../protocol/api'
@@ -12,9 +12,11 @@ import { LanguageSwitch } from './LanguageSwitch'
 import { PluginSections } from './plugins/slots'
 import { AccountGroup } from './settings/AccountGroup'
 import { NotificationsGroup } from './settings/NotificationsGroup'
+import { DeviceGroup } from './settings/DeviceGroup'
 import { PanelGroup } from './settings/PanelGroup'
+import { OpenAtContext } from './settings/openAt'
 import { ResourcesGroup } from './settings/ResourcesGroup'
-import { SessionsGroup } from './settings/SessionsGroup'
+import { AgentsGroup, SessionsGroup } from './settings/SessionsGroup'
 import {
   GROUP_TITLE,
   SETTINGS_GROUPS,
@@ -27,9 +29,11 @@ import type { ThemeChoice } from './theme'
 /** One glyph per rail item, so the rail is scannable before it is read. */
 const GROUP_ICON: Record<SettingsGroup, LucideIcon> = {
   sessions: Terminal,
+  agents: Bot,
   notify: Bell,
   account: UserRound,
   resources: MemoryStick,
+  device: MonitorSmartphone,
   panel: Gauge,
 }
 
@@ -38,13 +42,13 @@ const GROUP_ICON: Record<SettingsGroup, LucideIcon> = {
  *
  * This was twelve sections in one scroll, and finding anything meant reading
  * past everything: 「太长太恶心了」. What is on screen now is the group you asked
- * for. groups.ts holds the five and the argument for that particular five.
+ * for. groups.ts holds the seven and the argument for each.
  *
  * Callers name a **section**, never a group — `openAt` — so the sidebar's
  * "states are being guessed" notice asks for state reporting and lands on
  * whichever rail item holds it today.
  *
- * The rail is the same five buttons and two links at every width; below `sm`
+ * The rail is the same seven buttons and three links at every width; below `sm`
  * it is a row
  * above the body that scrolls sideways instead of a column beside it. That is
  * a CSS branch and not a JavaScript one, on purpose: `components/chrome.ts`
@@ -140,7 +144,11 @@ export function Settings({
   }, [])
 
   return (
-    <div className="vp-backdrop absolute inset-0 z-30 flex items-end justify-center overflow-y-auto bg-black/45 p-0 @xl:items-start @xl:px-4 @xl:py-8" style={{ alignItems: 'center' }}>
+    // A container, so the dialog's own `@xl:` has something to ask: no
+    // ancestor declares one, and a fixed height written there matched nothing
+    // at any width. The `@xl:` classes on this element itself still ask an
+    // ancestor and still match nothing; the inline alignItems is what centres.
+    <div className="vp-backdrop @container absolute inset-0 z-30 flex items-end justify-center overflow-y-auto bg-black/45 p-0 @xl:items-start @xl:px-4 @xl:py-8" style={{ alignItems: 'center' }}>
       <div
         ref={dialogRef}
         data-testid="settings"
@@ -148,7 +156,10 @@ export function Settings({
         role="dialog"
         aria-modal="true"
         aria-labelledby="vp-settings-title"
-        className="vp-panel-in @container flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-vp-lg border border-hairline-strong bg-surface shadow-2xl mx-3"
+        // One height for every group once there is room: the dialog was as
+        // tall as the group showing, so pressing a rail item moved the rail
+        // itself, and the item just pressed slid out from under the pointer.
+        className="vp-panel-in @container flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-vp-lg border border-hairline-strong bg-surface shadow-2xl mx-3 @xl:h-[min(90dvh,46rem)]"
       >
         <div className="flex flex-wrap items-center gap-2 border-b border-hairline px-5 py-3">
           <h2 id="vp-settings-title" className="mr-auto text-vp-md font-semibold tracking-tight text-ink">
@@ -285,11 +296,15 @@ export function Settings({
             data-slide={slide.dir}
             className="vp-pane-slide min-h-0 min-w-0 flex-1 overflow-y-auto pr-1"
           >
-            {group === 'sessions' && <SessionsGroup />}
-            {group === 'notify' && <NotificationsGroup />}
-            {group === 'account' && <AccountGroup info={info} />}
-            {group === 'resources' && <ResourcesGroup sessions={sessions} focus={focusSession} />}
-            {group === 'panel' && <PanelGroup info={info} theme={theme} onThemeChange={onThemeChange} />}
+            <OpenAtContext.Provider value={openAt}>
+              {group === 'sessions' && <SessionsGroup />}
+              {group === 'agents' && <AgentsGroup />}
+              {group === 'notify' && <NotificationsGroup />}
+              {group === 'account' && <AccountGroup info={info} />}
+              {group === 'resources' && <ResourcesGroup sessions={sessions} focus={focusSession} />}
+              {group === 'device' && <DeviceGroup theme={theme} onThemeChange={onThemeChange} />}
+              {group === 'panel' && <PanelGroup info={info} />}
+            </OpenAtContext.Provider>
             {/* What plugins add under this rail item: a frame per
                 settings.section entry whose group is this one, after the
                 panel's own sections. docs/plugins.md §5. */}

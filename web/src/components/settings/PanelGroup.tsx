@@ -1,19 +1,13 @@
-import { useRef } from 'react'
 import { EnvSettings } from './EnvSettings'
 import { TimeZone } from './TimeZone'
 import { StorageSettings } from './StorageSettings'
 import { RestartPanel } from './RestartPanel'
-import { TourAgain } from './TourAgain'
-import { KeyboardSettings } from './KeyboardSettings'
-import { RendererSettings } from './RendererSettings'
-import { LocalEchoSettings } from './LocalEchoSettings'
 import type { SettingsInfo } from '../../protocol/wire'
-import { t, useLang } from '../../i18n'
+import { t } from '../../i18n'
 import { safeText } from '../text'
 import { formatBytes } from '../bytes'
 import { UpdateSection } from '../UpdateSection'
-import { useSlidingMarker } from '../useSlidingMarker'
-import { Row, Section } from './parts'
+import { Fold, Row, Section } from './parts'
 
 function duration(seconds: number): string {
   const d = Math.floor(seconds / 86400)
@@ -30,9 +24,9 @@ const CERT_WARN_MS = 14 * 24 * 60 * 60 * 1000
 function certLabel(unixSeconds: number): string {
   const at = new Date(unixSeconds * 1000)
   const left = at.getTime() - Date.now()
-  if (left <= 0) return `expired ${at.toLocaleDateString()}`
+  if (left <= 0) return t('set.certExpired', { date: at.toLocaleDateString() })
   const days = Math.floor(left / 86_400_000)
-  return `${at.toLocaleDateString()} · ${days} day${days === 1 ? '' : 's'} left`
+  return t('set.certLeft', { date: at.toLocaleDateString(), n: days })
 }
 
 function certTone(unixSeconds: number): 'normal' | 'warn' | 'bad' {
@@ -51,79 +45,15 @@ function certTone(unixSeconds: number): 'normal' | 'warn' | 'bad' {
  * `info` is null until the first poll answers, which is why the status block is
  * conditional and the update block is not — one of them is a view of the
  * server and the other is a button.
+ *
+ * What is kept in the browser — theme, screen, keys, renderer — moved to its
+ * own group (DeviceGroup). The time zone, the environment file and the restart
+ * are folded under one heading: each is set once, at install, and the three
+ * are one sentence ("these take effect on the next start", then the button).
  */
-import type { ThemeChoice } from '../theme'
-import { BUILT_IN_THEMES } from '../theme'
-
-// Each theme's ground and its accent, split on the diagonal: the accent is
-// what tells the two apart at a glance (green light, coral dark), more than
-// the ground does. Literals because the swatch has to show a theme that is
-// not the one applied; styles.css holds the same values as tokens.
-function swatchBg(c: 'system' | (typeof BUILT_IN_THEMES)[number]): string {
-  if (c === 'light') return 'linear-gradient(135deg, #f5f5f1 50%, #12694b 50%)'
-  if (c === 'dark') return 'linear-gradient(135deg, #141413 50%, #ff8a5b 50%)'
-  return 'linear-gradient(135deg, #f5f5f1 50%, #141413 50%)'
-}
-
-export function PanelGroup({
-  info,
-  theme,
-  onThemeChange,
-}: {
-  info: SettingsInfo | null
-  theme?: ThemeChoice
-  onThemeChange?: (next: ThemeChoice) => void
-}) {
-  const lang = useLang()
-  const choices = ['system', ...BUILT_IN_THEMES] as const
-  const themeRef = useRef<HTMLDivElement>(null)
-  const marker = useSlidingMarker(themeRef, `${theme ?? ''}:${lang}`)
+export function PanelGroup({ info }: { info: SettingsInfo | null }) {
   return (
     <>
-      {theme !== undefined && onThemeChange && (
-        <div className="mb-6">
-          <h3 className="mb-2 text-vp-base font-semibold tracking-tight text-ink">{t('app.theme')}</h3>
-          <div
-            ref={themeRef}
-            className="vp-segmented w-fit max-w-full"
-            role="radiogroup"
-            aria-label={t('app.theme')}
-            data-testid="settings-theme-picker"
-            data-marker={marker ? 'on' : 'off'}
-          >
-            {marker && (
-              <span
-                aria-hidden="true"
-                className="vp-marker-2d"
-                style={{
-                  width: marker.width,
-                  height: marker.height,
-                  transform: `translate3d(${marker.left}px, ${marker.top}px, 0)`,
-                }}
-              />
-            )}
-            {choices.map((c) => (
-              <button
-                key={c}
-                type="button"
-                role="radio"
-                aria-checked={theme === c}
-                data-active={theme === c ? 'true' : 'false'}
-                data-testid={`settings-theme-${c}`}
-                onClick={() => onThemeChange(c)}
-                className="vp-tab shrink-0 gap-1.5 px-2.5 text-vp-sm whitespace-nowrap"
-              >
-                <span
-                  aria-hidden="true"
-                  className="h-2.5 w-2.5 shrink-0 rounded-full border border-hairline-strong"
-                  style={{ background: swatchBg(c) }}
-                />
-                {t(`theme.${c}`)}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
       <Section id="update" title={t('upd.title')}>
         <UpdateSection />
       </Section>
@@ -134,7 +64,7 @@ export function PanelGroup({
             <Row label={t('set.uptime')} value={duration(info.uptime)} />
             <Row
               label={t('set.sessions')}
-              value={`${info.sessions} on tmux ${info.tmuxVersion} · ${info.attached} attached`}
+              value={t('set.sessionsValue', { n: info.sessions, v: info.tmuxVersion, m: info.attached })}
             />
             <Row label={t('set.viewers')} value={String(info.viewers)} />
             <Row label={t('set.socket')} value={info.tmuxSocket} />
@@ -176,20 +106,18 @@ export function PanelGroup({
             )}
             <Row
               label={t('set.access')}
-              value={info.allowAll ? 'any address' : 'restricted by --allow-from'}
+              value={info.allowAll ? t('set.accessAny') : t('set.accessRestricted')}
             />
             <Row label={t('set.signedIn')} value={info.username} />
           </div>
         </Section>
       )}
       <StorageSettings />
-      <TimeZone info={info} />
-      <EnvSettings />
-      <RestartPanel />
-      <KeyboardSettings />
-      <RendererSettings />
-      <LocalEchoSettings />
-      <TourAgain />
+      <Fold id="startup" title={t('set.foldStartup')} sections={['timezone', 'env', 'restart']}>
+        <TimeZone info={info} />
+        <EnvSettings />
+        <RestartPanel />
+      </Fold>
     </>
   )
 }

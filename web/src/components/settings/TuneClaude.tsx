@@ -87,42 +87,40 @@ function TuneBody({
   return (
     <>
       <p className="mb-2 text-vp-sm text-ink-2">{t('tune.what')}</p>
-      <div className="mb-3 overflow-x-auto rounded-vp border border-hairline">
-        <table className="w-full border-collapse text-vp-sm">
-          <tbody>
-            {st.rows.map((r) => (
-              <tr key={r.key} className="border-b border-hairline last:border-0" data-tune-row={r.key}>
-                <td className="px-2 py-1.5 align-top">
-                  {/* The state as a shape, not only a colour (red line 4): a
-                      tick for already-set, a dot for would-change. */}
-                  <span
-                    aria-hidden
-                    className={r.same ? 'text-state-done' : 'text-accent'}
-                    title={r.same ? t('tune.already') : t('tune.would')}
-                  >
-                    {r.same ? '✓' : '•'}
-                  </span>
-                </td>
-                <td className="px-2 py-1.5 align-top font-mono text-vp-xs break-all text-ink">
-                  {r.key}
-                </td>
-                <td className="px-2 py-1.5 align-top text-ink-2">{zh ? r.whatZh : r.what}</td>
-                <td className="px-2 py-1.5 text-right align-top font-mono text-vp-xs whitespace-nowrap text-ink-2">
+      {/* A list, not a table. As four columns it broke each key mid-word on
+          a phone (`attributio / n.commit`) and squeezed the description into
+          a column three words wide. Now each row is the key and its value on
+          one line with the description under them, at every width. */}
+      <ul className="mb-3 rounded-vp border border-hairline text-vp-sm">
+        {st.rows.map((r) => (
+          <li key={r.key} className="flex gap-2 border-b border-hairline px-3 py-2 last:border-0" data-tune-row={r.key}>
+            {/* The state as a shape, not only a colour (red line 4): a tick for
+                already-set, a dot for would-change. */}
+            <span
+              aria-hidden
+              className={`shrink-0 leading-5 ${r.same ? 'text-state-done' : 'text-accent'}`}
+              title={r.same ? t('tune.already') : t('tune.would')}
+            >
+              {r.same ? '✓' : '•'}
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <code className="min-w-0 font-mono text-vp-xs break-all text-ink">{r.key}</code>
+                <span className="shrink-0 font-mono text-vp-xs text-ink-2">
                   {JSON.stringify(r.want)}
                   {/* What is being replaced, when it was something. A row that
                       lists only the new value tells somebody their setting is
                       gone by not mentioning it. */}
                   {!r.same && r.have !== undefined && r.have !== null && (
-                    <div className="text-ink-3">
-                      {t('tune.was', { v: JSON.stringify(r.have) })}
-                    </div>
+                    <span className="ml-2 text-ink-3">{t('tune.was', { v: JSON.stringify(r.have) })}</span>
                   )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                </span>
+              </div>
+              <div className="mt-0.5 text-ink-2">{zh ? r.whatZh : r.what}</div>
+            </div>
+          </li>
+        ))}
+      </ul>
 
       <div className="flex flex-wrap items-center gap-2">
         <button

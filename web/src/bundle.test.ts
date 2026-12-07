@@ -40,7 +40,11 @@ describe('the bundle', () => {
   })
 
   it('stays inside its sizes', () => {
-    expect(main!.bytes, `${main!.name}`).toBeLessThanOrEqual(1_400_000)
+    // 1.40 MB until the screen keeper and the settings' two new groups, folds
+    // and both languages of their strings took it 590 bytes over; all of it
+    // is drawn on the settings page or runs from the first paint, so none of
+    // it can wait in a chunk.
+    expect(main!.bytes, `${main!.name}`).toBeLessThanOrEqual(1_410_000)
     // 48 KB in batch 1; Prism's core joined it in batch 2, about 22 KB; 7a's
     // page keys, footer and the PDF view's wiring, about 2 KB; 7b's notebook
     // parser -- needed here, to know a notebook is one before drawing it --

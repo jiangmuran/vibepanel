@@ -116,7 +116,7 @@ describe('what opens the dialog', () => {
     expect(handler, 'App.tsx no longer wires the sidebar notice to the settings dialog')
       .not.toBeNull()
     expect(handler![1]).toContain("setSettingsAt('reporting')")
-    expect(groupOf('reporting')).toBe('sessions')
+    expect(groupOf('reporting')).toBe('agents')
   })
 })
 

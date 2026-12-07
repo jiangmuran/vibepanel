@@ -94,8 +94,8 @@ func Slots() []string {
 }
 
 // SettingsGroups are the settings rail items a declarative settings schema
-// may ask to be drawn under. The same five as web/src/components/settings/groups.ts.
-var SettingsGroups = []string{"sessions", "notify", "account", "resources", "panel"}
+// may ask to be drawn under. The same seven as web/src/components/settings/groups.ts.
+var SettingsGroups = []string{"sessions", "agents", "notify", "account", "resources", "device", "panel"}
 
 // idPattern is a plugin's id: lower-case, digits and dashes, 3-40 characters,
 // starting with a letter. It becomes a URL path segment, a CSS attribute
