@@ -81,7 +81,7 @@ export function InstallScreen({
   const danger = screen.confirm === 'run'
 
   return (
-    <div className="vp-backdrop absolute inset-0 z-30 flex items-start justify-center overflow-y-auto bg-black/40 px-4 py-8">
+    <div className="vp-backdrop absolute inset-0 z-30 flex items-start justify-center overflow-y-auto vp-scrim px-4 py-8">
       <div
         role="dialog"
         aria-modal="true"

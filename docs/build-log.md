@@ -30282,3 +30282,41 @@ passed whole on this machine for the first time.
   the chat commands and the assistant's `ok`, share pages and plugins in two
   lines, TLS and in-place upgrades, `me notify`, environment variables, and
   a short development section.
+
+## 2026-12-07 — The dimmer behind a dialog is the theme's
+
+「在亮色模式下，这个黑色的主色调，或者说是覆盖色，感觉很奇怪」. Two things in
+the light theme were black when nothing else in it is.
+
+- **The scrim.** Every dialog, sheet and the phone's drawer dimmed the panel
+  with `bg-black/30` to `bg-black/50`, written into eighteen components, so no
+  theme block could reach it. On porcelain that is a flat grey-black wash over
+  everything, the dirtiest colour on the screen, every time a dialog opens.
+  Now there is one token, `--vp-scrim`, and one class, `.vp-scrim`:
+  light is `rgb(32 44 38 / 0.2)`, the ink's own green-black at a fifth, which
+  dims porcelain to a soft grey-green instead of slate; dark keeps
+  `rgb(0 0 0 / 0.45)`, because on charcoal a dimmer has to be darker than the
+  ground to read as one. Both take a 3px backdrop blur (`--ui-scrim-blur`), so
+  a terminal still scrolling under a dialog is a softened shape rather than
+  text competing with the dialog's; small because it repaints whenever the
+  content under it does, and off under `prefers-reduced-transparency`. The
+  four strengths (30, 40, 45, 50) are one now; nothing about a drawer asks to
+  be dimmed less than a dialog.
+- **What stayed dark.** The share page zoom (`bg-black/80`) and the chip over
+  a page thumbnail are media, not chrome: a published page is judged on a
+  neutral dark ground as Quick Look shows one, and a white page on a light
+  scrim had no edge. They are `.vp-scrim-media` and `.vp-media-chip`, the same
+  in both themes. The slides viewer's badges were already classes for the same
+  reason and are untouched.
+- **The sign-in button** was `--vp-ink`: a black slab under a green mark, the
+  first thing anyone sees. It is the accent fill now, like every other primary
+  button, so green in light and coral in dark (where it had been the near-white
+  ink). The chat setup's active and done step discs had the same ink fill and
+  take the accent too; a done step still carries its check.
+- `--vp-scrim` is in `BaseTokens`, so a plugin theme can set it; one that does
+  not inherits light or dark from the system like any token it leaves out.
+- `scrim.test.ts` refuses a black Tailwind fill anywhere under `web/src` but
+  styles.css (`bg-black`, `bg-neutral-9xx` and friends, `bg-[rgb(0_0_0…`), and
+  checks all three theme blocks declare the scrim. Both went red with one
+  scrim put back in `Tour.tsx` and with the token taken out of the media
+  block.

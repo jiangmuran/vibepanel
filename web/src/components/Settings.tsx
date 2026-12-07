@@ -140,7 +140,7 @@ export function Settings({
   }, [])
 
   return (
-    <div className="vp-backdrop absolute inset-0 z-30 flex items-end justify-center overflow-y-auto bg-black/45 p-0 @xl:items-start @xl:px-4 @xl:py-8" style={{ alignItems: 'center' }}>
+    <div className="vp-backdrop absolute inset-0 z-30 flex items-end justify-center overflow-y-auto vp-scrim p-0 @xl:items-start @xl:px-4 @xl:py-8" style={{ alignItems: 'center' }}>
       <div
         ref={dialogRef}
         data-testid="settings"

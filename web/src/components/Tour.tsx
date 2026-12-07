@@ -84,7 +84,7 @@ export function Tour({
     // the tour so equal layers stack it on top. At z-50 the dialog opened
     // underneath the tour's backdrop and could not be clicked.
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-30 flex items-center justify-center vp-scrim p-4"
       role="dialog"
       aria-modal="true"
       aria-label={t('tour.title')}
