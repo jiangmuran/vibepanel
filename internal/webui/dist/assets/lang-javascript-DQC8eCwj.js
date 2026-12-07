@@ -1,0 +1,1 @@
+export{t as javascript}from"./dist-BYZP6sm4.js";

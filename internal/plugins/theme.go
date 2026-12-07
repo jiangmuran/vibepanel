@@ -31,7 +31,7 @@ import (
 // token added is a one-line addition here.
 var BaseTokens = []string{
 	"--vp-bg", "--vp-surface", "--vp-surface-2", "--vp-elevated", "--vp-terminal-bg",
-	"--vp-hairline", "--vp-hairline-strong",
+	"--vp-hairline", "--vp-hairline-strong", "--vp-scrim",
 	"--vp-ink", "--vp-ink-2", "--vp-ink-3",
 	"--vp-accent", "--vp-accent-ink", "--vp-selection",
 	"--vp-find", "--vp-find-current", "--vp-find-ring",

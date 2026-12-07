@@ -254,7 +254,7 @@ export function FileViewer(props: ViewerProps) {
   return (
     <LeavingPortal>
     <div
-      className="vp-backdrop @container fixed inset-0 z-50 flex items-stretch justify-center bg-black/40"
+      className="vp-backdrop @container fixed inset-0 z-50 flex items-stretch justify-center vp-scrim"
       onClick={onClose}
       data-testid="preview-backdrop"
     >

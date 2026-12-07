@@ -97,7 +97,7 @@ export function ManageDialog({
 
   return createPortal(
     <div
-      className="vp-backdrop fixed inset-0 z-40 flex items-stretch justify-center bg-black/40 p-4"
+      className="vp-backdrop fixed inset-0 z-40 flex items-stretch justify-center vp-scrim p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}

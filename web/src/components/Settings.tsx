@@ -148,7 +148,7 @@ export function Settings({
     // ancestor declares one, and a fixed height written there matched nothing
     // at any width. The `@xl:` classes on this element itself still ask an
     // ancestor and still match nothing; the inline alignItems is what centres.
-    <div className="vp-backdrop @container absolute inset-0 z-30 flex items-end justify-center overflow-y-auto bg-black/45 p-0 @xl:items-start @xl:px-4 @xl:py-8" style={{ alignItems: 'center' }}>
+    <div className="vp-backdrop @container absolute inset-0 z-30 flex items-end justify-center overflow-y-auto vp-scrim p-0 @xl:items-start @xl:px-4 @xl:py-8" style={{ alignItems: 'center' }}>
       <div
         ref={dialogRef}
         data-testid="settings"

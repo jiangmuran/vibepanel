@@ -1667,7 +1667,7 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
             data-testid="drawer-scrim"
             // Above the terminal's own z-20 controls (the take-control pill),
             // which otherwise drew on top of the drawer and its scrim on a phone.
-            className="vp-scrim-in absolute inset-0 z-[25] bg-black/30"
+            className="vp-scrim-in absolute inset-0 z-[25] vp-scrim"
           />
         )}
       </Presence>
@@ -2343,7 +2343,7 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
             aria-label={t('app.closeSheet')}
             data-testid="sheet-scrim"
             onClick={() => setSheet(null)}
-            className="vp-backdrop absolute inset-0 z-20 bg-black/30"
+            className="vp-backdrop absolute inset-0 z-20 vp-scrim"
           />
         )}
       </Presence>

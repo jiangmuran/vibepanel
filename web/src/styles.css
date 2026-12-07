@@ -71,6 +71,14 @@
 
   --vp-hairline: rgb(20 20 15 / 0.08);
   --vp-hairline-strong: rgb(20 20 15 / 0.15);
+  /* What a dialog, a sheet or the phone's drawer dims the panel behind it
+     with. It was bg-black/30..50 written into eighteen components, which no
+     theme could reach: on porcelain it laid a dirty grey wash over the whole
+     panel, the one black thing in a green-and-white theme (「黑色的覆盖色感觉很
+     奇怪」). Here it is the ink's own green-black, and light enough that the
+     ground still reads as the ground; the dialog's shadow and hairline carry
+     the edge. */
+  --vp-scrim: rgb(32 44 38 / 0.2);
 
   /* Text, most to least prominent. All three steps clear WCAG AA 4.5:1 across
      all three surfaces (--vp-bg, --vp-surface, --vp-surface-2), verified in
@@ -165,6 +173,11 @@
   --motion-exit: cubic-bezier(0.4, 0, 1, 1);
   --vp-radius: 8px;
   --vp-radius-lg: 12px;
+  /* A few pixels of blur behind the scrim, so a terminal still scrolling
+     under a dialog is a softened shape rather than text competing with the
+     dialog's own. Small on purpose: it is repainted on every frame the content
+     under it changes, and a phone pays for that. */
+  --ui-scrim-blur: 3px;
 
   --vp-control-h: 1.75rem;
   --vp-radius-control: 6px;
@@ -241,6 +254,9 @@
 
     --vp-hairline: rgb(255 255 255 / 0.09);
     --vp-hairline-strong: rgb(255 255 255 / 0.16);
+    /* On charcoal a dimmer has to be darker than the ground to read as one,
+       so dark keeps what the components had, near black. */
+    --vp-scrim: rgb(0 0 0 / 0.45);
 
     --vp-ink: #f2f0ec;
     --vp-ink-2: #b9b6af;
@@ -343,6 +359,7 @@
 
   --vp-hairline: rgb(255 255 255 / 0.09);
   --vp-hairline-strong: rgb(255 255 255 / 0.16);
+  --vp-scrim: rgb(0 0 0 / 0.45);
 
   --vp-ink: #f2f0ec;
   --vp-ink-2: #b9b6af;
@@ -1371,6 +1388,34 @@ body {
 }
 .vp-slide-show-exit:hover {
   background: rgb(255 255 255 / 0.24);
+}
+
+/* The dimmer behind every dialog, sheet and drawer: the colour is the
+   theme's --vp-scrim. A component writes `vp-scrim`, never bg-black/NN;
+   scrim.test.ts fails on the literal, because a literal is a colour no theme
+   can change. */
+.vp-scrim {
+  background-color: var(--vp-scrim);
+  -webkit-backdrop-filter: blur(var(--ui-scrim-blur));
+  backdrop-filter: blur(var(--ui-scrim-blur));
+}
+@media (prefers-reduced-transparency: reduce) {
+  .vp-scrim {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+/* The one scrim that stays dark in both themes: a share page zoomed to the
+   size it is published at. A page is judged against a neutral ground the way
+   Quick Look and every photo viewer shows one, and a white page on a light
+   scrim had no edge at all. Media, not the panel's chrome, so not a theme's
+   to tint; the chip over a page thumbnail is the same for the same reason. */
+.vp-scrim-media {
+  background-color: rgb(0 0 0 / 0.8);
+}
+.vp-media-chip {
+  background-color: rgb(0 0 0 / 0.6);
+  color: #fff;
 }
 
 .vp-backdrop {
