@@ -367,3 +367,77 @@ func TestAnUpdateWritesNothingForSomebodyWhoDidNotSayYes(t *testing.T) {
 		})
 	}
 }
+
+// A copy of the file as it was is left beside it, as every other write here
+// does, and a file that is not JSON is left alone and asked about again.
+func TestAnUpdateBacksUpAndRefusesWhatItCannotRead(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	tunedBefore(t, home)
+	before, _ := os.ReadFile(settingsIn(home))
+	marker := filepath.Join(t.TempDir(), "offered.json")
+	if _, err := UpgradeTune(marker); err != nil {
+		t.Fatal(err)
+	}
+	copies, _ := filepath.Glob(settingsIn(home) + ".*")
+	found := false
+	for _, c := range copies {
+		if b, _ := os.ReadFile(c); string(b) == string(before) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no copy of the file as it was beside it (have %v)", copies)
+	}
+
+	home = t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Dir(settingsIn(home)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsIn(home), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marker = filepath.Join(t.TempDir(), "offered.json")
+	if _, err := UpgradeTune(marker); err == nil {
+		t.Error("a file that is not JSON was not reported")
+	}
+	if b, _ := os.ReadFile(settingsIn(home)); string(b) != "{not json" {
+		t.Errorf("a file that is not JSON was rewritten: %q", b)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Error("recorded as offered while the file could not be read; it would never be asked again")
+	}
+}
+
+// Through a symlink: refused, the target untouched, and said once rather
+// than on every start.
+func TestAnUpdateDoesNotWriteThroughASymlink(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	tunedBefore(t, home)
+	real := filepath.Join(t.TempDir(), "dotfiles-settings.json")
+	if err := os.Rename(settingsIn(home), real); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, settingsIn(home)); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(real)
+	marker := filepath.Join(t.TempDir(), "offered.json")
+
+	if wrote, err := UpgradeTune(marker); err == nil || len(wrote) != 0 {
+		t.Fatalf("wrote %v through a symlink (err %v)", wrote, err)
+	}
+	if after, _ := os.ReadFile(real); string(after) != string(before) {
+		t.Error("the file behind the symlink changed")
+	}
+	// What writing through it actually does: the rename replaces the link
+	// with a file, and the dotfiles repository silently stops being used.
+	if info, err := os.Lstat(settingsIn(home)); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Error("the symlink was replaced by a file")
+	}
+	if _, err := UpgradeTune(marker); err != nil {
+		t.Errorf("refused again on the next start: %v", err)
+	}
+}

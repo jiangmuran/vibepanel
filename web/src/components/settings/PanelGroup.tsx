@@ -26,7 +26,9 @@ function certLabel(unixSeconds: number): string {
   const left = at.getTime() - Date.now()
   if (left <= 0) return t('set.certExpired', { date: at.toLocaleDateString() })
   const days = Math.floor(left / 86_400_000)
-  return t('set.certLeft', { date: at.toLocaleDateString(), n: days })
+  return days === 1
+    ? t('set.certLeftOne', { date: at.toLocaleDateString() })
+    : t('set.certLeft', { date: at.toLocaleDateString(), n: days })
 }
 
 function certTone(unixSeconds: number): 'normal' | 'warn' | 'bad' {

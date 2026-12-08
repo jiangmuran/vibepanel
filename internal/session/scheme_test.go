@@ -55,7 +55,8 @@ func TestASchemeChangeIsSentOnceAndOnlyToAClientThatAsked(t *testing.T) {
 		return string(buf[:n])
 	}
 
-	l := &Live{ptmx: w}
+	// A viewer on screen, which is who reports a palette: see onScreenLocked.
+	l := &Live{ptmx: w, subs: map[*Subscriber]struct{}{{ClientID: "desk"}: {}}}
 
 	l.SetScheme("desk", true)
 	if got := read(); got != "" {
@@ -151,6 +152,8 @@ func TestTmuxIsToldWhichThemeTheBrowserIsOn(t *testing.T) {
 	}
 
 	waitFor("dark", "a session attached after a browser reported dark")
+	sub, _ := live.Subscribe("desk")
+	defer live.Unsubscribe(sub)
 	live.SetScheme("desk", false)
 	waitFor("light", "the browser switched to light")
 	live.SetScheme("desk", true)
@@ -211,13 +214,113 @@ func TestThePaletteFollowsWhoeverDrivesTheGrid(t *testing.T) {
 
 // Nobody has ever driven it: whoever speaks is the audience there is.
 func TestAnUndrivenSessionTakesThePaletteItIsGiven(t *testing.T) {
-	l := &Live{}
+	l := &Live{subs: map[*Subscriber]struct{}{}}
+	phone := &Subscriber{ClientID: "phone", hidden: true}
+	l.subs[phone] = struct{}{}
+	if l.SetScheme("phone", true) || l.Dark() {
+		t.Error("a tab keeping the terminal off-screen set the palette of a session nobody drives")
+	}
+	phone.hidden = false
 	if !l.SetScheme("phone", true) || !l.Dark() {
 		t.Error("a session nobody drives ignored the only viewer's palette")
 	}
-	// Frozen for a desk that went away: the desk's palette stays.
-	l = &Live{lastController: "desk", dark: false}
-	if l.SetScheme("phone", true) || l.Dark() {
-		t.Error("a phone repainted a grid frozen for the desk that left it")
+	// Frozen for a desk that went away: the desk's palette stays, for the
+	// grace the size gets, and then it is whoever is looking.
+	now := time.Now()
+	l = &Live{lastController: "desk", lastControllerAt: now, now: func() time.Time { return now },
+		subs: map[*Subscriber]struct{}{{ClientID: "tab2"}: {}}}
+	if l.SetScheme("tab2", true) || l.Dark() {
+		t.Error("a new tab repainted a grid frozen for the desk that just left it")
+	}
+	now = now.Add(controllerGrace)
+	if !l.SetScheme("tab2", true) || !l.Dark() {
+		t.Error("the desk has been gone past the grace and the tab in front of the session still cannot set its palette")
+	}
+}
+
+// Every way a viewer leaves forgets its palette, so the map is the audience:
+// five controllers in turn, each gone, leave nothing behind.
+func TestAViewerWhoLeftLeavesNoPaletteBehind(t *testing.T) {
+	l := &Live{subs: map[*Subscriber]struct{}{}, cols: 80, rows: 24, now: time.Now}
+	for _, id := range []string{"a", "b", "c", "d", "e"} {
+		sub := &Subscriber{ClientID: id, Events: make(chan Event, 1)}
+		l.subs[sub] = struct{}{}
+		l.controller = id
+		l.SetScheme(id, true)
+		// The way broadcastLocked drops a viewer that cannot keep up, which
+		// never reaches Unsubscribe.
+		l.mu.Lock()
+		delete(l.subs, sub)
+		l.releaseControlLocked(sub)
+		l.mu.Unlock()
+	}
+	if len(l.schemes) != 0 {
+		t.Errorf("palettes left for viewers who are gone: %v", l.schemes)
+	}
+	if !l.Dark() {
+		t.Error("the frozen grid lost the palette of the viewer who left it")
+	}
+}
+
+// The default for the next session attached is the palette of somebody who
+// drives one, not of whoever spoke last.
+func TestAWatchingViewerDoesNotDecideTheNextSessionsPalette(t *testing.T) {
+	m := &Manager{}
+	l := &Live{controller: "desk", subs: map[*Subscriber]struct{}{
+		{ClientID: "desk"}: {}, {ClientID: "phone"}: {},
+	}}
+	m.SetScheme(l, "desk", false)
+	m.SetScheme(l, "phone", true)
+	if m.lastDark.Load() {
+		t.Error("a phone watching a session the desk drives set the default for the next one")
+	}
+	m.SetScheme(l, "desk", true)
+	if !m.lastDark.Load() {
+		t.Error("the desk's palette was not remembered")
+	}
+}
+
+// A watching browser's xterm answers tmux's colour questions with its own
+// background, through the input channel, and tmux keeps the last answer: the
+// phone took control, the pane was told dark, and then the desk's #ffffff.
+// Those answers never reach tmux; keystrokes around them do.
+func TestAViewersColourAnswersDoNotReachTmux(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close() //nolint:errcheck // test
+	defer w.Close() //nolint:errcheck // test
+	l := &Live{ptmx: w}
+
+	in := "l\x1b]11;rgb:ffff/ffff/ffff\x07s\x1b]10;rgb:2222/2222/2222\x1b\\\x1b[?997;2n\x1b]4;1;rgb:cdcd/0000/0000\x07\r"
+	n, err := l.Write("desk", []byte(in))
+	if err != nil || n != len(in) {
+		t.Fatalf("Write = %d, %v; want %d, nil", n, err, len(in))
+	}
+	_ = r.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+	buf := make([]byte, 256)
+	got, _ := r.Read(buf)
+	if string(buf[:got]) != "ls\r" {
+		t.Errorf("tmux received %q, want the keystrokes alone, %q", buf[:got], "ls\r")
+	}
+
+	// Only answers: nothing is written, and the caller is told it all went.
+	lone := "\x1b]11;rgb:2121/2121/1f1f\x1b\\"
+	if n, err := l.Write("desk", []byte(lone)); err != nil || n != len(lone) {
+		t.Errorf("Write of a lone answer = %d, %v", n, err)
+	}
+	_ = r.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+	if got, _ := r.Read(buf); got != 0 {
+		t.Errorf("a lone colour answer reached tmux: %q", buf[:got])
+	}
+	// What a person types, escapes included, is untouched.
+	keys := "\x1b[A\x1b[1;5D\x1b]52;c;aGk=\x07"
+	if _, err := l.Write("desk", []byte(keys)); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+	if got, _ := r.Read(buf); string(buf[:got]) != keys {
+		t.Errorf("keystrokes were changed: %q", buf[:got])
 	}
 }

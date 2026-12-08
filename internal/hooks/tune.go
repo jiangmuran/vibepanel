@@ -362,6 +362,7 @@ func UpgradeTune(offeredPath string) ([]string, error) {
 	}
 
 	var wrote []string
+	var refused error
 	if consented {
 		doc, err := readSettings(st.Path)
 		if err != nil {
@@ -376,14 +377,20 @@ func UpgradeTune(offeredPath string) ([]string, error) {
 			}
 		}
 		if len(wrote) > 0 {
+			// A symlink is somebody's dotfiles repository, and writing
+			// through it edits a file this did not open. Refused once and
+			// recorded as offered below, or it is a warning on every start
+			// for as long as the link exists.
 			if info, lerr := os.Lstat(st.Path); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
-				return nil, fmt.Errorf("hooks: %s is a symlink; apply the Claude Code settings from the settings page", st.Path)
-			}
-			if err := backup(st.Path); err != nil {
-				return nil, err
-			}
-			if err := writeSettings(st.Path, doc); err != nil {
-				return nil, err
+				refused = fmt.Errorf("hooks: %s is a symlink; apply the Claude Code settings from the settings page", st.Path)
+				wrote = nil
+			} else {
+				if err := backup(st.Path); err != nil {
+					return nil, err
+				}
+				if err := writeSettings(st.Path, doc); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -400,5 +407,8 @@ func UpgradeTune(offeredPath string) ([]string, error) {
 	if err := os.MkdirAll(filepath.Dir(offeredPath), 0o700); err != nil {
 		return wrote, err
 	}
-	return wrote, os.WriteFile(offeredPath, b, 0o600)
+	if err := os.WriteFile(offeredPath, b, 0o600); err != nil {
+		return wrote, err
+	}
+	return wrote, refused
 }

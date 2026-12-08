@@ -1,6 +1,9 @@
 package session
 
-import "bytes"
+import (
+	"bytes"
+	"regexp"
+)
 
 // Telling tmux the palette changed.
 //
@@ -43,4 +46,32 @@ func schemeReport(dark bool) []byte {
 		return []byte("\x1b[?997;1n")
 	}
 	return []byte("\x1b[?997;2n")
+}
+
+// colourReplies matches what a browser's terminal sends back when tmux asks it
+// about colours: OSC 10, 11 and 12 and OSC 4 palette answers, ended by BEL or
+// ST, and the DSR 997 scheme report.
+var colourReplies = regexp.MustCompile(`\x1b\](?:1[0-2]|4;\d+);rgb:[0-9a-fA-F/]+(?:\x07|\x1b\\)|\x1b\[\?997;[12]n`)
+
+// stripColourReplies removes them from a viewer's input.
+//
+// The pump answers tmux's colour questions from the controller's palette, and
+// that was taken to be the only answer: "two answers would be worse than none".
+// It holds at attach, when no browser is listening yet. It does not afterwards.
+// A scheme report makes tmux ask again, live, and every subscribed xterm.js
+// sees the question in its output and answers it with its own background,
+// through the same channel as keystrokes. tmux keeps the last answer. Measured:
+// the phone (dark) took control, the pane was told dark, then light -- the
+// desk's #ffffff, which is no value the panel sends. A watching viewer decided
+// the palette after all, and the newest-arriving one at that.
+//
+// Dropped here rather than in the browser because this is the one place every
+// viewer's input passes, older bundles and other clients included. Nobody
+// types these: they are replies, and a person's keystrokes never contain an
+// OSC with an rgb: payload.
+func stripColourReplies(p []byte) []byte {
+	if !bytes.Contains(p, []byte("\x1b")) {
+		return p
+	}
+	return colourReplies.ReplaceAll(p, nil)
 }

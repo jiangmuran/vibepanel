@@ -570,7 +570,7 @@ const DICT = {
   'dir.newFolder': { zh: '在这里新建目录', en: 'New folder here' },
   'dir.newName': { zh: '新目录的名字', en: 'Name' },
   'dir.create': { zh: '创建', en: 'Create' },
-  'dir.search': { zh: '输入以筛选，或者直接写一个路径', en: 'Type to filter, or write a path' },
+  'dir.search': { zh: '筛选，或输入路径', en: 'Filter, or type a path' },
   'dir.matches': { zh: '{n} / {total} 个匹配', en: '{n} of {total}' },
   'dir.noMatch': { zh: '这里没有叫「{q}」的目录', en: 'Nothing here is called “{q}”' },
   'dir.createNamed': { zh: '新建「{name}」', en: 'Create “{name}”' },
@@ -1183,6 +1183,7 @@ const DICT = {
   'set.sessionsValue': { zh: '{n} 个 · tmux {v} · {m} 个已连接', en: '{n} on tmux {v} · {m} attached' },
   'set.certExpired': { zh: '已于 {date} 过期', en: 'Expired {date}' },
   'set.certLeft': { zh: '{date} · 还剩 {n} 天', en: '{date} · {n} days left' },
+  'set.certLeftOne': { zh: '{date} · 还剩 1 天', en: '{date} · 1 day left' },
   'set.hooksRestartBefore': {
     zh: '已在运行的会话不会生效。在每个会话里打开一次 ',
     en: 'Sessions already running will not pick this up. In each one, open ',
@@ -1739,8 +1740,8 @@ const DICT = {
   },
   'ask.killTitle': { zh: '结束 {name}？', en: 'Kill {name}?' },
   'ask.killBody': {
-    zh: '里面的进程会被终止。pane 和滚动历史留着。',
-    en: 'The process is terminated. The pane and its scrollback stay.',
+    zh: '里面的进程会被终止，会话连同滚动历史一起关掉。目录里的文件不动。',
+    en: 'The process is terminated and the session closes with its scrollback. Files in its directory stay.',
   },
   'ask.revokeTitle': { zh: '吊销 {name}？', en: 'Revoke {name}?' },
   'ask.revokeBody': {

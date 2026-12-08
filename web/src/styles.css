@@ -232,6 +232,19 @@
 
 }
 
+/* A plugin's dark theme cannot name --vp-scrim, which is newer than the
+   contract it was written against, and under a light OS neither dark block
+   above applies: every dialog got the porcelain's faint green wash over a dark
+   panel, where it was black at 45% before. light-dark() reads the
+   color-scheme the theme does declare. Behind @supports because a browser
+   without it drops the whole declaration, and no scrim is worse than a pale
+   one. */
+@supports (color: light-dark(#000, #fff)) {
+  :root {
+    --vp-scrim: light-dark(rgb(32 44 38 / 0.2), rgb(0 0 0 / 0.45));
+  }
+}
+
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     --usage-claude: #f5a15d;

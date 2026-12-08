@@ -105,6 +105,11 @@ export class ScreenKeeper {
   private pref: ScreenPreference
   private sentinel: Sentinel | null = null
   private asking = false
+  // The browser said no, or took the lock back, while the page was visible
+  // (battery saver). Not asked again until the page comes back or the
+  // preference changes: with an idle preference every keystroke runs apply,
+  // and ten keystrokes were eleven requests.
+  private refused = false
   private lastActive = Date.now()
   private timer: ReturnType<typeof setTimeout> | undefined
   private listeners = new Set<() => void>()
@@ -131,12 +136,33 @@ export class ScreenKeeper {
   setPreference(pref: ScreenPreference) {
     this.pref = pref
     this.lastActive = Date.now()
+    this.refused = false
     this.apply()
   }
 
-  /** The page became visible or hidden. */
+  /**
+   * The page became visible or hidden. Coming back counts as using it: a
+   * phone unlocked after longer than the idle limit is somebody looking at
+   * the screen, and it would otherwise sleep until the first touch.
+   */
   visibility() {
+    if (!this.env.hidden()) {
+      this.lastActive = Date.now()
+      this.refused = false
+    }
     this.apply()
+  }
+
+  /**
+   * The app is gone (signed out, or another page of the panel): let go and
+   * stop deciding until it mounts again. The status listeners stay; they
+   * belong to whatever renders it.
+   */
+  pause() {
+    clearTimeout(this.timer)
+    this.timer = undefined
+    this.drop()
+    this.set('off')
   }
 
   /** A pointer, a key or terminal input. */
@@ -190,6 +216,10 @@ export class ScreenKeeper {
       this.set('held')
       return
     }
+    if (this.refused) {
+      this.set('refused')
+      return
+    }
     if (this.asking) return
     this.asking = true
     this.set('requesting')
@@ -208,17 +238,26 @@ export class ScreenKeeper {
         // is reported here and acted on by the visibility handler, not by
         // asking again from inside this callback: a lock refused while
         // visible (battery saver) would otherwise be asked for in a loop.
+        //
+        // Released while it is still wanted -- visible, preference unchanged
+        // -- is the browser taking it back, and says so; it is not the page
+        // being hidden, which wanted() would have named.
         s.addEventListener('release', () => {
           if (this.sentinel !== s) return
           this.sentinel = null
           const why = this.wanted()
-          this.set(why ?? 'hidden')
+          if (!why) this.refused = true
+          this.set(why ?? 'refused')
         })
         this.set('held')
       },
       () => {
         this.asking = false
-        this.set('refused')
+        // Same as above: switched to the system's setting while the request
+        // was out is "off", not a refusal left on screen under it.
+        const why = this.wanted()
+        if (!why) this.refused = true
+        this.set(why ?? 'refused')
       },
     )
   }
@@ -285,6 +324,10 @@ export function useScreenKeeper() {
     return () => {
       document.removeEventListener('visibilitychange', onVisible)
       for (const e of ['pointerdown', 'keydown', 'input', 'wheel'] as const) window.removeEventListener(e, onActive, opts)
+      // Without this the sign-in page kept a phone's screen on for as long as
+      // it was open, and on another page an idle preference dropped the lock
+      // while somebody was using it, nothing left listening for them.
+      k.pause()
     }
   }, [])
 }

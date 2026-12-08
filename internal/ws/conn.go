@@ -1199,23 +1199,21 @@ func (c *Conn) applyScheme(sessionID string, dark *bool) {
 	if s == nil && pend == nil {
 		return
 	}
+	// A palette reported while the subscribe is still in flight waits in
+	// pend.dark and is applied once the stream registers. Not remembered here:
+	// whether it becomes anything's is for the session to decide.
+	if s == nil {
+		return
+	}
 	// Remembered for every session that attaches next, not only this one.
 	// Reconcile attaches all of them at startup, before any browser has said a
 	// word, and tmux asks its client for colours the moment it attaches -- so
 	// a session with nothing to go on answered "light", tmux cached it, and
 	// Codex drew its message box for a light terminal inside a dark one.
 	// 「codex 用户消息框的文字和背景颜色一样」, measured as a 222,224,227
-	// background under light-grey default text.
-	//
-	// Only a palette that became the session's: a phone glancing at a session
-	// a desk drives does not decide what the next one is drawn for.
-	if s == nil {
-		c.h.Manager.RememberScheme(*dark)
-		return
-	}
-	if s.live.SetScheme(c.clientID, *dark) {
-		c.h.Manager.RememberScheme(*dark)
-	}
+	// background under light-grey default text. Manager.SetScheme remembers
+	// only a palette that became the session's.
+	c.h.Manager.SetScheme(s.live, c.clientID, *dark)
 }
 
 func (c *Conn) unsubscribe(sessionID string) {

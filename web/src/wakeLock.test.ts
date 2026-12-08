@@ -197,3 +197,60 @@ describe('the stored preference', () => {
     expect(parseScreenPreference('forever', true)).toBe('always')
   })
 })
+
+describe('what the audit found', () => {
+  it('does not ask again on every keystroke after a refusal', async () => {
+    lock.refuse = true
+    const k = new ScreenKeeper(env, 5)
+    k.apply()
+    await settle()
+    for (let i = 0; i < 10; i++) k.activity()
+    await settle()
+    expect(lock.asked).toBe(1)
+    expect(k.status).toBe('refused')
+    // The page coming back is a fresh chance.
+    lock.refuse = false
+    k.visibility()
+    await settle()
+    expect(k.status).toBe('held')
+  })
+
+  it('says off, not refused, when the preference changed while the request was out', async () => {
+    lock.refuse = true
+    const k = new ScreenKeeper(env, 'always')
+    k.apply()
+    k.setPreference('system')
+    await settle()
+    expect(k.status).toBe('off')
+  })
+
+  it('names a lock the browser took back while visible as refused, not hidden', async () => {
+    const k = new ScreenKeeper(env, 'always')
+    k.apply()
+    await settle()
+    await lock.held[0].release()
+    expect(k.status).toBe('refused')
+  })
+
+  it('counts coming back to the page as using it', async () => {
+    const k = new ScreenKeeper(env, 5)
+    k.apply()
+    await settle()
+    hidden = true
+    k.visibility()
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    hidden = false
+    k.visibility()
+    await settle()
+    expect(k.status).toBe('held')
+  })
+
+  it('lets go when the app is gone', async () => {
+    const k = new ScreenKeeper(env, 'always')
+    k.apply()
+    await settle()
+    k.pause()
+    expect(lock.live()).toBe(0)
+    expect(k.status).toBe('off')
+  })
+})

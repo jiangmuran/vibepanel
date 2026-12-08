@@ -1725,7 +1725,14 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
                   narrow={narrow}
                   keepHours={tempKeepHours}
                   onKeep={() => keepTemp(currentProject)}
-                  onDelete={() => void deleteTemp(currentProject, true)}
+                  // "The session ends" only when one is still running: the
+                  // ended row of a temporary session is selectable too.
+                  onDelete={() =>
+                    void deleteTemp(
+                      currentProject,
+                      state.sessions.some((s) => s.projectId === currentProject.id && !s.exited),
+                    )
+                  }
                 />
               ) : !narrow && currentProject && (
                 <>

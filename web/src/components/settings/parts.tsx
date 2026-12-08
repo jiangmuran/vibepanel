@@ -1,4 +1,4 @@
-import { useContext } from 'react'
+import { useContext, useEffect, useRef } from 'react'
 import { ChevronRight } from 'lucide-react'
 
 import type { SettingsSection } from './groups'
@@ -74,10 +74,21 @@ export function Fold({
   children: React.ReactNode
 }) {
   const at = useContext(OpenAtContext)
+  const ref = useRef<HTMLDetailsElement>(null)
+  const here = at !== null && sections.includes(at)
+  // Opening it is half of arriving. The startup fold is at the bottom of its
+  // group, under three sections, so a link that only opened it opened it
+  // off-screen and the page looked as though the link did nothing.
+  useEffect(() => {
+    if (!here) return
+    const target = ref.current?.querySelector(`[data-section="${at}"]`) ?? ref.current
+    target?.scrollIntoView({ block: 'start' })
+  }, [here, at])
   return (
     <details
+      ref={ref}
       data-testid={`settings-fold-${id}`}
-      open={at !== null && sections.includes(at)}
+      open={here}
       className="group mb-6 rounded-vp border border-hairline last:mb-0"
     >
       <summary className="vp-press flex cursor-pointer list-none items-center gap-2 rounded-vp px-3.5 py-2.5 text-vp-base font-semibold tracking-tight text-ink [&::-webkit-details-marker]:hidden">

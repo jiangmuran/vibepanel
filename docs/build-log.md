@@ -30504,3 +30504,52 @@ the data directory and not in the file: a theme somebody sets back to dark
 afterwards is their answer, and the next start must leave it. A guard that a
 missing file is not consent turned out to be redundant under mutation (a
 missing file has none of the rest either) and was removed.
+
+## Two audits of the settings, temp-chip and palette batch
+
+A reading audit and a sandbox audit (a throwaway panel used as a person
+would, phone and desk, both themes and languages) ran against 92e7134.
+
+The sandbox found what the reading could not. **A watching browser still
+decided the palette.** The pump answers tmux's colour questions from the
+controller, and `osc.go` assumes it is the only answer. That holds at attach,
+when no browser is listening. After a scheme report tmux asks again, live,
+and every subscribed xterm.js answers with its own background through the
+input channel; tmux keeps the last one. The phone took control, the pane was
+told dark and then `rgb:ffff/ffff/ffff`, the desk's `--vp-terminal-bg`.
+`Live.Write` now drops OSC 4/10/11/12 colour replies and DSR 997 from viewer
+input: the one place every viewer's input passes, older bundles included.
+
+Also from it:
+- A grid frozen for a controller who closed their tab let nobody set its
+  palette, and a new tab at the same size gets no take-control button. Past
+  `controllerGrace` an on-screen viewer's palette counts.
+- The kill confirm said the pane and scrollback stay; the session is deleted.
+- "Follow the system" showed a refusal (below).
+
+From the reading:
+- The scheme map grew by one per departed controller, and two of the ways a
+  viewer is dropped never reached `Unsubscribe`. Forgetting moved into
+  `releaseControlLocked`, which all of them pass, and keeps nobody's: a frozen
+  palette is `l.dark`, not an entry.
+- A hidden tab set the palette of a session nobody drove, and a palette
+  reported while a subscribe was pending became the default for the next
+  session. `Manager.SetScheme` remembers only a palette that became a
+  session's, which also made the rule testable without reading source.
+- The wake lock was held after sign-out (`useScreenKeeper` now pauses on
+  unmount), re-requested on every keystroke after a refusal, left "refused"
+  under "Follow the system", called a lock the browser took back "hidden", and
+  treated coming back to the page as idle.
+- `UpgradeTune` warned on every start for a symlinked settings.json, and its
+  symlink check and backup were untested. Removing the symlink check still
+  passed even with a test, because the rename replaces the link with a file and
+  leaves the target alone; the test now asserts the link survives.
+- A plugin dark theme under a light OS got the porcelain scrim: `light-dark()`,
+  behind `@supports`.
+- A deep link opened a fold off-screen without scrolling to it; "1 days left";
+  the temp card never auto-opened under StrictMode and used up its once; the
+  delete-now confirm said "the session ends" for an ended one.
+
+Left as they are: the upgrade replacing a theme set before it (asked for, and
+backed up), and a nested tmux in a launched shell reading as not-at-a-shell
+(narrow, and the fix would undo the pre-exec one).

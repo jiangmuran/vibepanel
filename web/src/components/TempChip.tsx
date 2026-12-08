@@ -91,10 +91,17 @@ export function TempChip({
   // Once, on the first temporary session this browser shows. Marked when it
   // opens rather than when it closes, so a reload with it still open is not a
   // second first time.
+  //
+  // Marked inside the frame, not before it: StrictMode runs this effect twice
+  // in development, and marking first meant the cleanup cancelled the frame
+  // and the second run found it already seen, so the dev server never showed
+  // it and used up the once.
   useEffect(() => {
     if (seen()) return
-    markSeen()
-    const frame = requestAnimationFrame(() => setAt(place()))
+    const frame = requestAnimationFrame(() => {
+      markSeen()
+      setAt(place())
+    })
     return () => cancelAnimationFrame(frame)
   }, [place])
 

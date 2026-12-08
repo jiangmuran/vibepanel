@@ -423,6 +423,15 @@ type Manager struct {
 // attach before one reports.
 func (m *Manager) RememberScheme(dark bool) { m.lastDark.Store(dark) }
 
+// SetScheme is a viewer's palette for one session, and the default for the
+// next only when it became this one's: a phone glancing at a session a desk
+// drives does not decide what the next session attached is drawn for.
+func (m *Manager) SetScheme(l *Live, clientID string, dark bool) {
+	if l.SetScheme(clientID, dark) {
+		m.RememberScheme(dark)
+	}
+}
+
 func (m *Manager) logf(format string, args ...any) {
 	if m.Log != nil {
 		m.Log.Debug(fmt.Sprintf(format, args...))
@@ -788,7 +797,7 @@ func (m *Manager) pump(l *Live) {
 //
 // Nobody drives a session nobody has ever driven, and then the viewer who
 // spoke is the one there is. A grid frozen for a viewer who went away keeps
-// that viewer's palette, as it keeps their size.
+// that viewer's palette, as it keeps their size, for controllerGrace.
 //
 // A change is also sent to tmux, and only a change, and only to a client that
 // asked. tmux caches the colours it was told at attach and hands them to every
@@ -809,8 +818,14 @@ func (l *Live) SetScheme(clientID string, dark bool) bool {
 		l.schemes = map[string]bool{}
 	}
 	l.schemes[clientID] = dark
+	// A grid frozen for somebody who left is theirs for controllerGrace, as
+	// the size is, and then it is whoever is looking at it. Without the second
+	// half, a desk that closed its tab and opened a new one -- a new client
+	// id, and the same size, so no take-control button -- could never change
+	// the session's palette again.
+	stale := !l.lastControllerAt.IsZero() && l.now().Sub(l.lastControllerAt) >= controllerGrace
 	drives := l.controller == clientID ||
-		(l.controller == "" && (l.lastController == "" || l.lastController == clientID))
+		(l.controller == "" && (l.lastController == "" || l.lastController == clientID || stale) && l.onScreenLocked(clientID))
 	if !drives {
 		l.mu.Unlock()
 		return false
@@ -819,6 +834,19 @@ func (l *Live) SetScheme(clientID string, dark bool) bool {
 	l.mu.Unlock()
 	writeSchemeReport(ptmx, report)
 	return true
+}
+
+// onScreenLocked reports whether the viewer has a terminal on screen here. A
+// session nobody drives takes the palette of somebody looking at it, not of a
+// tab keeping it mounted off-screen, which may not even be on the same theme
+// any more by the time anybody looks.
+func (l *Live) onScreenLocked(clientID string) bool {
+	for sub := range l.subs {
+		if sub.ClientID == clientID && !sub.hidden && !sub.background {
+			return true
+		}
+	}
+	return false
 }
 
 // adoptSchemeLocked makes dark the session's palette, returning the report to
@@ -1275,7 +1303,6 @@ func (l *Live) Unsubscribe(sub *Subscriber) {
 	}
 	delete(l.subs, sub)
 	close(sub.Events)
-	l.forgetSchemeLocked(sub.ClientID)
 
 	// A viewer leaving gives up control, but the grid is deliberately left
 	// unowned rather than handed to whoever else happens to be watching.
@@ -1294,13 +1321,15 @@ func (l *Live) Unsubscribe(sub *Subscriber) {
 }
 
 // forgetSchemeLocked drops a viewer's palette once none of its connections is
-// left, so the map is as large as the audience. The controller's is kept: a
-// grid frozen for a viewer who went away keeps their palette too, and it is
-// already the session's.
+// left, so the map is as large as the audience. Called from
+// releaseControlLocked, which every way a viewer leaves goes through --
+// including the two in broadcastLocked that never reach Unsubscribe.
+//
+// Nobody's is kept, the controller's included. A grid frozen for a viewer who
+// left keeps their palette in l.dark, which is what tmux was told; the entry
+// here is only for TakeControl, which needs a live connection, and every live
+// connection has reported its palette on subscribe.
 func (l *Live) forgetSchemeLocked(clientID string) {
-	if clientID == l.controller || clientID == l.lastController {
-		return
-	}
 	for other := range l.subs {
 		if other.ClientID == clientID {
 			return
@@ -1332,6 +1361,7 @@ func (l *Live) forgetSchemeLocked(clientID string) {
 // with no departure timestamped, so the controllerGrace path below could never
 // run and every later viewer was passive forever.
 func (l *Live) releaseControlLocked(sub *Subscriber) {
+	l.forgetSchemeLocked(sub.ClientID)
 	if l.controller != sub.ClientID {
 		return
 	}
@@ -1532,13 +1562,21 @@ func (l *Live) Write(clientID string, p []byte) (int, error) {
 	}
 	ptmx := l.ptmx
 	l.mu.Unlock()
+	// The caller's count, not the filtered one: what it sent was handled.
+	n := len(p)
+	if p = stripColourReplies(p); len(p) == 0 {
+		return n, nil
+	}
 	if l.onInput != nil && bytes.ContainsAny(p, "\r\n") {
 		l.onInput(l.ID)
 	}
 	if l.onKey != nil && len(p) > 0 && p[0] != 0x1b {
 		l.onKey(l.ID)
 	}
-	return ptmx.Write(p)
+	if _, err := ptmx.Write(p); err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // Size returns the authoritative grid.

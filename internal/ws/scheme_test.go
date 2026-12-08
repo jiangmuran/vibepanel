@@ -32,7 +32,7 @@ func TestASchemeReportIsRememberedForTheNextAttach(t *testing.T) {
 	if j := strings.Index(body, "\n}\n"); j >= 0 {
 		body = body[:j]
 	}
-	if !strings.Contains(body, "c.h.Manager.RememberScheme(*dark)") {
+	if !strings.Contains(body, "c.h.Manager.SetScheme(") {
 		t.Error("a browser's scheme is no longer remembered for sessions that attach later")
 	}
 }
