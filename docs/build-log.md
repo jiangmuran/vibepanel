@@ -30641,3 +30641,14 @@ destination itself, an arrow and the project's name (`drag-into`), only while
 it is over a project other than its own; drag-check asks for it. drag-check
 also takes its pictures in both languages, both themes, a phone and a
 desktop, mid-drag and after the drop.
+
+Every guard broken again after the merge, each under a 4 GiB scope and
+restored from a copy. One survived: removing the hook's own touch slop (a
+finger that moves before the hold is up ends the press) changed nothing,
+because the check's swipe was vertical and Chrome answers a vertical pan
+with `pointercancel`, which ends the press anyway. A sideways move is not
+the browser's -- the list is `pan-y` -- and that is the start of the swipe
+that closes the drawer: without the slop, a slow swipe that paused lifted
+the row under it. drag-check now moves a finger sideways, stops, and
+expects nothing lifted; the mutation goes red. Two of the old mutations no
+longer compiled and so proved nothing; they were rewritten until they did.

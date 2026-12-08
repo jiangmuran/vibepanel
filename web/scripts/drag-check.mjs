@@ -492,6 +492,26 @@ try {
     await sleep(500)
     if (liftedOnSwipe !== 0) note('FAIL', area, 'a finger moving at once lifted a row instead of scrolling')
 
+    // Sideways, then still: the drawer's own swipe, which the browser does
+    // not take (the list is pan-y), so no pointercancel ends the press for
+    // the hook. Only the hook's own slop does; without it the row lifted in
+    // the middle of the swipe that was closing the drawer.
+    const sw = await center(row(page, 'charlie one'))
+    await touch('touchStart', sw.x, sw.y)
+    for (let i = 1; i <= 4; i++) {
+      await touch('touchMove', sw.x - i * 5, sw.y)
+      await sleep(16)
+    }
+    await sleep(600)
+    const liftedOnSideways = await page.locator('[data-lifted]').count()
+    await touch('touchEnd')
+    await sleep(600)
+    if (liftedOnSideways !== 0) note('FAIL', area, 'a finger that moved sideways and then stopped lifted a row')
+    if (!(await page.locator('[data-testid="sidebar"][data-overlay="true"]').isVisible().catch(() => false))) {
+      await page.locator('[data-testid="menu-button"]').click()
+      await sleep(700)
+    }
+
     // Held, then carried into another project.
     const before = (await stored()).groupOf('alpha two')
     const dest = before === 'bravo' ? 'charlie' : 'bravo'
