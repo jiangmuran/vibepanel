@@ -99,9 +99,16 @@ vibepanel page publish --link --note "<what changed>" <page-dir>
 
 How `--link` behaves:
 
-- If this page already has an active copyable share link that never expires and
-  is not locked, it reuses that URL (the link automatically serves the newly
-  published version); passing `--expires` always mints a new link.
+- If this page already has an active copyable share link that never expires,
+  is not locked, and has the same `--detail` and `--interactive` as this call,
+  it reuses that URL (the link automatically serves the newly published
+  version). Without `--access` it reuses the link whatever its password mode,
+  because the owner may have changed it in Settings; with `--access` the mode
+  must match. Passing `--expires`, `--random-password` or `--password-stdin`
+  always mints a new link, and the old one keeps working.
+- Use the same flags on every publish of a page. A publish without the
+  `--interactive` the first link was made with is a different link, so it
+  mints a second address for the same page.
 - If the page has no link yet, it mints one on the panel's configured share
   origin (or panel URL) with `detail=counts` (privacy-safe default) and prints
   the URL. When the panel has a global shared share-link password configured,
@@ -123,7 +130,9 @@ Password rules for share links:
   `--access custom --random-password` (prints `password: <generated>` so you can
   hand it to the user) or pipe a chosen password into
   `--access custom --password-stdin`. There is deliberately no `--password`
-  flag.
+  flag. This mints a **new** link; if the page already has one the user has
+  handed out, say so, and point them at Settings → Sharing to set the password
+  on that link instead, rather than leaving two addresses for one page.
 - Explicitly public link (only when the user asks): pass `--access none`.
 - Keep `--detail counts` unless the user explicitly asks to show session or
   project names on the link.
@@ -132,7 +141,9 @@ Password rules for share links:
 
 In your response to the user:
 
-1. Give the clickable share URL first.
+1. Give the clickable share URL first. Always the URL `--link` printed: the
+   address of a tab opened with **Preview / 看看** in the panel is a separate
+   15-minute link that stops working for everyone it was sent to.
 2. Briefly summarize what is on the page so they know what to look for.
 3. For follow-up edits, update files in the same `<page-dir>`, re-run
    `vibepanel page check <page-dir>`, and run

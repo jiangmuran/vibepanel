@@ -30759,3 +30759,47 @@ started -- the pre-exec fix working; it now polls until the pane has started.
 tls-check found playwright only through a `node_modules` that happened to sit
 in the home directory above the checkout, and that copy went; it loads it from
 `web/` with `createRequire` now (`NODE_PATH` does nothing for ESM).
+
+## 2026-12-09 — Three things a live sharing page did that nobody asked for
+
+Found by reading one panel's audit log, its share links and nginx's access log
+for an evening, after its owner reported a page whose link "keeps dying" and
+pages that "somehow have two links".
+
+**"See this screen" was handed out as the link.** Every rejected address that
+evening was a peek: five tokens absent from `share_links`, each opened first
+from the owner's address, each answering 404 fifteen minutes later. One went
+from an address bar to eight people in a class and stopped for all of them at
+once; the owner hit the same page each time they reloaded a peek tab to look at
+the next publish. The peek's address was `/share/<token>/` on the panel's own
+host, indistinguishable from the link it copies, and it carries no password
+(peeks are `access_mode = none`), so for those fifteen minutes a
+password-protected page was open to whoever had the URL. The button now opens
+`/sharing/peek/<linkId>` (`PeekPage`): the panel's address, behind sign-in, the
+page framed beneath a bar that says it runs out, with the real address one
+press away. Every load mints a fresh peek, so a reload is the renewal. A peek
+link is now served `frame-ancestors 'self'` like a preview; both are still
+refused outright on a dedicated share host, so 'self' is only ever the panel.
+
+**`publish --link` minted a second link after the owner touched the first.**
+`EnsurePageShareLink` reused a link only if its access mode equalled the
+default (shared when a global password is set). Six of eight pages with two
+or three links had the same history: the agent made a shared link, the owner
+set a custom password or made it public in Settings, the next publish found no
+shared link and minted one. A different address with a different password went
+into the agent's reply beside the one already handed out. Without `--access`
+the mode is now a default rather than a request: a link in the default mode is
+still preferred, and otherwise the owner's link is reused as it is. An explicit
+`--access` is matched exactly, and `--random-password` / `--password-stdin` /
+`--expires` still always mint. `--interactive` is still matched -- reusing an
+interactive link for a call that did not ask is more capability than asked --
+and the skill now says to keep a page's flags the same on every publish.
+
+**Deleting a page with links "did nothing".** The server refuses while links
+draw a page (409), and the sharing page printed that above the whole list. The
+card being deleted was the twentieth page down. The question now names the
+links (`name (prefix…)`) and says they go with the page; the request names them
+back as `?revokeLinks=`, and `DeleteSharePage` checks inside its transaction
+that they are exactly the links drawing the page, so one an agent minted while
+the dialog was open refuses the whole delete rather than being revoked unseen.
+A card's errors are now said on the card.

@@ -194,23 +194,48 @@ func (d *DB) UpdateSharePage(ctx context.Context, id, name, sourceDir string) er
 	return nil
 }
 
+// ErrPageLinksChanged is DeleteSharePage refusing because the handed-out links
+// drawing the page are not exactly the ones the caller named.
+var ErrPageLinksChanged = errors.New("store: the links drawing this page are not the ones named")
+
 // DeleteSharePage removes a page, its versions, its preview links, and every
-// blob nothing else references.
+// blob nothing else references, revoking the handed-out links in revoke.
 //
-// The caller has already refused when a handed-out link draws it. The preview
-// links go here, in the same transaction, because a preview link pointing at a
-// page that no longer exists is a token that resolves to a row and draws
-// nothing.
-func (d *DB) DeleteSharePage(ctx context.Context, id string) error {
+// revoke must name every handed-out link drawing the page, no more and no
+// fewer, or nothing happens and the answer is ErrPageLinksChanged. The owner
+// confirmed a list of links on screen; an agent can mint another between that
+// question and this transaction, and revoking a link nobody was shown is a
+// wall going dark with nobody asked. The check is here rather than only in the
+// handler so that it is inside the same transaction as the delete.
+//
+// The preview and peek links go too, because a link pointing at a page that no
+// longer exists is a token that resolves to a row and draws nothing.
+func (d *DB) DeleteSharePage(ctx context.Context, id string, revoke []string) error {
 	tx, err := d.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: delete share page: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // a no-op after Commit
 
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM share_links WHERE page_id = ? AND purpose != ''`, id); err != nil {
-		return fmt.Errorf("store: delete preview links: %w", err)
+	drawing, err := pageLinkIDs(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	named := make(map[string]bool, len(revoke))
+	for _, lid := range revoke {
+		named[lid] = true
+	}
+	if len(named) != len(drawing) {
+		return ErrPageLinksChanged
+	}
+	for _, lid := range drawing {
+		if !named[lid] {
+			return ErrPageLinksChanged
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM share_links WHERE page_id = ?`, id); err != nil {
+		return fmt.Errorf("store: delete page links: %w", err)
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM share_pages WHERE id = ?`, id)
 	if err != nil {
@@ -223,6 +248,25 @@ func (d *DB) DeleteSharePage(ctx context.Context, id string) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// pageLinkIDs lists the handed-out links drawing a page, inside tx.
+func pageLinkIDs(ctx context.Context, tx *sql.Tx, pageID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id FROM share_links WHERE page_id = ? AND purpose = ''`, pageID)
+	if err != nil {
+		return nil, fmt.Errorf("store: links drawing page: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var lid string
+		if err := rows.Scan(&lid); err != nil {
+			return nil, fmt.Errorf("store: scan link id: %w", err)
+		}
+		ids = append(ids, lid)
+	}
+	return ids, rows.Err()
 }
 
 // AddSharePageVersion stores the next version of a page and returns its

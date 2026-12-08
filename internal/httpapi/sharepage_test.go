@@ -756,3 +756,94 @@ func getJSON[T any](t *testing.T, ts *httptest.Server, path string) T {
 	}
 	return out
 }
+
+// Deleting a page whose links the owner was shown revokes those links with it,
+// and only those.
+//
+// The settings page used to ask "delete this page?", send the delete, and get
+// a 409 it printed above a list the person had scrolled away from: from where
+// they stood, confirming did nothing. Now the question names the links and the
+// request names them back; a link minted in between still refuses the whole
+// thing, because nobody agreed to revoke that one.
+func TestDeletingAPageRevokesTheLinksItWasAskedTo(t *testing.T) {
+	ts, srv := newTestServer(t)
+	p := newPublishedPage(t, ts, sessionsManifest, nil)
+	first := pageLink(t, ts, p.page.ID, "")
+	del := func(revoke ...string) int {
+		t.Helper()
+		path := "/api/settings/pages/" + p.page.ID
+		if len(revoke) > 0 {
+			path += "?revokeLinks=" + strings.Join(revoke, ",")
+		}
+		status, _ := callJSON(t, ts, http.MethodDelete, path, "")
+		return status
+	}
+
+	if got := del(); got != http.StatusConflict {
+		t.Errorf("delete naming no links = %d, want 409", got)
+	}
+	// Minted after the owner was shown [first].
+	second := pageLink(t, ts, p.page.ID, "")
+	if got := del(first.ID); got != http.StatusConflict {
+		t.Errorf("delete naming one of two links = %d, want 409", got)
+	}
+	if res, _ := anonGET(t, ts, "/share/"+second.Token+"/"); res.StatusCode != http.StatusOK {
+		t.Fatalf("a refused delete took a link: %d", res.StatusCode)
+	}
+
+	if got := del(first.ID, second.ID); got != http.StatusNoContent {
+		t.Fatalf("delete naming both links = %d, want 204", got)
+	}
+	for _, l := range []freshShare{first, second} {
+		if res, _ := anonGET(t, ts, "/share/"+l.Token+"/"); res.StatusCode != http.StatusNotFound {
+			t.Errorf("a link of a deleted page still answers %d", res.StatusCode)
+		}
+	}
+	entries, err := srv.DB.RecentAudit(context.Background(), 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revoked := 0
+	for _, e := range entries {
+		if e.Event == "share.revoked" {
+			revoked++
+		}
+	}
+	if revoked != 2 {
+		t.Errorf("%d share.revoked rows, want one per link", revoked)
+	}
+}
+
+// A peek link is drawn by the panel's own peek page, in an iframe, so it may
+// be framed by the panel's origin; the link it copies never is.
+//
+// The peek used to be opened at its own /share/ address, which looked exactly
+// like the link and was sent on as one. Now the address bar holds the panel's
+// address and the page sits in a frame beneath a bar saying it runs out --
+// which only works if the frame is allowed.
+func TestAPeekIsFramedByThePanelAndTheLinkIsNot(t *testing.T) {
+	ts, _ := newTestServer(t)
+	p := newPublishedPage(t, ts, sessionsManifest, nil)
+	link := pageLink(t, ts, p.page.ID, "")
+	peek := postJSON[struct{ Token string }](t, ts, "/api/settings/shares/"+link.ID+"/view", "")
+
+	ancestors := func(token string) string {
+		t.Helper()
+		res, _ := anonGET(t, ts, "/share/"+token+"/")
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("/share/%s… = %d", token[:6], res.StatusCode)
+		}
+		for _, d := range strings.Split(res.Header.Get("Content-Security-Policy"), ";") {
+			if d = strings.TrimSpace(d); strings.HasPrefix(d, "frame-ancestors") {
+				return d
+			}
+		}
+		return ""
+	}
+	if got := ancestors(peek.Token); got != "frame-ancestors 'self'" {
+		t.Errorf("peek link: %q, want frame-ancestors 'self'", got)
+	}
+	if got := ancestors(link.Token); got != "frame-ancestors 'none'" {
+		t.Errorf("handed-out link: %q, want frame-ancestors 'none'", got)
+	}
+}

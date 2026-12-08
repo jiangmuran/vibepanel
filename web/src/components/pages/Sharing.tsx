@@ -24,7 +24,7 @@ import {
   UserX,
 } from 'lucide-react'
 
-import { api } from '../../protocol/api'
+import { api, CodedError } from '../../protocol/api'
 import type {
   Project,
   Session,
@@ -39,7 +39,7 @@ import type {
   ShareSkillStatus,
   SharingSettings,
 } from '../../protocol/wire'
-import { t, useLang, type Key, type Lang } from '../../i18n'
+import { getLang, t, useLang, type Key, type Lang } from '../../i18n'
 import { copyTextInGesture } from '../../clipboard'
 import { confirmThen } from '../ask'
 import { safeText } from '../text'
@@ -354,7 +354,6 @@ export function Sharing({
                 setError('')
                 void refresh()
               }}
-              onError={fail}
             />
           ))}
         </div>
@@ -1376,7 +1375,6 @@ function PageCard({
   sharedPasswordSet,
   onOpen,
   onChanged,
-  onError,
 }: {
   page: SharePageRow
   detail: SharePageDetail | null
@@ -1387,7 +1385,6 @@ function PageCard({
   sharedPasswordSet: boolean
   onOpen: () => void
   onChanged: () => void
-  onError: (e: unknown) => void
 }) {
   const [versions, setVersions] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -1395,29 +1392,60 @@ function PageCard({
   const caps = detail?.capabilities
   const manageable = caps !== undefined && (caps.data || caps.admin || caps.sources || caps.server)
 
+  // What went wrong with something done on this card, said on this card.
+  //
+  // It used to go to the page's one error line, above the whole list. A card
+  // far down that list -- the twentieth page -- asked "delete this?", took
+  // yes, got a refusal, and printed it a screen above where anybody was
+  // looking: the confirmation appeared to do nothing at all.
+  const [cardError, setCardError] = useState('')
+  const fail = (e: unknown) => {
+    if (e instanceof CodedError && e.code === 'page_has_links') {
+      setCardError(t('page.deleteLinksChanged'))
+      // The list the question was asked from is stale; the next one is not.
+      onChanged()
+      return
+    }
+    setCardError(e instanceof Error ? e.message : String(e))
+  }
+
   // Asked in the panel's own dialog: an inline second step cannot live in a
-  // menu, and this is the one action here that cannot be undone. The server
-  // refuses while any link still draws the page, so the question is about the
-  // versions rather than about a wall going dark.
-  const remove = () =>
-    confirmThen(
+  // menu, and this is the one action here that cannot be undone.
+  //
+  // A page that links still draw is deleted with them, and the question says
+  // so by name, because the alternative -- refusing, and leaving the person to
+  // revoke each link first -- was a "yes" that did nothing. The ids sent are
+  // the ones on screen when the question was asked: a link an agent mints
+  // while the dialog is open is refused by the server, not revoked unseen.
+  const remove = () => {
+    const named = links
+    const sep = getLang() === 'zh' ? '、' : ', '
+    const names = named.map((l) => `${safeText(l.name)} (${l.prefix}…)`).join(sep)
+    return confirmThen(
       {
         title: t('page.deleteTitle', { name: safeText(page.name) }),
-        body: t('page.deleteBody'),
-        confirm: t('page.delete'),
+        body:
+          named.length === 0
+            ? t('page.deleteBody')
+            : [t('page.deleteBodyLinks', { n: named.length, names }), t('page.deleteBody')].join(
+                getLang() === 'zh' ? '' : ' ',
+              ),
+        confirm: named.length === 0 ? t('page.delete') : t('page.deleteWithLinks'),
         cancel: t('ask.cancel'),
         destructive: true,
       },
-      () => act(() => api.deletePage(page.id)),
+      () => act(() => api.deletePage(page.id, named.map((l) => l.id))),
     )
+  }
 
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true)
+    setCardError('')
     try {
       await fn()
       onChanged()
     } catch (e) {
-      onError(e)
+      fail(e)
     } finally {
       setBusy(false)
     }
@@ -1539,6 +1567,19 @@ function PageCard({
         </div>
       </header>
 
+      {cardError && (
+        <p
+          role="alert"
+          data-testid="page-error"
+          className="flex items-start gap-1.5 px-3 pb-3 text-vp-sm @md:px-4"
+          style={{ color: 'var(--vp-state-crashed)' }}
+        >
+          {/* Red line 4: the glyph says "error" where the red does not arrive. */}
+          <TriangleAlert size={13} className="mt-0.5 shrink-0" />
+          <span className="min-w-0">{safeText(cardError)}</span>
+        </p>
+      )}
+
       {versions && detail && (
         <div className="border-t border-hairline px-3 py-3 @md:px-4">
           <BlockTitle count={detail.versions.filter((v) => !v.candidate).length}>{t('page.history')}</BlockTitle>
@@ -1597,7 +1638,7 @@ function PageCard({
         visitorWrites={visitorWrites}
         sharedPasswordSet={sharedPasswordSet}
         onChanged={onChanged}
-        onError={(m) => onError(new Error(m))}
+        onError={(m) => setCardError(m)}
       />
     </article>
   )

@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest'
 import {
   CHAT_PATH,
   PANEL_PATH,
+  PEEK_PREFIX,
+  peekPath,
   PLUGINS_PATH,
   pluginPageOf,
   pluginPagePath,
@@ -39,6 +41,14 @@ describe('what the address bar decides', () => {
   it('builds the sharing page for its path, with or without a slash', () => {
     expect(routeFor(SHARING_PATH)).toEqual({ kind: 'sharing' })
     expect(routeFor(`${SHARING_PATH}/`)).toEqual({ kind: 'sharing' })
+  })
+
+  it("builds a link's peek under the sharing page, and nothing else there", () => {
+    expect(routeFor(peekPath('a1B2-c_3'))).toEqual({ kind: 'peek', linkId: 'a1B2-c_3' })
+    expect(routeFor(`${peekPath('a1B2-c_3')}/`)).toEqual({ kind: 'peek', linkId: 'a1B2-c_3' })
+    expect(routeFor(PEEK_PREFIX)).toEqual({ kind: 'panel' })
+    expect(routeFor(`${PEEK_PREFIX}a/b`)).toEqual({ kind: 'panel' })
+    expect(routeFor(`${SHARING_PATH}/peekx`)).toEqual({ kind: 'panel' })
   })
 
   it('builds the chat page for its path and not by prefix', () => {

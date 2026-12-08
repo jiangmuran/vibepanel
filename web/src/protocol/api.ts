@@ -1099,8 +1099,21 @@ export const api = {
       { method: 'POST', body: file, headers: { 'Content-Type': 'application/zip' } },
     ),
 
-  deletePage: (id: string) =>
-    request<void>(`/api/settings/pages/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /**
+   * `revokeLinks` names the handed-out links the owner was shown and agreed to
+   * revoke with the page. All of them, or the server refuses with 409 and
+   * removes nothing: a link minted since the question was asked is not one
+   * anybody agreed to.
+   */
+  deletePage: (id: string, revokeLinks: readonly string[] = []) =>
+    request<void>(
+      `/api/settings/pages/${encodeURIComponent(id)}${
+        revokeLinks.length > 0
+          ? `?revokeLinks=${revokeLinks.map(encodeURIComponent).join(',')}`
+          : ''
+      }`,
+      { method: 'DELETE' },
+    ),
 
   pageDraft: (id: string) =>
     request<SharePageDraft>(`/api/settings/pages/${encodeURIComponent(id)}/draft`),

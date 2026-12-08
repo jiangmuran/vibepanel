@@ -10,6 +10,7 @@ import { PluginPageRoot } from './components/plugins/slots'
 import { loadModules, safeMode } from './components/plugins/hostRuntime'
 import { showToast } from './components/toasts'
 import { SharingPage } from './components/SharingPage'
+import { PeekPage } from './components/PeekPage'
 import { routeFor } from './routes'
 import { watchSystemTheme } from './components/theme'
 
@@ -46,7 +47,11 @@ const route = routeFor(location.pathname)
 // the app here would draw over that with a layout the browser cannot lay out.
 if (document.documentElement.dataset.vpUnsupported !== '1') createRoot(root).render(
   <StrictMode>
-    {route.kind === 'sharing' ? (
+    {route.kind === 'peek' ? (
+      <ErrorBoundary label="The preview">
+        <AuthGate>{() => <PeekPage linkId={route.linkId} />}</AuthGate>
+      </ErrorBoundary>
+    ) : route.kind === 'sharing' ? (
       <ErrorBoundary label="The sharing page">
         <AuthGate>{(auth, signOut) => <SharingPage auth={auth} onSignOut={signOut} />}</AuthGate>
       </ErrorBoundary>

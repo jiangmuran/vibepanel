@@ -232,6 +232,10 @@ func generateRandomSharePassword(n int) (string, error) {
 // arrangement), a request with an expiry always mints a fresh link (an older
 // link's expiry is not the one asked for), and a request without one reuses
 // only a link that never expires.
+//
+// Access is the exception that is not matched when nobody asked: without
+// opts.AccessMode, a link in the default mode is preferred and any other is
+// reused as the owner left it. An explicit --access is still matched exactly.
 func EnsurePageShareLink(ctx context.Context, db *store.DB, cfg config.Config,
 	page store.SharePage, opts ShareLinkOptions) (ShareLinkResult, error) {
 	if page.PublishedVersion == 0 {
@@ -291,6 +295,25 @@ func EnsurePageShareLink(ctx context.Context, db *store.DB, cfg config.Config,
 		if lerr != nil {
 			return ShareLinkResult{}, lerr
 		}
+		wantMode := opts.AccessMode
+		if wantMode == "" {
+			if sharedHash != "" {
+				wantMode = store.ShareAccessShared
+			} else {
+				wantMode = store.ShareAccessNone
+			}
+		}
+		// A link whose access the owner changed by hand is still this page's
+		// link. Without an --access, the mode is a default rather than a
+		// request, and a link whose mode was decided -- a custom password set
+		// in Settings, a link made public on purpose -- is reused as it is
+		// rather than matched against the default and passed over. Passing it
+		// over minted a second link on every publish after the change: a new
+		// address with a different password in the agent's reply, beside the
+		// one already handed out, both drawing the same page. One that matches
+		// the default still wins when there is one, so the answer does not
+		// change for a page that has never been touched.
+		var matching, others []store.ShareLink
 		for _, l := range links {
 			if l.PageID != page.ID || l.Purpose != "" || !l.Copyable || l.Locked {
 				continue
@@ -301,17 +324,14 @@ func EnsurePageShareLink(ctx context.Context, db *store.DB, cfg config.Config,
 			if store.ShareDetail(l.Detail) != detail || l.Interactive != opts.Interactive {
 				continue
 			}
-			wantMode := opts.AccessMode
-			if wantMode == "" {
-				if sharedHash != "" {
-					wantMode = store.ShareAccessShared
-				} else {
-					wantMode = store.ShareAccessNone
-				}
+			switch {
+			case store.ShareAccessMode(l.AccessMode) == wantMode:
+				matching = append(matching, l)
+			case opts.AccessMode == "":
+				others = append(others, l)
 			}
-			if store.ShareAccessMode(l.AccessMode) != wantMode {
-				continue
-			}
+		}
+		for _, l := range append(matching, others...) {
 			enc, eerr := db.ShareLinkTokenEnc(ctx, l.ID)
 			if eerr != nil || len(enc) == 0 {
 				continue
