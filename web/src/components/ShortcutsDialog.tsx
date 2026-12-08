@@ -41,6 +41,8 @@ export function shortcutLines(mac: boolean, side: 'terminal' | 'panel'): { title
     { combo: ['Enter'], what: 'keys.choose' },
     { combo: ['F2'], what: 'keys.rename' },
     { combo: ['↑', '↓'], what: 'keys.moveRow' },
+    // Alt+Shift because Alt+↑↓ and Ctrl+Shift+↑↓ are the sessions' already.
+    { combo: [`${k.alt}${k.shift}↑`, `${k.alt}${k.shift}↓`], what: 'keys.drag' },
   ]
   const general: Line[] = [
     { combo: [`${k.alt}/`], what: 'keys.help' },

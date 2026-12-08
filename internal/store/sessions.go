@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -500,6 +501,65 @@ func (d *DB) SetSessionSortIndex(ctx context.Context, id string, idx *int) error
 		return d.exec1(ctx, `UPDATE sessions SET sort_index = NULL WHERE id = ?`, id)
 	}
 	return d.exec1(ctx, `UPDATE sessions SET sort_index = ? WHERE id = ?`, *idx, id)
+}
+
+// ErrCannotMove is MoveSession asked for a move the sidebar never offers: a
+// temporary session out of its workspace, anything into a temporary
+// workspace or an archived project, or a terminal from the strip.
+var ErrCannotMove = errors.New("store: that session cannot be moved there")
+
+// MoveSession puts a session under another project: the sidebar's drag of a
+// row from one project's group into another's.
+//
+// The process is not touched -- its directory, its environment and its tmux
+// session stay what they were. VIBEPANEL_PROJECT_ID in that environment goes
+// stale, which is acceptable only because nothing reads it (hooks.SessionEnv
+// says so); if something ever starts reading it, this is where it breaks.
+//
+// One statement, so the checks and the write cannot be separated by a
+// concurrent archive or sweep. Refused, rather than quietly allowed:
+//
+//   - out of a temporary workspace: the workspace with no session left in it
+//     is what the sweep deletes, directory and all, while the moved agent is
+//     still running inside that directory;
+//   - into a temporary workspace: that one would then outlive its own sweep
+//     with a project's agent in it, and the temporary group draws it as one;
+//   - into an archived project: the row disappears on drop, and from the
+//     person's side that reads as the session being lost;
+//   - a scratch terminal: those live in the strip under the main pane and
+//     belong to the repository they were opened in.
+//
+// The manual position is cleared: it was a position among the old project's
+// sessions and means nothing among the new one's.
+//
+// Moving a session to the project it is already in is not an error and
+// changes nothing.
+func (d *DB) MoveSession(ctx context.Context, id, projectID string) error {
+	res, err := d.sql.ExecContext(ctx, `
+		UPDATE sessions SET project_id = ?, sort_index = NULL
+		WHERE id = ? AND scratch = 0 AND project_id <> ?
+		  AND NOT EXISTS (SELECT 1 FROM projects f WHERE f.id = sessions.project_id AND f.ephemeral = 1)
+		  AND EXISTS (SELECT 1 FROM projects t WHERE t.id = ? AND t.ephemeral = 0 AND t.archived_at IS NULL)`,
+		projectID, id, projectID, projectID)
+	if err != nil {
+		return fmt.Errorf("store: move session: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+	// Nothing moved; say why. Read after the fact, so under a race this can
+	// name the wrong reason, but never report a move that did not happen.
+	s, err := d.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if _, err := d.GetProject(ctx, projectID); err != nil {
+		return err
+	}
+	if s.ProjectID == projectID && !s.Scratch {
+		return nil
+	}
+	return ErrCannotMove
 }
 
 // SetSessionSize records the grid size agreed with the controlling viewer.

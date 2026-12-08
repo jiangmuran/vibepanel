@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { isEnter } from './enter'
 import { Menu } from './Menu'
 import { DisconnectedBar } from './Disconnected'
@@ -24,7 +24,8 @@ import {
 } from 'lucide-react'
 
 import type { ArchivedProject, GitRemote, Project, Session, SessionState } from '../protocol/wire'
-import { useDragList } from '../hooks/useDragList'
+import { useSidebarDrag, type DragKind } from '../hooks/useSidebarDrag'
+import { landingIndex, regroup, sameOrder, withPending } from './sidebarDrag'
 import { projectLabel, sessionLabel } from './label'
 import { StateDot } from './StateDot'
 import { InlineName } from './InlineName'
@@ -105,7 +106,14 @@ export interface SidebarProps {
   onRestartSession: (session: Session) => void
 
   projectOrder: 'auto' | 'manual'
-  onReorderProjects: (ids: string[]) => void
+  /**
+   * Resolves to whether the server took it. The sidebar draws a drop at once
+   * and keeps drawing it until the snapshot agrees; a refusal has to put the
+   * rows back, or the sidebar shows an order that exists nowhere.
+   */
+  onReorderProjects: (ids: string[]) => Promise<boolean> | void
+  /** A session dragged into another project's group. Resolves as above. */
+  onMoveSession: (session: Session, project: Project) => Promise<boolean> | void
   onAutoOrderProjects: () => void
   hasProjectOrder: boolean
   onRestoreProjectOrder: () => void
@@ -212,13 +220,12 @@ export function Sidebar(props: SidebarProps) {
   const { projects, sessions, expanded, overlay, touch } = props
   const archivedWaiting = props.archived.reduce((n, p) => n + p.waiting, 0)
 
-  const projectIds = useMemo(() => projects.filter((p) => !p.ephemeral).map((p) => p.id), [projects])
-  const drag = useDragList(projectIds, props.onReorderProjects)
-
   // Rows slide when the list re-sorts, and the selection is one pill that
-  // slides between them (flip.ts says why for both).
+  // slides between them (flip.ts says why for both). Every block in the list
+  // takes part, headers included: with only the session rows sliding, a
+  // project moving up the list had its rows glide while its own name jumped.
   const list = useRef<HTMLElement>(null)
-  useFlip(list, '[data-testid="session-row"]', 'data-session-id')
+  const flipFrom = useFlip(list, '[data-flip]', 'data-flip')
   const pill = useRef<HTMLDivElement>(null)
   usePill(list, pill, '[data-testid="session-row"][aria-current="true"]')
   // The phone's drawer goes back the way it came under a push (swipe.ts).
@@ -232,7 +239,37 @@ export function Sidebar(props: SidebarProps) {
   // and on a phone the top of the drawer is the one place reachable without
   // scrolling. The group is not there at all when there is none, so the
   // arrangement below it only moves while one exists.
-  const named = useMemo(() => projects.filter((p) => !p.ephemeral), [projects])
+  // What a drop changed, drawn at once and until the snapshot agrees with it.
+  // Without it a dropped row went back where it came from for the length of
+  // a round trip and then jumped to where it was put.
+  const [pendingOrder, setPendingOrder] = useState<string[] | null>(null)
+  const [pendingMoves, setPendingMoves] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const [seen, setSeen] = useState({ projects, sessions })
+  if (seen.projects !== projects || seen.sessions !== sessions) {
+    // A new snapshot: whatever it already shows is no longer pending.
+    setSeen({ projects, sessions })
+    if (pendingOrder) {
+      const ids = projects.filter((p) => !p.ephemeral).map((p) => p.id)
+      if (sameOrder(withPending(ids, pendingOrder), ids)) setPendingOrder(null)
+    }
+    if (pendingMoves.size > 0) {
+      const next = new Map(pendingMoves)
+      for (const [sid, pid] of pendingMoves) {
+        const s = sessions.find((x) => x.id === sid)
+        if (!s || s.projectId === pid) next.delete(sid)
+      }
+      if (next.size !== pendingMoves.size) setPendingMoves(next)
+    }
+  }
+  const named = useMemo(() => {
+    const base = projects.filter((p) => !p.ephemeral)
+    if (!pendingOrder) return base
+    const byId = new Map(base.map((p) => [p.id, p]))
+    return withPending(
+      base.map((p) => p.id),
+      pendingOrder,
+    ).map((id) => byId.get(id)!)
+  }, [projects, pendingOrder])
   const temps = useMemo(
     () =>
       projects
@@ -303,7 +340,82 @@ export function Sidebar(props: SidebarProps) {
   // know about is a feature most people never find.
   const [renaming, setRenaming] = useState<string | null>(null)
 
-  const byProject = useMemo(() => byProjectOf(sessions), [sessions])
+  const byProject = useMemo(() => regroup(sessions, pendingMoves), [sessions, pendingMoves])
+
+  // Which project's name is being edited because a held finger let go of
+  // it without moving -- the rename a hold always was, now that a hold also
+  // lifts the header to drag it.
+  const [renamingProject, setRenamingProject] = useState<string | null>(null)
+
+  const commitProjects = (ids: string[]) => {
+    setPendingOrder(ids)
+    const drop = () => setPendingOrder((cur) => (cur === ids ? null : cur))
+    void Promise.resolve(props.onReorderProjects(ids)).then((ok) => {
+      if (ok === false) drop()
+    })
+    // A snapshot that never agrees (another viewer reordered at the same
+    // moment) must not leave this one drawing its own idea for ever.
+    window.setTimeout(drop, 8000)
+  }
+  const commitMove = (sid: string, pid: string) => {
+    const s = sessions.find((x) => x.id === sid)
+    const p = named.find((x) => x.id === pid)
+    if (!s || !p) return
+    setPendingMoves((m) => new Map(m).set(sid, pid))
+    const drop = () =>
+      setPendingMoves((m) => {
+        if (m.get(sid) !== pid) return m
+        const next = new Map(m)
+        next.delete(sid)
+        return next
+      })
+    void Promise.resolve(props.onMoveSession(s, p)).then((ok) => {
+      if (ok === false) drop()
+    })
+    window.setTimeout(drop, 8000)
+  }
+
+  const slot = useRef<HTMLDivElement>(null)
+  const zone = useRef<HTMLDivElement>(null)
+  const nameOf = (kind: DragKind, id: string) => {
+    if (kind === 'project') {
+      const p = named.find((x) => x.id === id)
+      return p ? projectLabel(p) : ''
+    }
+    const s = sessions.find((x) => x.id === id)
+    return props.labels.get(id) ?? (s ? sessionLabel(s) : '')
+  }
+  const drag = useSidebarDrag({
+    nav: list,
+    pill,
+    slot,
+    zone,
+    model: {
+      projects: named.map((p) => p.id),
+      landing: (pid, sid) => {
+        const s = sessions.find((x) => x.id === sid)
+        return s ? landingIndex((byProject.get(pid) ?? []).filter((x) => x.id !== sid), s) : 0
+      },
+      name: nameOf,
+    },
+    words: {
+      lifted: (name) => t('drag.lifted', { name }),
+      at: (name, n, total) => t('drag.at', { name, n, total }),
+      into: (name, project) => t('drag.into', { name, project }),
+      dropped: (name) => t('drag.dropped', { name }),
+      cancelled: (name) => t('drag.cancelled', { name }),
+    },
+    capture: flipFrom,
+    onProjects: commitProjects,
+    onMove: commitMove,
+    onHeld: (kind, id) => (kind === 'session' ? setRenaming(id) : setRenamingProject(id)),
+  })
+  const liftedProject = drag.lifted?.kind === 'project' ? drag.lifted.id : null
+  const liftedSession = drag.lifted?.kind === 'session' ? drag.lifted : null
+  // A lifted project is carried folded, as its name, so what is being moved
+  // is the size of what it is moved past -- and stays folded until it has
+  // landed, or its sessions would appear under a name still in flight.
+  const folded = liftedProject ?? (drag.landed?.kind === 'project' ? drag.landed.id : null)
 
   // Collapsed, the sidebar is a rail of project badges carrying a single
   // status each. It exists so a wide terminal is not paying 260px for a list
@@ -504,6 +616,7 @@ export function Sidebar(props: SidebarProps) {
       <div
         key={p.id}
         data-testid="temp-ended"
+        data-flip={`e:${p.id}`}
         data-project-id={p.id}
         className={`flex items-center gap-1.5 rounded-md ${pack.row} text-ink-2`}
       >
@@ -556,10 +669,28 @@ export function Sidebar(props: SidebarProps) {
   const renderRow = (s: Session, p: Project) => {
               const isLive = props.live.includes(s.id)
               const isSelected = props.selected === s.id
+              // A temporary session lives in its own workspace and goes with
+              // it; moving one into a project would leave the workspace empty
+              // and swept, directory and all, under a running agent. The
+              // server refuses it too (store.MoveSession).
+              const movable = !p.ephemeral
+              const isLifted = liftedSession?.id === s.id
+              const isLanded = drag.landed?.kind === 'session' && drag.landed.id === s.id
               return (
-                <Fragment key={s.id}>
+                // The row and its summary line move as one when dragged: the
+                // offset goes on this box, the FLIP slide on the row inside
+                // it, and the two compose (useSidebarDrag says why).
+                <div
+                  key={s.id}
+                  className="vp-drag-unit space-y-0.5"
+                  {...(movable ? { 'data-drag-session': s.id, 'data-drag-in': p.id } : {})}
+                >
                 <div
                   data-testid="session-row"
+                  data-flip={`s:${s.id}`}
+                  data-lifted={isLifted ? '' : undefined}
+                  data-landing={isLanded ? '' : undefined}
+                  {...(movable ? drag.source('session', s.id, p.id) : {})}
                   // The id, so a check can ask about *this* session's terminal
                   // rather than about whichever one it happens to find. The
                   // scale check waited on "any terminal has content", which is
@@ -570,7 +701,7 @@ export function Sidebar(props: SidebarProps) {
                   // Which one is on screen, said in words a screen reader and
                   // a check can both read rather than only as a background.
                   aria-current={isSelected ? 'true' : undefined}
-                  className={`group flex cursor-pointer items-center gap-2 rounded-md ${pack.row} transition-colors duration-100 ease-vp ${
+                  className={`vp-drag-card group flex cursor-pointer items-center gap-2 rounded-md ${pack.row} transition-colors duration-100 ease-vp ${
                     isSelected ? 'vp-row-selected font-medium' : 'text-ink-2 hover:bg-surface-2 hover:text-ink'
                   }`}
                   onClick={() => props.onSelect(s.id)}
@@ -582,6 +713,10 @@ export function Sidebar(props: SidebarProps) {
                   tabIndex={0}
                   onKeyDown={(e) => {
                     if (e.target !== e.currentTarget) return
+                    // Alt+Shift+Up/Down carries it to the project above or
+                    // below; while carried, the arrows and Enter are the
+                    // drag's (useSidebarDrag).
+                    if (movable && drag.key('session', s.id, p.id, e)) return
                     if (isEnter(e) || e.key === ' ') {
                       e.preventDefault()
                       props.onSelect(s.id)
@@ -606,6 +741,7 @@ export function Sidebar(props: SidebarProps) {
                     value={props.labels.get(s.id) ?? sessionLabel(s)}
                     onCommit={(next) => props.onRenameSession(s, next)}
                     className={`flex-1 ${rank.row}`}
+                    longPress={!movable}
                     editing={renaming === s.id}
                     onEditingChange={(v) => {
                       // Both directions, because the gestures drive it: a
@@ -711,7 +847,7 @@ export function Sidebar(props: SidebarProps) {
                     is printed beside the bar, so the bar is never the only
                     carrier (red line 4). */}
                 {(s.summary !== '' || s.progress >= 0 || s.labels.length > 0) && (
-                  <div data-testid="session-info" className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pr-2 pl-7 text-vp-xs text-ink-2">
+                  <div data-testid="session-info" data-flip={`i:${s.id}`} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pr-2 pl-7 text-vp-xs text-ink-2">
                     {s.summary !== '' && (
                       <span className="min-w-0 truncate" title={safeText(s.summary)}>
                         {safeText(s.summary)}
@@ -732,7 +868,7 @@ export function Sidebar(props: SidebarProps) {
                     ))}
                   </div>
                 )}
-                </Fragment>
+                </div>
               )
   }
 
@@ -822,6 +958,15 @@ export function Sidebar(props: SidebarProps) {
         className={`relative isolate flex-1 overflow-y-auto px-2 pt-2 pb-3 ${overlay ? 'touch-pan-y' : ''} ${props.disconnected ? 'vp-disconnected' : ''}`}
       >
         <div ref={pill} aria-hidden data-testid="selection-pill" className="vp-pill" style={{ zIndex: -1, opacity: 0 }} />
+        {/* While dragging: where the lifted thing lands, and for a session,
+            the project it lands in. Under the rows, like the pill. */}
+        <div ref={zone} aria-hidden data-testid="drag-zone" className="vp-drag-zone" style={{ zIndex: -1 }} />
+        <div ref={slot} aria-hidden data-testid="drag-slot" className="vp-drag-slot" style={{ zIndex: -1 }} />
+        {/* What the drag is doing, for a screen reader: the slot and the
+            outline above are drawn and nothing else says it. */}
+        <div aria-live="polite" className="sr-only" data-testid="drag-said">
+          {drag.said}
+        </div>
         {named.length === 0 && temps.length === 0 && ended.length === 0 && (
           <p data-testid="sidebar-empty" className="px-2 py-6 text-vp-base leading-relaxed text-ink-2">
             {/* Not the fresh-install line when everything is only archived:
@@ -832,7 +977,7 @@ export function Sidebar(props: SidebarProps) {
         )}
         {(temps.length > 0 || ended.length > 0) && (
           <section data-testid="temp-group" className={pack.section}>
-            <div className={`flex items-center gap-1.5 text-ink-2 ${pack.header}`}>
+            <div data-flip="temp" className={`flex items-center gap-1.5 text-ink-2 ${pack.header}`}>
               <FlaskConical size={12} aria-hidden="true" className="shrink-0" />
               <span className={`${rank.group} min-w-0 flex-1 truncate font-semibold`}>{t('temp.group')}</span>
             </div>
@@ -845,6 +990,7 @@ export function Sidebar(props: SidebarProps) {
                 <button
                   type="button"
                   data-testid="temp-ended-fold"
+                  data-flip="ended-fold"
                   aria-expanded={endedOpen}
                   onClick={toggleEnded}
                   className={`flex w-full items-center gap-1.5 rounded-md ${pack.row} text-left text-vp-xs text-ink-3 transition-colors duration-200 ease-vp hover:bg-surface-2 hover:text-ink-2`}
@@ -871,38 +1017,64 @@ export function Sidebar(props: SidebarProps) {
             )}
           </section>
         )}
-        {named.map((p, index) => (
+        {named.map((p) => {
+          const kids = byProject.get(p.id) ?? []
+          const isFolded = folded === p.id
+          return (
           <section
             key={p.id}
-            ref={(el) => drag.register(p.id, el)}
             data-testid="project-group"
-            className={`${pack.section} transition-opacity duration-200 ease-vp ${
-              drag.draggingId === p.id ? 'opacity-40' : ''
-            }`}
+            data-drag-project={p.id}
+            className={`vp-drag-unit ${pack.section}`}
           >
-            {/* The gap the dragged project would land in. A ghost that follows
-                the pointer looks better but tells you less: what matters is
-                where it goes, not where your finger is. */}
-            {drag.overIndex === index && drag.draggingId !== null && (
-              <div className="mx-2 mb-1 h-0.5 rounded-full bg-accent" />
-            )}
-            <div className={`group flex items-center gap-1 ${pack.header}`}>
-              {(
-                <span
-                  {...drag.handleProps(p.id)}
-                  data-testid="project-grip"
-                  title={t('project.reorder')}
-                  className="vp-tap -ml-1 cursor-grab rounded-md p-0.5 text-ink-2 vp-reveal active:cursor-grabbing"
-                >
-                  <GripVertical size={12} />
-                </span>
-              )}
+            <div
+              data-drag-header={p.id}
+              data-flip={`p:${p.id}`}
+              data-lifted={liftedProject === p.id ? '' : undefined}
+              data-landing={drag.landed?.kind === 'project' && drag.landed.id === p.id ? '' : undefined}
+              // Where a lifted session would go: said by the name's colour
+              // and by the outline drawn round the group (drag-zone), so not
+              // by colour alone.
+              data-drop-target={liftedSession && liftedSession.from !== p.id && drag.over === p.id ? '' : undefined}
+              {...drag.source('project', p.id, '')}
+              className={`vp-drag-unit vp-drag-card group flex items-center gap-1 rounded-md ${pack.header}`}
+            >
+              {/* A button, so the keyboard has a handle: Enter or Space lifts
+                  it and the arrows carry it. The mouse can take the whole
+                  header; a finger on the grip lifts at once, while elsewhere
+                  on the header it has to hold, so the list still scrolls. */}
+              <button
+                type="button"
+                {...drag.source('project', p.id, '', true)}
+                onKeyDown={(e) => {
+                  drag.key('project', p.id, '', e, true)
+                }}
+                data-testid="project-grip"
+                data-drag-grip={p.id}
+                title={t('project.reorder')}
+                aria-label={t('drag.moveProject', { name: projectLabel(p) })}
+                className="vp-tap -ml-1 cursor-grab touch-none rounded-md p-0.5 text-ink-2 vp-reveal active:cursor-grabbing"
+              >
+                <GripVertical size={12} />
+              </button>
                 <InlineName
                   value={projectLabel(p)}
                   onCommit={(next) => props.onRenameProject(p, next)}
                   className={`${rank.group} min-w-0 flex-1 truncate font-semibold text-ink-2`}
                   title={p.path}
+                  longPress={false}
+                  editing={renamingProject === p.id}
+                  onEditingChange={(v) => {
+                    if (v) setRenamingProject(p.id)
+                    else setRenamingProject((cur) => (cur === p.id ? null : cur))
+                  }}
                 />
+                {/* Carried folded: how many sessions travel with it. */}
+                {isFolded && kids.length > 0 && (
+                  <span data-testid="project-folded-count" className="shrink-0 text-vp-xs tabular text-ink-3">
+                    {t('drag.sessions', { n: kids.length })}
+                  </span>
+                )}
               <button
                 type="button"
                 onClick={() => props.onNewSession(p)}
@@ -949,14 +1121,12 @@ export function Sidebar(props: SidebarProps) {
               )}
             </div>
 
-            <div className={(byProject.get(p.id) ?? []).length > 0 ? pack.kids : ''}>
-            {(byProject.get(p.id) ?? []).map((s) => renderRow(s, p))}
-            </div>
+            {!isFolded && (
+              <div className={kids.length > 0 ? pack.kids : ''}>{kids.map((s) => renderRow(s, p))}</div>
+            )}
           </section>
-        ))}
-        {drag.overIndex === projects.length && drag.draggingId !== null && (
-          <div className="mx-2 h-0.5 rounded-full bg-accent" />
-        )}
+          )
+        })}
         {/* Under the last project rather than in the header: it is where the
             list continues, and it is not there at all until something has been
             archived. The triangle is for an agent that stopped for a decision
@@ -966,6 +1136,7 @@ export function Sidebar(props: SidebarProps) {
           <button
             type="button"
             data-testid="archived-open"
+            data-flip="archived"
             onClick={props.onOpenArchived}
             className={`vp-press mt-1 flex w-full items-center gap-2 rounded-vp ${pack.row} text-left ${rank.row} text-ink-2 transition-colors duration-200 ease-vp hover:bg-surface-2 hover:text-ink`}
           >

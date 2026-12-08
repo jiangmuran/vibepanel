@@ -30282,3 +30282,129 @@ passed whole on this machine for the first time.
   the chat commands and the assistant's `ok`, share pages and plugins in two
   lines, TLS and in-place upgrades, `me notify`, environment variables, and
   a short development section.
+
+## 2026-12-07 — Dragging in the sidebar, rebuilt
+
+「手机端或者电脑端的这个拖拽体验太差了，就是拖拽项目和会话分组，这个我希望能够系统性地重构一下交互体验。」
+
+What was there, tried with a mouse and a finger before changing anything:
+
+- Only a 16px grip dragged, and on a desktop it was invisible until hover.
+  On a phone the grip was the only thing that did not scroll.
+- Nothing followed the pointer. The source dimmed to 40% and a 2px line was
+  inserted *inside* the section under it, which moved the layout the pointer
+  was being measured against; aiming at a tall section flickered between two
+  answers.
+- No auto-scroll: a project could not be carried past the part of the drawer
+  on screen.
+- Escape did nothing, and `pointercancel` went down the same path as
+  `pointerup`, so a gesture the browser took back committed a reorder.
+- A session could not be moved to another project at all, by any means; the
+  API had no field for it.
+- No keyboard path and nothing announced.
+- After a drop the list waited for the server round trip, then project headers
+  jumped while their session rows slid (FLIP covered rows only).
+
+The model now, one for every pointer (`hooks/useSidebarDrag.ts`, the pure
+half in `components/sidebarDrag.ts`):
+
+- **Lift.** A mouse lifts after 4px of movement, from the grip or from the
+  name. A finger lifts at once on a grip, and after a 380ms hold anywhere else
+  on a row, moving less than 8px; a finger that moves first is a scroll and
+  the press ends. A hold released without moving is still a rename, as it
+  was. A buzz (`navigator.vibrate`) at the lift and at each new target.
+- **Follow.** The lifted row or project follows by CSS `translate`; the others
+  slide aside by `translate` on a spring, measured against the list *as if
+  the lifted thing had been taken out*, so the answer cannot flicker. The DOM
+  is not reordered until the drop: a node React moves loses the touch.
+  `translate` composes with the `transform` FLIP animates, so the two do not
+  fight, and the selection pill rides along with its row.
+- **Where it lands.** A dashed slot the size of the lifted thing; a session
+  over another project outlines the whole group and colours its name.
+- **Sessions move between projects, not within one.** The 2026-08-23 decision
+  stands: a session's place inside a group is its state, so the slot is drawn
+  where the session *will* sort in the target (pinned, then state), not where
+  the pointer is. Dropping it on its own group changes nothing.
+- **Not movable:** temporary sessions, and nothing moves into a temporary or
+  archived project. The server refuses both (`store.MoveSession`, 409); the
+  sidebar simply does not lift them.
+- **Edges.** Within 56px of the list's edge it scrolls, faster the closer.
+- **Cancel.** Escape, a lost window and `pointercancel` all
+  put everything back with nothing sent. A second finger is ignored.
+- **Keyboard.** Enter or Space on a project's grip lifts it; on any row or
+  grip Alt+Shift+↑/↓ lifts and steps (Alt+↑/↓ and Ctrl+Shift+↑/↓ were taken).
+  Arrows step, Enter drops, Escape or Tab cancels, and an `aria-live` region
+  says what is lifted, where it is and where it went.
+- **After the drop.** Drawn at once from a pending order, cleared when a
+  snapshot agrees, on a refusal, or after eight seconds; the click a lift
+  ends in is swallowed; FLIP measures from where things were *on screen* at
+  the drop, translates included, so the drop slides into place instead of
+  jumping.
+
+`PATCH /api/sessions/{id}` takes `projectId`. The move is one `UPDATE` whose
+`WHERE` carries every rule (not scratch, not from or to a temporary project,
+not to an archived one), so there is no read-then-write window, and it clears
+`sort_index` because a manual position in one project means nothing in
+another. It goes first in the handler, so a refused move applies none of the
+rest of the patch. `VIBEPANEL_PROJECT_ID` in the moved session's environment
+is now stale; nothing reads it.
+
+Two things found by the new check rather than by reading. The rows stop a
+lifted pointer's `pointermove` from bubbling, so the drawer does not read the
+drag as a swipe to close it — and the hook's own window listener, in the
+bubble phase, then heard none of them either: the lifted project stayed where
+it was lifted. The listeners are in the capture phase. And `touchmove` must be
+cancelled by a non-passive listener registered *before* the touch starts,
+because Chrome decides at `touchstart` whether a touch may scroll; one added
+at the lift was too late, and the drawer scrolled under the finger.
+
+Two more that render-check's old drag test found, because it drags in twelve
+quick steps where the new check had waited a frame between moves. The drop
+committed the plan of the last *frame*, and a flick lifts and lands between
+two frames, so the project went nowhere; `pointerup` now plans once more from
+where it was let go. And the grab offset was measured where the lift happened
+rather than where the press did: a mouse lifts on its first move past 4px,
+which in a quick drag is already tens of pixels on, so the row trailed the
+pointer by that much the whole way and a flick to the top landed one short.
+drag-check now flicks too.
+
+render-check's phone test then failed to find pin and close "in the session
+row at all". It took the drawer's *first* row, and pin and close are drawn on
+the selected row on a phone. A baseline on main showed why it had passed. The
+old drag's release clicked whatever row had just slid under the pointer, which
+made the dragged project the most recently used. That kept the fixture in
+activity order, with the selected row first. The new drag does not click, so
+the list stayed in the arrangement and the first row was another project's. The
+test now asks the selected row.
+
+Every guard was broken on purpose and the check that should notice went red.
+In the store, those were the four move refusals and clearing `sort_index`. In
+the handler, the 409, and moving before the title so a refused move applies
+nothing. In the planners, closing up and landing order. In the browser: the
+capture-phase listeners, planning again at release, the grab from the press,
+Escape, the pending order, temporary rows not lifting, the touchmove cancel,
+FLIP's capture at the drop and the swallowed click. Three of those survived
+the first round, and each left a hole in the check:
+
+- Playwright's stepped moves let a frame in, so the flick is now also
+  dispatched inside one task.
+- A lifted temporary row is also dropped by the planner, so the check now
+  holds one on a phone and expects a rename.
+- FLIP animates from the wrong place just as happily, so the check now measures
+  where the slide starts.
+
+The pending order was invisible against a server that answers in a few
+milliseconds, so the first drop's request is held back 700ms.
+
+The last one was a flake that was not one. drag-check's "hold a row and let
+go opens its name" failed one run in three, in both themes at once. Repeating
+the hold eighteen times in a probe, with the hook logging, showed the hold
+working every time: the name opened. The phone's compatibility `mousedown`
+arrived about five milliseconds after `pointerup` and moved focus, and the new
+input lost it and shut — seven times in eighteen. The click was already
+swallowed after a lift; the mousedown's default now is too, for the same
+400ms. The check holds five times instead of once.
+
+`make drag-check` covers it: mouse, keyboard and touch, across groups and
+cancelled, in both themes on a desktop and a phone, and asks the server and a
+reload for every result.

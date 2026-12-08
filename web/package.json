@@ -20,6 +20,7 @@
     "check:chat": "node scripts/chat-check.mjs",
     "check:resources": "node scripts/resources-check.mjs",
     "check:archive": "node scripts/archive-check.mjs",
+    "check:drag": "node scripts/drag-check.mjs",
     "check:temp": "node scripts/temp-check.mjs",
     "check:motion": "node scripts/motion-check.mjs",
     "check:monitor": "node scripts/monitor-check.mjs",

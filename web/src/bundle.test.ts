@@ -40,7 +40,11 @@ describe('the bundle', () => {
   })
 
   it('stays inside its sizes', () => {
-    expect(main!.bytes, `${main!.name}`).toBeLessThanOrEqual(1_400_000)
+    // 1,394,915 before the sidebar's drag was rebuilt; that added about 15 KB
+    // (useSidebarDrag, its planner and its words) and is in the main chunk
+    // on purpose, because it answers the first press in the sidebar and a
+    // fetch there is a drag that starts late.
+    expect(main!.bytes, `${main!.name}`).toBeLessThanOrEqual(1_420_000)
     // 48 KB in batch 1; Prism's core joined it in batch 2, about 22 KB; 7a's
     // page keys, footer and the PDF view's wiring, about 2 KB; 7b's notebook
     // parser -- needed here, to know a notebook is one before drawing it --

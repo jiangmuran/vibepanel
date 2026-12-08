@@ -7,7 +7,7 @@ import { useLayoutEffect, useRef, type RefObject } from 'react'
  * report where it is, and every measurement taken mid-slide would start the
  * next slide from the wrong place.
  */
-function layoutBox(el: HTMLElement, root: HTMLElement): { top: number; left: number } {
+export function layoutBox(el: HTMLElement, root: HTMLElement): { top: number; left: number } {
   let top = 0
   let left = 0
   let at: HTMLElement | null = el
@@ -72,6 +72,9 @@ export function useFlip(root: RefObject<HTMLElement | null>, selector: string, k
   const last = useRef(new Map<string, number>())
   const lastWidth = useRef(0)
   const born = useRef(0)
+  // Set by capture(): `last` then holds where rows are on screen, not where
+  // they were laid out, and the next pass starts each slide from there.
+  const seen = useRef(false)
   useLayoutEffect(() => {
     const box = root.current
     if (!box) {
@@ -80,6 +83,8 @@ export function useFlip(root: RefObject<HTMLElement | null>, selector: string, k
       lastWidth.current = 0
       return
     }
+    const fromScreen = seen.current
+    seen.current = false
     const before = last.current
     const now = new Map<string, number>()
     // A list that changed width since it was last measured (a window resize,
@@ -106,7 +111,10 @@ export function useFlip(root: RefObject<HTMLElement | null>, selector: string, k
       now.set(key, top)
       const was = before.get(key)
       if (was === undefined || still) continue
-      const dy = was - top + inFlight(el)
+      // A captured position already includes whatever slide was running, so
+      // the slide is only stopped, not added.
+      const flight = inFlight(el)
+      const dy = was - top + (fromScreen ? 0 : flight)
       if (Math.abs(dy) < 1) continue
       easing ??= snappy(box)
       el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], {
@@ -117,6 +125,31 @@ export function useFlip(root: RefObject<HTMLElement | null>, selector: string, k
     }
     last.current = now
   })
+
+  /**
+   * Takes down where every row is *on screen* -- with whatever translate a
+   * drag gave it and whatever slide is running -- so that the render that
+   * follows starts each row's slide from there.
+   *
+   * For the end of a drag. During one, rows are drawn away from where they
+   * are laid out (the lifted one under the finger, the others moved aside),
+   * and on the drop the order changes and those offsets are cleared in the
+   * same frame. Measured from layout, the lifted row would jump back to where
+   * it started and slide from there to where it was dropped -- away from the
+   * finger and back again.
+   */
+  return () => {
+    const box = root.current
+    if (!box) return
+    const origin = box.getBoundingClientRect().top - box.scrollTop
+    const now = new Map<string, number>()
+    for (const el of box.querySelectorAll<HTMLElement>(selector)) {
+      const key = el.getAttribute(keyAttr)
+      if (key) now.set(key, el.getBoundingClientRect().top - origin)
+    }
+    last.current = now
+    seen.current = true
+  }
 }
 
 /**

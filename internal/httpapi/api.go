@@ -1951,6 +1951,10 @@ type patchSessionRequest struct {
 	Progress *int     `json:"progress"`
 	Labels   []string `json:"labels"`
 	Why      string   `json:"why"`
+	// ProjectID moves the session under another project: the sidebar's drag
+	// of a row into another project's group. store.MoveSession says what is
+	// refused and why.
+	ProjectID *string `json:"projectId"`
 }
 
 func (s *Server) handlePatchSession(w http.ResponseWriter, r *http.Request) {
@@ -1960,6 +1964,19 @@ func (s *Server) handlePatchSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	// First, so a refused move refuses the whole request: a rename and a
+	// move sent together and half applied leaves the person looking at a
+	// row that changed in a way they did not ask for.
+	if req.ProjectID != nil {
+		if err := s.DB.MoveSession(ctx, sid, *req.ProjectID); err != nil {
+			if errors.Is(err, store.ErrCannotMove) {
+				writeErr(w, http.StatusConflict, "that session cannot be moved to that project")
+				return
+			}
+			s.writeStoreErr(w, err)
+			return
+		}
+	}
 	if req.Title != nil {
 		// A title arriving over the API is a person renaming a tab, so it is
 		// recorded as manual and stops automatic updates overwriting it.
