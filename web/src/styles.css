@@ -791,12 +791,133 @@ body {
   pointer-events: none;
   /* Not height: rows are one height, and animating a layout property would be
      450ms of layout on every selection. */
+  /* translate is the sidebar drag's offset (useSidebarDrag), on the same
+     spring as the row it follows aside. */
   transition:
     transform 450ms var(--motion-snappy),
+    translate 450ms var(--motion-snappy),
     opacity 150ms ease-out;
 }
 .vp-pill[data-instant] {
   transition: none;
+}
+
+/* ── Dragging in the sidebar (hooks/useSidebarDrag.ts) ───────────────────
+   Everything that moves aside does it on `translate`, never `transform`:
+   transform is the FLIP slide's (flip.ts), and the two compose. */
+.vp-drag-unit {
+  transition: translate 450ms var(--motion-snappy);
+}
+/* Above what it passes over. Under a finger it follows at once; carried by
+   the keyboard it slides from place to place like everything else. */
+[data-lifted-unit] {
+  position: relative;
+  z-index: 5;
+}
+[data-lifted-unit='pointer'] {
+  transition: none;
+}
+/* What can be lifted. Holding a finger on it is the gesture, so the
+   browser's own long-press (a callout, a text selection) is not. */
+.vp-drag-card {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* Lifted: on a surface of its own, raised, a little larger. A row that only
+   followed the finger read as the list scrolling oddly. */
+.vp-drag-card[data-lifted] {
+  background: var(--vp-surface);
+  box-shadow: var(--depth-float);
+  scale: 1.02;
+  cursor: grabbing;
+  transition:
+    scale 260ms var(--motion-snappy),
+    box-shadow 200ms ease-out;
+}
+/* A selected row that is lifted keeps saying so: the pill stays behind
+   (useSidebarDrag holds it), so the row draws its own tint over the surface,
+   bar included (::before, which is on the row already). */
+.vp-row-selected[data-lifted],
+[data-pill-hold] .vp-row-selected[data-lifted] {
+  background: linear-gradient(var(--depth-selected), var(--depth-selected)), var(--vp-surface);
+}
+[data-pill-hold] .vp-row-selected {
+  background: var(--depth-selected);
+}
+[data-pill-hold] .vp-pill {
+  opacity: 0 !important;
+}
+/* Put down: the raised look settles where it landed, on the same spring
+   as the slide that brought it there. */
+.vp-drag-card[data-landing] {
+  animation: vp-land 420ms var(--motion-snappy) backwards;
+}
+@keyframes vp-land {
+  from {
+    scale: 1.02;
+    box-shadow: var(--depth-float);
+  }
+}
+/* The project a session would go into: its name in the accent, and the
+   outline round the group (.vp-drag-zone) -- two carriers, not a colour
+   alone. */
+[data-drop-target] [data-testid='inline-name'] {
+  color: var(--vp-accent);
+}
+/* Where it lands: the size of what is carried, dashed, under the rows. */
+.vp-drag-slot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 6px;
+  border: 1.5px dashed color-mix(in srgb, var(--vp-accent) 60%, transparent);
+  background: color-mix(in srgb, var(--vp-accent) 7%, transparent);
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    translate 450ms var(--motion-snappy),
+    height 200ms var(--motion-snappy),
+    opacity 150ms ease-out;
+}
+.vp-drag-zone {
+  position: absolute;
+  top: 0;
+  left: 4px;
+  right: 4px;
+  border-radius: 10px;
+  border: 1.5px solid color-mix(in srgb, var(--vp-accent) 40%, transparent);
+  background: color-mix(in srgb, var(--vp-accent) 4%, transparent);
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    translate 450ms var(--motion-snappy),
+    height 450ms var(--motion-snappy),
+    opacity 150ms ease-out;
+}
+/* Hidden, not only transparent, when nothing is being carried: an element at
+   opacity 0 is still there to a script or an accessibility tree. visibility
+   flips at the end of the fade out and at the start of the fade in. */
+.vp-drag-slot,
+.vp-drag-zone {
+  visibility: hidden;
+  transition-property: translate, height, opacity, visibility;
+  transition-duration: 450ms, 450ms, 150ms, 150ms;
+}
+.vp-drag-slot[data-on='true'],
+.vp-drag-zone[data-on='true'] {
+  opacity: 1;
+  visibility: visible;
+}
+.vp-drag-slot[data-instant],
+.vp-drag-zone[data-instant] {
+  transition: none;
+}
+html[data-vp-dragging],
+html[data-vp-dragging] * {
+  cursor: grabbing !important;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* A key on the phone's key bar. Pressed is darker and a little smaller at

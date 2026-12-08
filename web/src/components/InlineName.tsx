@@ -7,6 +7,13 @@ interface Base {
   onCommit: (next: string) => void
   className?: string
   title?: string
+  /**
+   * Whether holding opens the editor. Off where the row around it is lifted
+   * by holding (the sidebar's drag): two timers on one press would race, and
+   * a row that lifted at 380ms would open an input under the finger at 500.
+   * The row hands a hold that never moved back as a rename instead.
+   */
+  longPress?: boolean
 }
 
 /**
@@ -44,7 +51,7 @@ const LONG_PRESS_SLOP = 10
  * from a phone was impossible rather than merely awkward. Nothing else in a
  * session row uses a press-and-hold, so the gesture was free.
  */
-export function InlineName({ value, onCommit, className, title, ...controlled }: Props) {
+export function InlineName({ value, onCommit, className, title, longPress = true, ...controlled }: Props) {
   useLang()
   const [innerEditing, setInnerEditing] = useState(false)
   const editing = controlled.editing ?? innerEditing
@@ -150,7 +157,7 @@ export function InlineName({ value, onCommit, className, title, ...controlled }:
       onPointerDown={(e) => {
         // Only a primary press. A right click has its own meaning and a
         // secondary touch point is part of some other gesture.
-        if (e.button !== 0) return
+        if (e.button !== 0 || !longPress) return
         cancelPress()
         const timer = window.setTimeout(() => {
           pressRef.current = null

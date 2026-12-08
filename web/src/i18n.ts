@@ -315,6 +315,7 @@ const DICT = {
   'keys.choose': { zh: '打开这个会话', en: 'Open the session' },
   'keys.rename': { zh: '改名', en: 'Rename' },
   'keys.moveRow': { zh: '在会话之间移动', en: 'Move between sessions' },
+  'keys.drag': { zh: '项目上下挪，会话挪到相邻项目；Enter 放下，Esc 取消', en: 'Move a project up or down, or a session to the next project; Enter drops, Esc puts it back' },
   'keys.help': { zh: '打开这份列表', en: 'Show this list' },
   'keys.close': { zh: '关闭', en: 'Close' },
   'keys.sideLegend': { zh: '{alt}← 和 {alt}→ 用于', en: '{alt}← and {alt}→' },
@@ -863,6 +864,18 @@ const DICT = {
   'panel.resize': { zh: '拖动调整宽度', en: 'Drag to resize' },
   'panel.noProject': { zh: '还没有选中项目', en: 'No project selected' },
   'project.reorder': { zh: '拖动排序', en: 'Drag to reorder' },
+  // The sidebar's drag (useSidebarDrag). Spoken by a screen reader, so each
+  // says where the thing is now and nothing more.
+  'drag.moveProject': { zh: '移动「{name}」', en: 'Move {name}' },
+  'drag.lifted': {
+    zh: '已拿起「{name}」。上下方向键移动，回车放下，Esc 取消。',
+    en: 'Picked up {name}. Up and down move it, Enter puts it down, Escape cancels.',
+  },
+  'drag.at': { zh: '「{name}」：第 {n} 个，共 {total} 个', en: '{name}: {n} of {total}' },
+  'drag.into': { zh: '「{name}」：放进「{project}」', en: '{name}: into {project}' },
+  'drag.dropped': { zh: '「{name}」已放下', en: '{name} put down' },
+  'drag.cancelled': { zh: '已取消，「{name}」回到原处', en: 'Cancelled; {name} is back where it was' },
+  'drag.sessions': { zh: '{n} 个会话', en: '{n} sessions' },
   'project.remove': { zh: '把这个项目从面板移除', en: 'Remove this project from the panel' },
   'project.orderManual': { zh: '回到你排好的顺序', en: 'Back to the order you arranged' },
   'temp.group': { zh: '临时会话', en: 'Temporary' },

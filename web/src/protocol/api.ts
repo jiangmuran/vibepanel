@@ -1283,6 +1283,8 @@ export const api = {
       pinned: boolean
       state: SessionState
       restoreOnBoot: boolean
+      /** Moves the session under another project (the sidebar's drag). */
+      projectId: string
     }>,
   ) => request<Session>(`/api/sessions/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
 

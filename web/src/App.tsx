@@ -1042,19 +1042,23 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
   }, [uploadInto])
 
 
-  const guard = async (fn: () => Promise<unknown>) => {
+  // Resolves to whether it worked, for a caller that drew the result before
+  // asking (the sidebar's drop) and has to take it back on a refusal.
+  const guard = async (fn: () => Promise<unknown>): Promise<boolean> => {
     try {
       await fn()
       setError(null)
+      return true
     } catch (e) {
       // A session that expired while a tab was asleep should return to the
       // sign-in screen, not paint a permission error inside a panel that no
       // longer works.
       if (e instanceof UnauthorizedError) {
         onSignOut()
-        return
+        return false
       }
       setError(errorText(e))
+      return false
     }
   }
 
@@ -1625,7 +1629,8 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
             onKillSession={(s) => void killSession(s)}
             onRestartSession={restartSession}
             projectOrder={state.projectOrder}
-            onReorderProjects={(ids) => void guard(() => api.reorderProjects(ids))}
+            onReorderProjects={(ids) => guard(() => api.reorderProjects(ids))}
+            onMoveSession={(s, p) => guard(() => api.patchSession(s.id, { projectId: p.id }))}
             onAutoOrderProjects={() => void guard(() => api.autoOrderProjects())}
             hasProjectOrder={state.hasProjectOrder}
             onRestoreProjectOrder={() => void guard(() => api.restoreProjectOrder())}

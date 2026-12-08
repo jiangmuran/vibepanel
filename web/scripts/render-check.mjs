@@ -3470,8 +3470,14 @@ browser = await chromium.launch({ headless: true })
 
     await touch.locator('header button[title^="Projects"]').click()
     await sleep(800)
+    // The selected row, which is the one a phone draws these on
+    // (Sidebar.tsx, rowControls). This said `.first()` and passed because the
+    // first row happened to be selected: the old project drag's release
+    // clicked whatever row had slid under the pointer, which made the dragged
+    // project the most recently used and kept the list in activity order.
+    // A drag no longer clicks anything, and the first row is another project's.
     const touchRow = touch
-      .locator('[data-testid="sidebar"][data-overlay="true"] [data-testid="session-row"]')
+      .locator('[data-testid="sidebar"][data-overlay="true"] [data-testid="session-row"][aria-current="true"]')
       .first()
     // Pin and kill are revealed on hover, and a phone never hovers. "Pin this
     // to the top of the project" is a feature of the panel, not a nicety, and
