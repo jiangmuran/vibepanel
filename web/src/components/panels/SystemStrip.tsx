@@ -167,7 +167,13 @@ export function SystemStrip() {
                     : 'var(--mon-ok)'
             }
           />
-          <span className="w-9 shrink-0 text-right tabular text-vp-xs text-ink-2">
+          {/* Heavier under pressure. The line at ease is the accent, and in
+              dark coral and the crit red are neighbours, so the hue change
+              alone is not enough to see; the weight is. */}
+          <span
+            className={`w-9 shrink-0 text-right tabular text-vp-xs ${pct !== null && pct >= 70 ? 'font-semibold text-ink' : 'text-ink-2'}`}
+            data-pressure={pct !== null && pct >= 70 ? 'high' : undefined}
+          >
             {pct === null ? '—' : `${Math.round(pct)}%`}
           </span>
           {/* Fixed width: these are the same kind of fact and a column of

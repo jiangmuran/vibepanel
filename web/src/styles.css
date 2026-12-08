@@ -218,11 +218,12 @@
 
   /* Telemetry & chart palette — validated >= 3:1 against --vp-surface and
      CVD-safe across all pairs (protan/deutan >= 8, normal >= 15 OKLab*100). */
-  /* A machine at ease is drawn in ink, not in a hue: a blue line beside the
-     usage block's accent read as two products in one panel (「颜色好不协调」).
-     Colour arrives with pressure -- warn, then crit -- and the number beside
-     every line says the same. */
-  --mon-ok: #6f6d66;
+  /* A machine at ease is drawn in the accent, the same line as the usage block
+     above it. Blue there read as two products in one panel (「颜色好不协调」),
+     and ink after it read as a dead panel (「黑白也好丑 上点颜色」): one hue
+     keeps the strip and the usage chart one instrument. Warn and crit leave
+     that hue, and the number beside every line says the same in weight. */
+  --mon-ok: #12694b;
   --mon-warn: #c25e00;
   --mon-crit: #d92d20;
   --mon-s1: #2d5be3;
@@ -256,14 +257,20 @@
 
     color-scheme: dark;
 
-    /* Dark: charcoal with coral as the accent. Waiting is amber rather than
+    /* Dark: graphite with coral as the accent. Waiting is amber rather than
        orange so that it does not read as the accent; the triangle carries it
-       either way (red line 4). */
-    --vp-bg: #1b1b19;
-    --vp-surface: #252523;
-    --vp-surface-2: #30302d;
-    --vp-elevated: rgb(27 27 25 / 0.88);
-    --vp-terminal-bg: #21211f;
+       either way (red line 4).
+       The ground is near black with a breath of cool in it, the way a Mac's
+       is. #1b1b19 was a lifted, faintly olive charcoal and read as flat grey
+       (「灰底 感觉太丑了」); #141413 before it had no steps and the terminal
+       was a hole. Each layer up is about six points of lightness, the
+       terminal sits between ground and card, and the inks lost their warmth
+       with the surfaces so text is not cream on blue-grey. */
+    --vp-bg: #131315;
+    --vp-surface: #1f1f22;
+    --vp-surface-2: #2b2b2f;
+    --vp-elevated: rgb(19 19 21 / 0.88);
+    --vp-terminal-bg: #1a1a1d;
 
     --vp-hairline: rgb(255 255 255 / 0.09);
     --vp-hairline-strong: rgb(255 255 255 / 0.16);
@@ -271,9 +278,9 @@
        so dark keeps what the components had, near black. */
     --vp-scrim: rgb(0 0 0 / 0.45);
 
-    --vp-ink: #f2f0ec;
-    --vp-ink-2: #b9b6af;
-    --vp-ink-3: #a3a099;
+    --vp-ink: #f3f3f5;
+    --vp-ink-2: #b8b8be;
+    --vp-ink-3: #a0a0a7;
 
     --vp-accent: #ff8a5b;
     --vp-accent-ink: #1f0f06;
@@ -298,13 +305,13 @@
     --vp-state-waiting: #f7b84a;
     --vp-state-working: #74aef5;
     --vp-state-done: #5fd08f;
-    --vp-state-dead: rgb(242 240 236 / 0.36);
+    --vp-state-dead: rgb(243 243 245 / 0.36);
     --vp-state-crashed: #ff6f66;
     --vp-danger-ink: #ff6f66;
 
-    --vp-term-fg: #ece9e4;
+    --vp-term-fg: #ececef;
     --vp-term-cursor: #ff8a5b;
-    --vp-term-black: #45443f;
+    --vp-term-black: #46464c;
     --vp-term-red: #ff6b6b;
     --vp-term-green: #38d9a9;
     --vp-term-yellow: #fcc419;
@@ -312,7 +319,7 @@
     --vp-term-magenta: #cc5de8;
     --vp-term-cyan: #3bc9db;
     --vp-term-white: #adb5bd;
-    --vp-term-bright-black: #6e6c66;
+    --vp-term-bright-black: #6e6e76;
     --vp-term-bright-red: #ff8787;
     --vp-term-bright-green: #63e6be;
     --vp-term-bright-yellow: #ffe066;
@@ -339,13 +346,13 @@
     --depth-card: 0 0 0 1px rgb(255 255 255 / 0.06), 0 2px 6px rgb(0 0 0 / 0.3), 0 14px 36px rgb(0 0 0 / 0.45);
     --depth-float: 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.04), 0 16px 40px rgb(0 0 0 / 0.5);
     --depth-modal: 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.05), 0 30px 80px rgb(0 0 0 / 0.6);
-    --ui-key-bg: #33322f;
-    --ui-key-press: #2b2a28;
+    --ui-key-bg: #2e2e33;
+    --ui-key-press: #252529;
     --ui-key-shadow: 0 1px 0 rgb(0 0 0 / 0.55);
     --ui-danger-fill: #ff6f66;
     --ui-danger-fill-ink: #1f0806;
 
-    --mon-ok: #a9a69e;
+    --mon-ok: #ff8a5b;
     --mon-warn: #f59f00;
     --mon-crit: #f97066;
     --mon-s1: #4d7cfe;
@@ -364,19 +371,19 @@
   --usage-kimi: #b4bb7a;
 
   color-scheme: dark;
-  --vp-bg: #1b1b19;
-  --vp-surface: #252523;
-  --vp-surface-2: #30302d;
-  --vp-elevated: rgb(27 27 25 / 0.88);
-  --vp-terminal-bg: #21211f;
+  --vp-bg: #131315;
+  --vp-surface: #1f1f22;
+  --vp-surface-2: #2b2b2f;
+  --vp-elevated: rgb(19 19 21 / 0.88);
+  --vp-terminal-bg: #1a1a1d;
 
   --vp-hairline: rgb(255 255 255 / 0.09);
   --vp-hairline-strong: rgb(255 255 255 / 0.16);
   --vp-scrim: rgb(0 0 0 / 0.45);
 
-  --vp-ink: #f2f0ec;
-  --vp-ink-2: #b9b6af;
-  --vp-ink-3: #a3a099;
+  --vp-ink: #f3f3f5;
+  --vp-ink-2: #b8b8be;
+  --vp-ink-3: #a0a0a7;
 
   --vp-accent: #ff8a5b;
   --vp-accent-ink: #1f0f06;
@@ -401,13 +408,13 @@
   --vp-state-waiting: #f7b84a;
   --vp-state-working: #74aef5;
   --vp-state-done: #5fd08f;
-  --vp-state-dead: rgb(242 240 236 / 0.36);
+  --vp-state-dead: rgb(243 243 245 / 0.36);
   --vp-state-crashed: #ff6f66;
   --vp-danger-ink: #ff6f66;
 
-  --vp-term-fg: #ece9e4;
+  --vp-term-fg: #ececef;
   --vp-term-cursor: #ff8a5b;
-  --vp-term-black: #45443f;
+  --vp-term-black: #46464c;
   --vp-term-red: #ff6b6b;
   --vp-term-green: #38d9a9;
   --vp-term-yellow: #fcc419;
@@ -415,7 +422,7 @@
   --vp-term-magenta: #cc5de8;
   --vp-term-cyan: #3bc9db;
   --vp-term-white: #adb5bd;
-  --vp-term-bright-black: #6e6c66;
+  --vp-term-bright-black: #6e6e76;
   --vp-term-bright-red: #ff8787;
   --vp-term-bright-green: #63e6be;
   --vp-term-bright-yellow: #ffe066;
@@ -442,13 +449,13 @@
   --depth-card: 0 0 0 1px rgb(255 255 255 / 0.06), 0 2px 6px rgb(0 0 0 / 0.3), 0 14px 36px rgb(0 0 0 / 0.45);
   --depth-float: 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.04), 0 16px 40px rgb(0 0 0 / 0.5);
   --depth-modal: 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.05), 0 30px 80px rgb(0 0 0 / 0.6);
-  --ui-key-bg: #33322f;
-  --ui-key-press: #2b2a28;
+  --ui-key-bg: #2e2e33;
+  --ui-key-press: #252529;
   --ui-key-shadow: 0 1px 0 rgb(0 0 0 / 0.55);
   --ui-danger-fill: #ff6f66;
   --ui-danger-fill-ink: #1f0806;
 
-  --mon-ok: #a9a69e;
+  --mon-ok: #ff8a5b;
   --mon-warn: #f59f00;
   --mon-crit: #f97066;
   --mon-s1: #4d7cfe;

@@ -12,8 +12,8 @@ import { Section } from './parts'
 // not the one applied; styles.css holds the same values as tokens.
 function swatchBg(c: 'system' | (typeof BUILT_IN_THEMES)[number]): string {
   if (c === 'light') return 'linear-gradient(135deg, #f5f5f1 50%, #12694b 50%)'
-  if (c === 'dark') return 'linear-gradient(135deg, #141413 50%, #ff8a5b 50%)'
-  return 'linear-gradient(135deg, #f5f5f1 50%, #141413 50%)'
+  if (c === 'dark') return 'linear-gradient(135deg, #131315 50%, #ff8a5b 50%)'
+  return 'linear-gradient(135deg, #f5f5f1 50%, #131315 50%)'
 }
 
 /**
