@@ -3549,7 +3549,18 @@ exec /bin/sh -c "$1"
 			"that has not started yet", row.LaunchCommand, row.Command)
 	}
 
+	// The control is asked about once it has started. Until its pane has
+	// exec'd, tmux reports "tmux" and the session is not at a shell yet
+	// (session.PaneNotStarted), which is the fix working, not failing; under
+	// load in `make verify` that window outlasted the first poll.
 	ctrl, err := srv.DB.GetSession(ctx, shell.ID)
+	for deadline := time.Now().Add(10 * time.Second); err == nil && ctrl.Command == "tmux" && time.Now().Before(deadline); {
+		time.Sleep(100 * time.Millisecond)
+		if err := srv.pollOnce(ctx); err != nil {
+			t.Fatalf("pollOnce: %v", err)
+		}
+		ctrl, err = srv.DB.GetSession(ctx, shell.ID)
+	}
 	if err != nil {
 		t.Fatalf("GetSession: %v", err)
 	}

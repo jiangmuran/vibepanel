@@ -1535,13 +1535,33 @@ html[data-vp-dragging] * {
    theme's --vp-scrim. A component writes `vp-scrim`, never bg-black/NN;
    scrim.test.ts fails on the literal, because a literal is a colour no theme
    can change. */
+/* The blur is a layer of its own under the dialog, not the scrim element:
+   backdrop-filter on an element makes it the containing block of everything
+   inside it, fixed descendants included, and the file viewer's long-file
+   rows and its horizontal scroll measure against the box they are in. With
+   the blur on the scrim, a 50,000-line file lost the rows find had scrolled
+   past and an unwrapped 500-number line stopped scrolling across
+   (preview-check, bisected to the commit that added the blur). Fixed, not
+   absolute: the settings and plugin-install scrims scroll their own content,
+   and an absolute layer scrolled away with it. Every scrim covers the window,
+   and nothing between it and the root transforms (the entrance is opacity
+   only), so fixed is the scrim's own box. z-index -1 inside the scrim's own
+   stacking context puts it under the dialog and over the page. */
 .vp-scrim {
+  isolation: isolate;
+}
+.vp-scrim::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
   background-color: var(--vp-scrim);
   -webkit-backdrop-filter: blur(var(--ui-scrim-blur));
   backdrop-filter: blur(var(--ui-scrim-blur));
 }
 @media (prefers-reduced-transparency: reduce) {
-  .vp-scrim {
+  .vp-scrim::before {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }

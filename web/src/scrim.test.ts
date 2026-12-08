@@ -60,4 +60,17 @@ describe('scrims', () => {
       expect(block(at)).toMatch(/--vp-scrim:\s*rgb\(/)
     }
   })
+
+  it('blurs on a layer of its own, never on the scrim element', () => {
+    // backdrop-filter makes an element the containing block of all it holds,
+    // and the file viewer inside it lost its long-file rows and its sideways
+    // scroll. styles.css, at .vp-scrim::before, says the rest.
+    const css = readFileSync(join(root, 'styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    const rules = [...css.matchAll(/([^{}]*)\{([^{}]*)\}/g)]
+    const onTheElement = rules.filter(([, sel, body]) =>
+      /backdrop-filter\s*:\s*(?!none)/.test(body) &&
+      sel.split(',').some((x) => /\.vp-scrim(?![\w-])(?!::)/.test(x.trim())))
+    expect(onTheElement.map(([, sel]) => sel.trim())).toEqual([])
+    expect(css).toMatch(/\.vp-scrim::before\s*\{[^}]*backdrop-filter/)
+  })
 })

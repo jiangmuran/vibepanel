@@ -8,7 +8,13 @@
 // own TLS on a public hostname. Three things only happen there: the WebSocket
 // upgrades to wss, the session cookie carries Secure, and a certificate gets
 // replaced under a running server.
-import { chromium } from 'playwright'
+import { createRequire } from 'node:module'
+// From web/, where package.json declares it, and not by Node's walk up from
+// this file. That walk passes no node_modules inside the repository, so it
+// found playwright only in whatever node_modules sat above the checkout: in
+// $HOME on one machine, nowhere in a /tmp worktree, and nowhere here either
+// once that copy went. verify reported "printed no summary line of its own".
+const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright')
 import { rows as screenRows } from '../web/scripts/lib/screen.mjs'
 import { spawn, execSync } from 'node:child_process'
 import { mkdtempSync, rmSync, mkdirSync, copyFileSync, renameSync } from 'node:fs'

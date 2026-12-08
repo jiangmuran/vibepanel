@@ -30737,3 +30737,25 @@ that closes the drawer: without the slop, a slow swipe that paused lifted
 the row under it. drag-check now moves a finger sideways, stops, and
 expects nothing lifted; the mutation goes red. Two of the old mutations no
 longer compiled and so proved nothing; they were rewritten until they did.
+
+## The scrim's blur broke the file viewer
+
+`make verify` after the batch failed preview-check twice: an unwrapped
+500-number line no longer scrolled across, and in a 50,000-line file the row
+find had scrolled past was gone when the copy test reached for it. Bisected
+over three merges in throwaway worktrees: clean before the scrim, failing
+from it; removing only `backdrop-filter` from `.vp-scrim` made both pass.
+`backdrop-filter` makes the element the containing block of everything inside
+it, and the viewer's scroll and its long-file rows measure against that box.
+The blur is now on `.vp-scrim::before`, fixed to the window (two scrims scroll
+their own content, and an absolute layer scrolled away with them) under the
+dialog in the scrim's own stacking context; `scrim.test` refuses a blur on the
+element itself.
+
+Two other verify failures in the same run were the checks', not the code's.
+`TestASessionStillInsideItsLoginShellIsNotReadAsFinished` polled once, and
+under verify's load the control shell had not exec'd yet, so it read as not
+started -- the pre-exec fix working; it now polls until the pane has started.
+tls-check found playwright only through a `node_modules` that happened to sit
+in the home directory above the checkout, and that copy went; it loads it from
+`web/` with `createRequire` now (`NODE_PATH` does nothing for ESM).
