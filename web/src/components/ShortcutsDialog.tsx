@@ -90,10 +90,10 @@ export function SideArrowsChoice() {
   const side = useSideArrows()
   const alt = keys(isMac()).alt
   return (
-    <fieldset className="flex flex-col gap-1" data-testid="side-arrows">
-      <legend className="mb-1 text-vp-sm text-ink-2">{t('keys.sideLegend', { alt })}</legend>
+    <fieldset className="flex flex-wrap gap-x-4 gap-y-1.5" data-testid="side-arrows">
+      <legend className="mb-1.5 text-vp-sm text-ink-2">{t('keys.sideLegend', { alt })}</legend>
       {(['terminal', 'panel'] as const).map((v) => (
-        <label key={v} className="flex items-center gap-2 text-vp-base text-ink">
+        <label key={v} className="flex items-center gap-1.5 text-vp-base text-ink">
           <input
             type="radio"
             name="side-arrows"
@@ -118,7 +118,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <div
-      className="vp-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      className="vp-backdrop fixed inset-0 z-50 flex items-center justify-center vp-scrim p-4"
       onClick={onClose}
     >
       <div

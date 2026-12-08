@@ -13,8 +13,25 @@ const stack: object[] = []
 const TABBABLE =
   'a[href], button, input, select, textarea, summary, [contenteditable="true"], [tabindex]'
 
+/**
+ * A named radio group is one Tab stop: the checked radio, or the first when
+ * none is. Counting every radio made the dialog's "last" element an unchecked
+ * radio the browser never tabs to, so from the checked one before it Tab
+ * walked out of the dialog. It showed once Sessions got short enough for
+ * thirty presses to reach its last group (temporary sessions' keep time).
+ */
+function oneStopPerRadioGroup(root: HTMLElement, el: HTMLElement): boolean {
+  if (!(el instanceof HTMLInputElement) || el.type !== 'radio' || !el.name) return true
+  const group = Array.from(root.querySelectorAll<HTMLInputElement>('input[type="radio"]')).filter(
+    (r) => r.name === el.name && r.form === el.form && !r.disabled,
+  )
+  const stop = group.find((r) => r.checked) ?? group[0]
+  return stop === el
+}
+
 function tabbables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(TABBABLE)).filter((el) => {
+    if (!oneStopPerRadioGroup(root, el)) return false
     if (el.tabIndex < 0) return false
     if ((el as HTMLButtonElement).disabled) return false
     if (el instanceof HTMLInputElement && el.type === 'hidden') return false

@@ -47,6 +47,7 @@ token --vp-ink-3
 token --vp-radius
 token --vp-radius-control
 token --vp-radius-lg
+token --vp-scrim
 token --vp-selection
 token --vp-state-crashed
 token --vp-state-dead
@@ -105,6 +106,8 @@ cap write:notes
 cap write:state
 cap write:todos
 group account
+group agents
+group device
 group notify
 group panel
 group resources

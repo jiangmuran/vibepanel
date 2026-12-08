@@ -831,7 +831,7 @@ function ZoomedFrame({
       role="dialog"
       aria-modal="true"
       aria-label={t('page.zoomTitle', { name: viewport.name })}
-      className="vp-backdrop fixed inset-0 z-50 flex flex-col bg-black/80 px-4 py-3"
+      className="vp-backdrop fixed inset-0 z-50 flex flex-col vp-scrim-media px-4 py-3"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
@@ -953,7 +953,7 @@ function ScaledFrame({
             aria-label={t('page.zoom')}
             className="group absolute inset-0 cursor-zoom-in"
           >
-            <span className="absolute right-1.5 top-1.5 rounded-vp bg-black/60 p-1 text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
+            <span className="absolute right-1.5 top-1.5 vp-media-chip rounded-vp p-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100">
               <Maximize2 size={13} />
             </span>
           </button>

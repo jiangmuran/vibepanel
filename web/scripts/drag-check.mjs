@@ -350,6 +350,10 @@ try {
       if (await row(page, 'alpha one').evaluate((el) => !el.hasAttribute('data-lifted'))) {
         note('FAIL', area, 'the session under the pointer is not drawn lifted')
       }
+      // The card itself names where it goes: over a short group it covers
+      // the header that would otherwise say so.
+      const into = (await row(page, 'alpha one').locator('[data-testid="drag-into"]').textContent().catch(() => ''))?.trim()
+      if (into !== 'charlie') note('FAIL', area, `the lifted session names ${JSON.stringify(into)} as where it goes, not charlie`)
       await page.screenshot({ path: join(SHOTS, 'desktop-light-session-mid.png') })
     })
     if (!sawZone) note('FAIL', area, 'no outline showed the project the session would go into')
@@ -567,6 +571,69 @@ try {
       if (now[0] !== last) note('FAIL', area, `the grip carried ${last} to the top and the order is ${JSON.stringify(now)}`)
     }
     await ctx.close()
+  }
+
+  // ── Pictures: mid-drag and after the drop, both languages ───────────────
+  // Not asserted beyond the move landing; these are for a person to look at,
+  // in every combination the panel is read in.
+  for (const locale of ['en-US', 'zh-CN']) {
+    for (const scheme of ['light', 'dark']) {
+      for (const phone of [false, true]) {
+        const tag = `${phone ? 'phone' : 'desktop'}-${scheme}-${locale.slice(0, 2)}`
+        const { ctx, page } = await open({
+          locale,
+          colorScheme: scheme,
+          ...(phone
+            ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }
+            : { viewport: { width: 1280, height: 860 } }),
+        })
+        if (phone && !(await page.locator('[data-testid="sidebar"][data-overlay="true"]').isVisible().catch(() => false))) {
+          await page.locator('[data-testid="menu-button"]').click()
+          await sleep(700)
+        }
+        const now = await stored()
+        const title = 'charlie two'
+        const dest = now.groupOf(title) === 'alpha' ? 'bravo' : 'alpha'
+        const from = await center(row(page, title))
+        const destBox = await group(page, dest).boundingBox()
+        const toY = destBox.y + Math.min(destBox.height / 2, 40)
+        if (phone) {
+          const cdp = await ctx.newCDPSession(page)
+          const touch = (type, x, y) =>
+            cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] })
+          await touch('touchStart', from.x, from.y)
+          await sleep(600)
+          for (let i = 1; i <= 14; i++) {
+            await touch('touchMove', from.x, from.y + ((toY - from.y) * i) / 14)
+            await sleep(30)
+          }
+          await sleep(300)
+          await page.screenshot({ path: join(SHOTS, `${tag}-session-mid.png`) })
+          await touch('touchEnd')
+        } else {
+          await mouseDrag(page, from, { x: from.x, y: toY }, async () => {
+            await page.screenshot({ path: join(SHOTS, `${tag}-session-mid.png`) })
+          })
+        }
+        await sleep(1000)
+        await page.screenshot({ path: join(SHOTS, `${tag}-session-after.png`) })
+        if ((await stored()).groupOf(title) !== dest) note('FAIL', `shots-${tag}`, `"${title}" carried into ${dest} is in ${(await stored()).groupOf(title)}`)
+        if (!phone) {
+          // A project by its grip, held over the first one.
+          const order = (await stored()).order
+          const last = group(page, order[order.length - 1])
+          await last.hover()
+          const g = await center(last.locator('[data-testid="project-grip"]'))
+          const first = await center(group(page, order[0]).locator('[data-drag-header]'))
+          await mouseDrag(page, g, { x: g.x + 20, y: first.y - 4 }, async () => {
+            await page.screenshot({ path: join(SHOTS, `${tag}-project-mid.png`) })
+          })
+          await sleep(1000)
+          await page.screenshot({ path: join(SHOTS, `${tag}-project-after.png`) })
+        }
+        await ctx.close()
+      }
+    }
   }
 
   // ── The list scrolls under a finger held at its edge ─────────────────────

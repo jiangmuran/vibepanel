@@ -371,7 +371,7 @@ export function DirectoryPicker({
 
   return (
     <div
-      className="vp-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      className="vp-backdrop fixed inset-0 z-50 flex items-center justify-center vp-scrim p-4"
       onClick={onClose}
       data-testid="dir-picker-backdrop"
     >

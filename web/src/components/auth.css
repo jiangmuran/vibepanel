@@ -82,13 +82,17 @@
   cursor: pointer;
   transition: background-color 140ms, box-shadow 140ms;
 }
+/* The accent's fill, as every other primary button in the panel. It was the
+   ink, which in light is a black slab under a green mark and the one black
+   thing on the page; the first screen someone sees should be the same green
+   the panel is. */
 .auth-submit {
-  color: var(--vp-bg);
-  background: var(--vp-ink);
+  color: var(--ui-accent-fill-ink);
+  background: var(--ui-accent-fill);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 2px 4px rgb(0 0 0 / 0.08);
 }
 .auth-submit:hover:not(:disabled) {
-  background: var(--vp-ink-2);
+  background: var(--ui-accent-fill-hover);
 }
 .auth-passkey:hover:not(:disabled) {
   background: var(--vp-surface-2);

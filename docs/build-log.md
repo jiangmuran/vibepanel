@@ -30283,6 +30283,228 @@ passed whole on this machine for the first time.
   lines, TLS and in-place upgrades, `me notify`, environment variables, and
   a short development section.
 
+## 2026-12-07 — Keeping the screen on, and the settings put in order
+
+### 不息屏
+
+A phone propped beside the keyboard to watch an agent went dark every thirty
+seconds. `web/src/wakeLock.ts` is the only thing that touches
+`navigator.wakeLock`: a `ScreenKeeper` whose one `apply()` decides whether
+the lock should be held, fed by the preference, `visibilitychange`, the idle
+timer and interaction (pointerdown, keydown, input and wheel on `window` in
+the capture phase, because xterm stops propagation of every key it handles
+and a bubble listener never hears terminal typing).
+
+- Per device, `localStorage["vibepanel.screen"]`: `always`, `5`/`15`/`30`
+  (minutes without interaction), or `system`. Nothing stored means `always`
+  on a coarse pointer and `system` on a mouse.
+- The browser releases the lock whenever the page is hidden and never gives
+  it back, so it is asked for again on every return to visible. A lock
+  released while visible (battery saver) is reported, not re-requested from
+  its own release handler, or a refusing browser is asked in a loop.
+- Status is `off | insecure | unsupported | requesting | held | hidden |
+  idle | refused`, written to `<html data-wake-lock>` and shown under the
+  choice. `insecure` (plain http: the API does not exist outside a secure
+  context) and `unsupported` (iOS Safari before 16.4) are separate sentences,
+  because one is fixed by https and the other only by another browser.
+- Headless Chromium refuses every screen lock (`refused` at every width in
+  the first screenshots), so render-check gives its pages a fake
+  `navigator.wakeLock` and a switchable visibility, and uses Playwright's
+  clock for the fifteen minutes. Removing the re-acquire on visible
+  (`k.visibility()` in the hook's listener) turned that step red.
+
+### Settings: five groups to seven, three folds, fewer walls
+
+Read in both languages and themes at 1440, 820 and 390 wide before touching
+it. What it was, what it is, and why:
+
+| before | after |
+|---|---|
+| **Sessions**: Claude accounts, launch profiles, state reporting, Claude Code settings, share skill, pasted images, idle archive, temporary sessions — four screens | **Sessions**: accounts, profiles, pasted images, idle archive, temporary sessions |
+| | **Agents** (new): state reporting, Claude Code settings, share skill |
+| Notifications, Account, Resources | unchanged |
+| **This panel**: theme, update, status, storage, time zone, network and access, restart, keys, renderer, local echo, first run | **This panel**: update, status, storage; *folded*: time zone, network and access, restart |
+| | **Display & input** (new): theme, keep the screen on, keys; *folded*: renderer and local echo; first run |
+
+- Agents came out of Sessions because every row of those three names a file
+  in an agent's home directory; between launch profiles and pasted images
+  they made Sessions four screens long. The "states are being guessed"
+  notice asks for `reporting` and now lands on Agents (the wiring test's
+  pinned group changed with it, on purpose).
+- Display & input came out of This panel because all of it is kept in the
+  browser, and it sat under the tmux socket and the restart button: finding
+  the theme meant reading past the listening address. The screen setting is
+  there, where somebody looking for "screen" looks.
+- Folds (`Fold` in settings/parts.tsx, a `<details>`) for what is set once:
+  the environment file is a wall of eight fields, and the renderer and local
+  echo are ways out of a terminal that draws wrong. A deep link to a folded
+  section opens its fold (`OpenAtContext`).
+- Walls redrawn: pasted images was three questions stacked as nine radio
+  lines, now three label/answer rows; keys, renderer and local echo are
+  answers on one line; Claude Code's settings were a four-column table that
+  broke `attribution.commit` mid-word on a phone, now a list of key, value
+  and description; the environment fields were a flex row whose input shrank
+  to 90px beside a 224px label on a phone, now stacked below `@lg`; the
+  activity log's fixed columns ran the address off a phone's edge, now two
+  lines per entry below `@lg`.
+- The dialog is one height at `@xl` and up, so pressing a rail item no longer
+  moves the rail under the pointer. That needed a container on the backdrop:
+  no ancestor declared one, so every `@xl:` written against the dialog had
+  matched nothing at any width.
+- English that was never in the dictionary: the hooks restart notice, Copy,
+  the status rows ("on tmux … attached", "any address", certificate days).
+- A shorter Sessions found a focus-trap bug: `useDialogFocus` counted every
+  radio as a Tab stop, so the dialog's "last" element was an unchecked radio
+  the browser never tabs to, and Tab from the checked one before it left the
+  dialog. render-check's thirty presses had never reached the end of the
+  four-screen Sessions; they reach it now. A named radio group is one stop.
+- Plugins may name the two new groups: `plugins.SettingsGroups` and the v1
+  contract file gained `agents` and `device` (contracts only grow).
+- Checks: render-check's rail counts are 7, the hooks steps go to Agents, the
+  renderer and local echo steps go to Display & input and open the fold
+  through its summary; shots.mjs photographs all seven.
+
+## 2026-12-07 — A temporary session is a chip in the header, not a bar
+
+「临时会话上面那个 banner 有点丑，有点挡地方」. The bar above a temporary
+session's terminal (`TempBar`, 2026-12-05) said three things on every
+temporary session for as long as it ran -- that it was temporary, how long
+the directory is kept after it ends, and where it is -- and it took a terminal
+row to do it, on a phone included. Its reason for being a bar rather than a
+toast still holds: "will this be deleted?" comes up while working, not in the
+two seconds after the click. What did not hold is that the answer needed to
+be on screen the whole time.
+
+It is a chip now (`TempChip`), where the project's name sits in the header
+for any other session, on a phone too -- the project name is hidden there,
+and the chip is not. Pressing it opens a card holding what the bar held and
+one thing it did not: the rule (read from the setting, as before), the
+directory in full, **Keep as project**, and **Delete now**. Delete was only on
+the ended row in the sidebar; from the card it ends a running session, so the
+confirm says the session ends and names the directory
+(`temp.deleteRunningBody`).
+
+The card opens by itself the first time a temporary session is on screen in
+a browser (`vibepanel.tempCardSeen`, marked when it opens, so a reload with it
+open is not a second first time), and never again. It does not take focus
+when it does that, and Escape closes it only from inside: the person may
+already be typing to the agent. A click outside closes it without being
+swallowed, so dismissing it and clicking into the terminal is one tap.
+
+On a phone every button grows to 44px (styles.css, `pointer: coarse`), and the
+first chip was a grey slab the height of the header. The pill is a span inside
+the button now; the button is only the hit area.
+
+temp-check asks for: no bar, the chip in the header, the card opening by
+itself once without the keyboard, naming the rule and the path, closing on a
+click outside, not opening after a reload, opening with the keyboard in it
+from the chip and closing on Escape, keep and delete now from the card (the
+directory asked of the filesystem), no chip on a project's session, the
+terminal starting at the same height as a project session's, and on a phone
+the header fitting at 390px and the card's three buttons at 40px or more.
+Mutation-tested: dropping the remembered flag, drawing the chip on every
+session, never opening by itself, and focusing the card on its first open
+each turned the check red.
+
+## 2026-12-07 — The dimmer behind a dialog is the theme's
+
+「在亮色模式下，这个黑色的主色调，或者说是覆盖色，感觉很奇怪」. Two things in
+the light theme were black when nothing else in it is.
+
+- **The scrim.** Every dialog, sheet and the phone's drawer dimmed the panel
+  with `bg-black/30` to `bg-black/50`, written into eighteen components, so no
+  theme block could reach it. On porcelain that is a flat grey-black wash over
+  everything, the dirtiest colour on the screen, every time a dialog opens.
+  Now there is one token, `--vp-scrim`, and one class, `.vp-scrim`:
+  light is `rgb(32 44 38 / 0.2)`, the ink's own green-black at a fifth, which
+  dims porcelain to a soft grey-green instead of slate; dark keeps
+  `rgb(0 0 0 / 0.45)`, because on charcoal a dimmer has to be darker than the
+  ground to read as one. Both take a 3px backdrop blur (`--ui-scrim-blur`), so
+  a terminal still scrolling under a dialog is a softened shape rather than
+  text competing with the dialog's; small because it repaints whenever the
+  content under it does, and off under `prefers-reduced-transparency`. The
+  four strengths (30, 40, 45, 50) are one now; nothing about a drawer asks to
+  be dimmed less than a dialog.
+- **What stayed dark.** The share page zoom (`bg-black/80`) and the chip over
+  a page thumbnail are media, not chrome: a published page is judged on a
+  neutral dark ground as Quick Look shows one, and a white page on a light
+  scrim had no edge. They are `.vp-scrim-media` and `.vp-media-chip`, the same
+  in both themes. The slides viewer's badges were already classes for the same
+  reason and are untouched.
+- **The sign-in button** was `--vp-ink`: a black slab under a green mark, the
+  first thing anyone sees. It is the accent fill now, like every other primary
+  button, so green in light and coral in dark (where it had been the near-white
+  ink). The chat setup's active and done step discs had the same ink fill and
+  take the accent too; a done step still carries its check.
+- `--vp-scrim` is in `BaseTokens`, so a plugin theme can set it; one that does
+  not inherits light or dark from the system like any token it leaves out.
+- `scrim.test.ts` refuses a black Tailwind fill anywhere under `web/src` but
+  styles.css (`bg-black`, `bg-neutral-9xx` and friends, `bg-[rgb(0_0_0…`), and
+  checks all three theme blocks declare the scrim. Both went red with one
+  scrim put back in `Tour.tsx` and with the token taken out of the media
+  block.
+
+## The terminal in the README is a recorded Claude Code run
+
+The pictures used to show a transcript typed into a shell script: plausible,
+and a first-time reader could not tell what was real. `scripts/readme-capture.sh`
+now gives a real Claude Code a real task in a throwaway Go repository under
+`/tmp/gateway-core` (so no home path reaches the OSC 8 links it prints), then
+reopens that one conversation with `--resume` in a light and a dark pane at
+every width a picture needs, and records each screen with its colours. The
+diagonal hero is one moment in both themes, so both halves have to say the
+same thing, and two runs never do. `scripts/readme-player.py` plays the
+recording that matches the pane's width and the picture's theme; the shell
+under it runs `git status` and `go test -race` against the files the agent
+wrote, which are committed under `docs/images/capture/gateway-core`.
+
+Three things went wrong on the way. The player was first embedded in a JS
+template literal, which ate `\n` and photographed a Python `SyntaxError` as the
+hero; it is a file now, and the shot script refuses a pane that is not playing.
+Both recordings came out dark: Claude Code's `auto` theme asks the terminal
+with OSC 11, a detached pane answers nothing, and `theme` in
+`~/.claude/settings.json` wins over `~/.claude.json` anyway, so each theme is
+recorded under a `CLAUDE_CONFIG_DIR` copy with the theme written into both
+files. And the phones were photographed on whichever session the panel chose,
+because the row to click was in the closed drawer.
+
+## Claude Code's colours follow whoever drives the session
+
+Claude Code on a light panel drew dark message bars and dark diff blocks. Not
+a rendering problem: `~/.claude/settings.json` said `"theme": "dark"`, so it
+never asked. With `"auto"` it asks the terminal for its background (OSC 11),
+which the panel already answers from the browser's theme, and it turns on mode
+2031, so it repaints itself when told the palette changed. Measured by driving
+a real tmux 3.6 client under Claude Code 2.1.337: light answer, light colours;
+`997;1n`, dark within a second; `997;2n`, light again. Repainting in the
+renderer was never needed. The program draws its own colours when it is told
+which way round the terminal is.
+
+Two changes follow.
+
+- **The palette follows control.** `SetScheme` was last-writer-wins: a phone
+  on the dark theme glancing at a session a light desk drives repainted the
+  desk's agent dark, and back again when the desk next spoke. Each viewer's
+  palette is now recorded and only the controller's is the session's. Taking
+  control takes the palette with it, and a grid frozen for a viewer who left
+  keeps that viewer's palette as it keeps their size. The manager's default for
+  sessions attached before anybody speaks remembers only a palette that became
+  some session's.
+- **`theme: "auto"` is on the Claude Code list** (`internal/hooks/tune.go`), so
+  the installer and the settings page offer it with the rest. It is in
+  `settings.json` and not `.claude.json` because `settings.json` wins: `auto` in
+  one under `dark` in the other is still dark.
+
+The list was only ever applied when somebody said yes, at install or on the
+settings page, so a key added later reached nobody who had already answered.
+`UpgradeTune` runs at start and gives a key marked `Late` to a file that
+already has every other key on the list, which is what saying yes leaves
+behind. It does this once per key, recorded in `hooks/tune-offered.json` under
+the data directory and not in the file: a theme somebody sets back to dark
+afterwards is their answer, and the next start must leave it. A guard that a
+missing file is not consent turned out to be redundant under mutation (a
+missing file has none of the rest either) and was removed.
+
 ## 2026-12-07 — Dragging in the sidebar, rebuilt
 
 「手机端或者电脑端的这个拖拽体验太差了，就是拖拽项目和会话分组，这个我希望能够系统性地重构一下交互体验。」
@@ -30408,3 +30630,14 @@ swallowed after a lift; the mousedown's default now is too, for the same
 `make drag-check` covers it: mouse, keyboard and touch, across groups and
 cancelled, in both themes on a desktop and a phone, and asks the server and a
 reload for every result.
+
+Finished after a stop, and merged with the settings regrouping, the
+temporary-session chip and the theme's scrim. Looking at the pictures in both
+languages turned up one thing the checks had not: over a project with one
+session or none, the lifted card sits exactly on that project's header, so
+the accent colour on the name that says "it goes here" is under the card. The
+outline still showed a group with no name on it. The card now carries the
+destination itself, an arrow and the project's name (`drag-into`), only while
+it is over a project other than its own; drag-check asks for it. drag-check
+also takes its pictures in both languages, both themes, a phone and a
+desktop, mid-drag and after the drop.

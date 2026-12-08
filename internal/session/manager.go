@@ -181,6 +181,9 @@ type Live struct {
 	// the pump from what tmux writes; read by SetScheme, which sends nothing
 	// to a client that did not ask. See schemeReportsMode.
 	schemeReports bool
+	// schemes is each viewer's palette, by client id, and only the one whose
+	// viewer drives the grid is what tmux is told. See SetScheme.
+	schemes map[string]bool
 
 	// controller is the ClientID whose viewport currently defines the grid.
 	// Empty means nobody owns it right now.
@@ -771,12 +774,21 @@ func (m *Manager) pump(l *Live) {
 	}
 }
 
-// SetScheme records which way round the viewer's palette is.
+// SetScheme records which way round a viewer's palette is, and makes it the
+// session's when that viewer drives the grid.
 //
-// Last writer wins, and that is the same answer the grid gives when two viewers
-// disagree: there is one terminal and it has one background. A viewer on the
-// other theme sees an application drawn for this one, which is the pre-existing
-// situation for everybody rather than a new one for somebody.
+// It follows control, the same rule as the grid and for the same reason: there
+// is one terminal and it has one background, and whoever drives the size is
+// the person working in it. It was last-writer-wins, which with a desk on the
+// light theme and a phone on the dark one meant every glance at the phone
+// repainted the desk's agent dark: a running Claude Code redraws itself the
+// moment tmux passes the report on (measured, tmux 3.6 and Claude Code
+// 2.1.337 with theme "auto"). Taking control takes the palette with it; see
+// TakeControl.
+//
+// Nobody drives a session nobody has ever driven, and then the viewer who
+// spoke is the one there is. A grid frozen for a viewer who went away keeps
+// that viewer's palette, as it keeps their size.
 //
 // A change is also sent to tmux, and only a change, and only to a client that
 // asked. tmux caches the colours it was told at attach and hands them to every
@@ -789,18 +801,42 @@ func (m *Manager) pump(l *Live) {
 // each report makes tmux query twice more. Only when tmux turned mode 2031 on,
 // because to a client that did not, the report is not a report: it is bytes on
 // stdin, and tmux types them into the focused pane.
-func (l *Live) SetScheme(dark bool) {
+//
+// Reports whether the palette was this viewer's to set.
+func (l *Live) SetScheme(clientID string, dark bool) bool {
 	l.mu.Lock()
+	if l.schemes == nil {
+		l.schemes = map[string]bool{}
+	}
+	l.schemes[clientID] = dark
+	drives := l.controller == clientID ||
+		(l.controller == "" && (l.lastController == "" || l.lastController == clientID))
+	if !drives {
+		l.mu.Unlock()
+		return false
+	}
+	report, ptmx := l.adoptSchemeLocked(dark)
+	l.mu.Unlock()
+	writeSchemeReport(ptmx, report)
+	return true
+}
+
+// adoptSchemeLocked makes dark the session's palette, returning the report to
+// send tmux, if any. The write is the caller's, after the lock: it is I/O, and
+// tmux answers it by writing queries the pump has to take the lock to reply to.
+func (l *Live) adoptSchemeLocked(dark bool) ([]byte, *os.File) {
 	notify := l.dark != dark && l.schemeReports && !l.closed
 	l.dark = dark
-	ptmx := l.ptmx
-	l.mu.Unlock()
-	if !notify || ptmx == nil {
-		return
+	if !notify || l.ptmx == nil {
+		return nil, nil
 	}
-	// Outside the lock, like Write: it is I/O, and tmux answers it by writing
-	// queries the pump has to take the lock to reply to.
-	_, _ = ptmx.Write(schemeReport(dark))
+	return schemeReport(dark), l.ptmx
+}
+
+func writeSchemeReport(ptmx *os.File, report []byte) {
+	if ptmx != nil && len(report) > 0 {
+		_, _ = ptmx.Write(report)
+	}
 }
 
 // Dark reports the recorded scheme.
@@ -1239,6 +1275,7 @@ func (l *Live) Unsubscribe(sub *Subscriber) {
 	}
 	delete(l.subs, sub)
 	close(sub.Events)
+	l.forgetSchemeLocked(sub.ClientID)
 
 	// A viewer leaving gives up control, but the grid is deliberately left
 	// unowned rather than handed to whoever else happens to be watching.
@@ -1254,6 +1291,22 @@ func (l *Live) Unsubscribe(sub *Subscriber) {
 	// "take control" once. That is a deliberate, visible action rather than a
 	// surprise.
 	l.releaseControlLocked(sub)
+}
+
+// forgetSchemeLocked drops a viewer's palette once none of its connections is
+// left, so the map is as large as the audience. The controller's is kept: a
+// grid frozen for a viewer who went away keeps their palette too, and it is
+// already the session's.
+func (l *Live) forgetSchemeLocked(clientID string) {
+	if clientID == l.controller || clientID == l.lastController {
+		return
+	}
+	for other := range l.subs {
+		if other.ClientID == clientID {
+			return
+		}
+	}
+	delete(l.schemes, clientID)
 }
 
 // releaseControlLocked gives the grid up when the subscriber that just went
@@ -1571,7 +1624,14 @@ func (l *Live) TakeControl(clientID string, cols, rows int) error {
 	moved := l.controller != clientID
 	l.controller = clientID
 	sameSize := l.cols == cols && l.rows == rows
+	// The palette comes with the grid: see SetScheme.
+	var report []byte
+	var ptmx *os.File
+	if dark, ok := l.schemes[clientID]; ok {
+		report, ptmx = l.adoptSchemeLocked(dark)
+	}
 	l.mu.Unlock()
+	writeSchemeReport(ptmx, report)
 
 	if err := l.Resize(clientID, cols, rows); err != nil {
 		return err

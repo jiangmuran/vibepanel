@@ -123,6 +123,25 @@ async function settingsGroup(page, id) {
   }
 }
 
+/**
+ * Open one of the settings' folds, by its summary, the way a person does.
+ *
+ * What is rarely touched is folded (`Fold` in settings/parts.tsx), and a
+ * folded control is in the DOM and not visible, so every step that reaches
+ * one has to unfold it first. Through the summary rather than setting `open`,
+ * so a summary that stopped opening its fold is a failure here.
+ */
+async function openFold(page, id) {
+  const fold = page.locator(`[data-testid="settings-fold-${id}"]`)
+  if ((await fold.count()) === 0) {
+    note('FAIL', 'settings', `no ${id} fold in the settings group on screen`)
+    return
+  }
+  if (!(await fold.evaluate((d) => d.open))) await fold.locator('summary').click()
+  await sleep(250)
+  if (!(await fold.evaluate((d) => d.open))) note('FAIL', 'settings', `pressing the ${id} fold's heading did not open it`)
+}
+
 /** note()-reporting wrapper around the name scan. See lib/names.mjs. */
 async function scanNames(target, where) {
   const unnamed = await findUnnamedControls(target)
@@ -2561,7 +2580,8 @@ browser = await chromium.launch({ headless: true })
     }
     await page.locator('[data-testid="settings-open"]').click()
     await sleep(500)
-    await page.locator('[data-testid="settings-group-panel"]').click().catch(() => {})
+    await page.locator('[data-testid="settings-group-device"]').click().catch(() => {})
+    await openFold(page, 'terminal')
     await sleep(400)
     if (!(await page.locator('[data-testid="shortcuts-open"]').isVisible().catch(() => false))) {
       note('FAIL', 'alt-keys', 'the settings have no way to the list of keys')
@@ -2592,7 +2612,8 @@ browser = await chromium.launch({ headless: true })
       const before = await drawnBy()
       await page.locator('[data-testid="settings-open"]').click()
       await sleep(500)
-      await page.locator('[data-testid="settings-group-panel"]').click().catch(() => {})
+      await page.locator('[data-testid="settings-group-device"]').click().catch(() => {})
+      await openFold(page, 'terminal')
       await sleep(400)
       await page.locator('[data-testid="renderer-dom"]').check()
       await sleep(200)
@@ -2605,7 +2626,8 @@ browser = await chromium.launch({ headless: true })
       if (after !== 'dom') note('FAIL', 'renderer', `after choosing DOM and reloading the terminal is drawn by ${after}`)
       await page.locator('[data-testid="settings-open"]').click()
       await sleep(500)
-      await page.locator('[data-testid="settings-group-panel"]').click().catch(() => {})
+      await page.locator('[data-testid="settings-group-device"]').click().catch(() => {})
+      await openFold(page, 'terminal')
       await sleep(400)
       if (!(await page.locator('[data-testid="renderer-dom"]').isChecked().catch(() => false))) {
         note('FAIL', 'renderer', 'after a reload the settings no longer show DOM as chosen')
@@ -2647,6 +2669,149 @@ browser = await chromium.launch({ headless: true })
     if (region !== 'right-panel') note('FAIL', 'alt-keys', `⌥Tab from the terminal went to ${region}, not the side panel`)
     else note('PASS', 'alt-keys', '⌥↑↓, ⌥2, ⌥/, ⌥→ by setting, and ⌥Tab on a Mac')
     await macCtx.close()
+  }
+
+  // ── keeping the screen on ───────────────────────────────────────────────
+  // Headless Chromium refuses every screen wake lock, so the browser here is
+  // given one that grants, and a visibility that the check can turn off and
+  // on: the browser drops the lock when the page is hidden, and the module
+  // has to ask again when it comes back. What the module believes is read
+  // from `<html data-wake-lock>` and from the status line in the settings,
+  // never from inside it. The clock is Playwright's, so "15 minutes without
+  // a touch" takes a moment.
+  {
+    const fake = () => {
+      const s = { hidden: false, asked: 0, live: [] }
+      Object.defineProperty(window, '__vpFakeWake', { value: s })
+      Object.defineProperty(document, 'visibilityState', { get: () => (s.hidden ? 'hidden' : 'visible'), configurable: true })
+      Object.defineProperty(document, 'hidden', { get: () => s.hidden, configurable: true })
+      const wakeLock = {
+        request: async (type) => {
+          s.asked++
+          if (s.hidden) throw new DOMException('page hidden', 'NotAllowedError')
+          const fns = []
+          const lock = {
+            type,
+            released: false,
+            addEventListener: (_t, f) => fns.push(f),
+            release: async () => {
+              if (lock.released) return
+              lock.released = true
+              s.live = s.live.filter((x) => x !== lock)
+              fns.forEach((f) => f())
+            },
+          }
+          s.live.push(lock)
+          return lock
+        },
+      }
+      Object.defineProperty(navigator, 'wakeLock', { get: () => wakeLock, configurable: true })
+      // What a browser does on hiding a page: release, then tell it.
+      s.setHidden = (h) => {
+        s.hidden = h
+        if (h) s.live.slice().forEach((l) => l.release())
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
+    }
+    const open = async (ctx) => {
+      const p = await ctx.newPage()
+      await p.goto(BASE, { waitUntil: 'networkidle' })
+      if (await p.locator('[data-testid="auth-submit"]').isVisible().catch(() => false)) {
+        await p.locator('[data-testid="auth-username"]').fill(USERNAME)
+        await p.locator('[data-testid="auth-password"]').fill(PASSWORD)
+        await p.locator('[data-testid="auth-submit"]').click()
+      }
+      await p.waitForSelector('[data-testid="terminal-area"], [data-testid="sidebar"]', { timeout: 15000 })
+      await sleep(1500)
+      return p
+    }
+    const held = (p) => p.evaluate(() => ({ at: document.documentElement.dataset.wakeLock, live: window.__vpFakeWake?.live.length ?? null, asked: window.__vpFakeWake?.asked ?? null }))
+    const until2 = async (p, want, ms = 3000) => {
+      for (let t = 0; t < ms; t += 100) {
+        if ((await held(p)).at === want) return true
+        await sleep(100)
+      }
+      return false
+    }
+    const fails = []
+
+    // The defaults: a mouse follows the system, a finger keeps the screen on.
+    const deskCtx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } })
+    await deskCtx.addInitScript(fake)
+    await deskCtx.clock.install()
+    const desk = await open(deskCtx)
+    if ((await held(desk)).at !== 'off') fails.push(`a desktop with nothing chosen is "${(await held(desk)).at}", not off`)
+
+    const touchCtx2 = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+    await touchCtx2.addInitScript(fake)
+    const phone = await open(touchCtx2)
+    if (!(await until2(phone, 'held'))) fails.push(`a phone with nothing chosen is "${(await held(phone)).at}", not held`)
+    await touchCtx2.close()
+
+    // Each option, chosen on the page.
+    await desk.locator('[data-testid="settings-open"]').click()
+    await sleep(500)
+    await settingsGroup(desk, 'device')
+    const statusOf = () => desk.locator('[data-testid="screen-status"]').getAttribute('data-status').catch(() => null)
+    if ((await statusOf()) !== 'off') fails.push(`the setting says ${await statusOf()} while follow-the-system is chosen`)
+
+    await desk.locator('[data-testid="screen-mode-always"]').check()
+    if (!(await until2(desk, 'held'))) fails.push(`always on: ${JSON.stringify(await held(desk))}`)
+    else if ((await statusOf()) !== 'held') fails.push(`always on is held and the setting says ${await statusOf()}`)
+
+    // Hidden, then back. The lock has to be asked for again.
+    await desk.evaluate(() => window.__vpFakeWake.setHidden(true))
+    if (!(await until2(desk, 'hidden'))) fails.push(`hidden: ${JSON.stringify(await held(desk))}`)
+    const askedBefore = (await held(desk)).asked
+    await desk.evaluate(() => window.__vpFakeWake.setHidden(false))
+    if (!(await until2(desk, 'held'))) {
+      fails.push(`the page came back and the lock did not: ${JSON.stringify(await held(desk))}`)
+    } else if ((await held(desk)).asked <= askedBefore || (await held(desk)).live !== 1) {
+      fails.push(`back from hidden without asking again: ${JSON.stringify(await held(desk))}`)
+    }
+
+    // Fifteen minutes without a touch, then a key.
+    await desk.locator('[data-testid="screen-mode-15"]').check()
+    if (!(await until2(desk, 'held'))) fails.push(`15 minutes: not held at first: ${JSON.stringify(await held(desk))}`)
+    await desk.clock.fastForward('14:00')
+    if ((await held(desk)).at !== 'held') fails.push(`15 minutes: let go after 14: ${JSON.stringify(await held(desk))}`)
+    await desk.clock.fastForward('01:30')
+    if (!(await until2(desk, 'idle'))) fails.push(`15 minutes: still ${JSON.stringify(await held(desk))} after 15½`)
+    else if ((await held(desk)).live !== 0) fails.push('idle and still holding a lock')
+    await desk.keyboard.press('Shift')
+    if (!(await until2(desk, 'held'))) fails.push(`a key after the idle limit did not take the lock back: ${JSON.stringify(await held(desk))}`)
+
+    await desk.locator('[data-testid="screen-mode-system"]').check()
+    if (!(await until2(desk, 'off'))) fails.push(`follow the system: ${JSON.stringify(await held(desk))}`)
+    else if ((await held(desk)).live !== 0) fails.push('follow the system and a lock is still held')
+
+    // Stored per device: a reload keeps it.
+    await desk.locator('[data-testid="screen-mode-5"]').check()
+    await desk.reload({ waitUntil: 'networkidle' })
+    await sleep(1500)
+    if (!(await until2(desk, 'held'))) fails.push(`5 minutes, after a reload: ${JSON.stringify(await held(desk))}`)
+    await desk.screenshot({ path: join(SHOTS, 'screen-setting.png') })
+    await deskCtx.close()
+
+    // A browser with no wake lock says so, and does not claim to hold one.
+    const noneCtx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } })
+    await noneCtx.addInitScript(() => {
+      delete Navigator.prototype.wakeLock
+    })
+    const none = await open(noneCtx)
+    await none.evaluate(() => localStorage.setItem('vibepanel.screen', 'always'))
+    await none.reload({ waitUntil: 'networkidle' })
+    await sleep(1500)
+    if ((await held(none)).at !== 'unsupported') fails.push(`no wake lock in the browser, and the module says ${(await held(none)).at}`)
+    await none.locator('[data-testid="settings-open"]').click()
+    await sleep(500)
+    await settingsGroup(none, 'device')
+    const said = await none.locator('[data-testid="screen-status"]').innerText().catch(() => '')
+    if (!said.trim()) fails.push('no wake lock in the browser and the setting says nothing')
+    await noneCtx.close()
+
+    if (fails.length) for (const f of fails) note('FAIL', 'wake-lock', f)
+    else note('PASS', 'wake-lock', 'off on a desk, on on a phone; always, back from hidden, 15 minutes idle and a key, the system, a reload; a browser without one says so')
   }
 
   // ── local echo, and its switch ──────────────────────────────────────────
@@ -2701,7 +2866,8 @@ browser = await chromium.launch({ headless: true })
     const panel = async () => {
       await page.locator('[data-testid="settings-open"]').click()
       await sleep(500)
-      await page.locator('[data-testid="settings-group-panel"]').click().catch(() => {})
+      await page.locator('[data-testid="settings-group-device"]').click().catch(() => {})
+      await openFold(page, 'terminal')
       await sleep(400)
     }
     await page.locator(`[data-testid="session-row"][data-session-id="${id}"]`).click().catch(() => {})
@@ -3729,9 +3895,9 @@ browser = await chromium.launch({ headless: true })
       } else {
         const tabs = touch.locator('[data-testid="settings-rail"] [role="tab"]')
         const count = await tabs.count()
-        if (count !== 5) {
+        if (count !== 7) {
           note('FAIL', 'mobile',
-            `the settings rail has ${count} groups on a phone and 5 on a laptop; a control set ` +
+            `the settings rail has ${count} groups on a phone and 7 on a laptop; a control set ` +
             'that changes with the viewport is the complaint chrome.ts exists for')
         }
         // The way to the sharing page is on the rail too, and on a phone the
@@ -5561,12 +5727,12 @@ browser = await chromium.launch({ headless: true })
 
     // ── settings ───────────────────────────────────────────────────────────
     //
-    // Five groups on a rail, one on screen, and a link to the sharing page.
+    // Seven groups on a rail, one on screen, and a link to the sharing page.
     // Every block below says which one it needs; the gear opens on Sessions,
-    // which is where the hooks are.
+    // and the hooks are under Agents.
     const rail = await page.locator('[data-testid="settings-rail"] [role="tab"]').count()
-    if (rail !== 5) {
-      note('FAIL', 'settings', `the settings rail has ${rail} groups on it, expected 5`)
+    if (rail !== 7) {
+      note('FAIL', 'settings', `the settings rail has ${rail} groups on it, expected 7`)
     }
     // Sharing is a page now, and the rail still says the word: as a link to
     // the page, not as a fifth tab.
@@ -5581,6 +5747,7 @@ browser = await chromium.launch({ headless: true })
 
     // What it would write has to be readable before agreeing to it, and it
     // has to be valid JSON — a snippet that does not parse is worse than none.
+    await settingsGroup(page, 'agents')
     await page.locator('[data-testid="hooks-preview"]').click()
     await sleep(400)
     const snippet = await page.locator('[data-testid="hooks-status"] pre').first().innerText().catch(() => '')
@@ -5623,6 +5790,7 @@ browser = await chromium.launch({ headless: true })
         await sleep(1500)
         await page.locator('[data-testid="settings-open"]').click()
         await sleep(900)
+        await settingsGroup(page, 'agents')
         const stillThere = await rowFor('kimi-hooks').isVisible().catch(() => false)
         const stillTicked = await page
           .locator('[data-testid="hook-agent-kimi"]')
@@ -5692,7 +5860,7 @@ browser = await chromium.launch({ headless: true })
         }
       }
     }
-    await page.locator('[data-testid="settings-group-sessions"]').click()
+    await page.locator('[data-testid="settings-group-agents"]').click()
     await sleep(600)
 
     const installBtn = page.locator('[data-testid="hooks-install"]')

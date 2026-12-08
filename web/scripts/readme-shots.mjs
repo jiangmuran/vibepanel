@@ -289,13 +289,53 @@ with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as z:
   const vp = await project('vibepanel', repo)
   const cg = await session(vp.id, hold('cgroup'), 'cgroup-isolation')
   const viewer = await session(vp.id, hold('viewer'), 'viewer-codemirror')
-  const gw = await project('gateway-core', dirFor('gateway-core'))
+  // gateway-core is the repository the recorded Claude Code session worked in
+  // (docs/images/capture, made by scripts/readme-capture.sh): the bucket
+  // committed, the two files the agent wrote left uncommitted as it left them.
+  const CAP = join(ROOT, 'docs', 'images', 'capture')
+  const gwDir = dirFor('gateway-core')
+  {
+    const src = join(CAP, 'gateway-core')
+    mkdirSync(join(gwDir, 'ratelimit'), { recursive: true })
+    writeFileSync(join(gwDir, 'go.mod'), readFileSync(join(src, 'go.mod')))
+    writeFileSync(join(gwDir, 'ratelimit', 'bucket.go'), readFileSync(join(src, 'ratelimit', 'bucket.go')))
+    const git = (...a) => execFileSync('git', ['-C', gwDir, '-c', 'user.name=dev', '-c', 'user.email=dev@example.invalid', ...a])
+    git('init', '-q', '-b', 'main')
+    git('add', '-A')
+    git('commit', '-q', '-m', 'ratelimit: token bucket')
+    for (const f of ['limiter.go', 'limiter_test.go']) {
+      writeFileSync(join(gwDir, 'ratelimit', f), readFileSync(join(src, 'ratelimit', f)))
+    }
+  }
+  // The deck the viewer opens is in the files of the project on screen.
+  writeFileSync(join(gwDir, 'quarterly-review.pptx'), readFileSync(join(repo, 'quarterly-review.pptx')))
+  const gw = await project('gateway-core', gwDir)
+  // The session every picture opens on: a real Claude Code run, recorded with
+  // its colours and re-opened with --resume in a light and a dark pane, so
+  // both themes show the same conversation (scripts/readme-capture.sh), played
+  // by scripts/readme-player.py at the pane's width in the picture's theme.
+  const themeFile = join(tx, 'theme')
+  writeFileSync(themeFile, 'light')
+  const limiter = await session(gw.id, ['python3', '-I', join(ROOT, 'scripts', 'readme-player.py'), CAP, themeFile], 'limiter-ttl')
   const acme = await session(gw.id, hold('acme'), 'acme-cert-reload')
+  // The shell under it runs the real commands in the real repository: what
+  // git and the race detector say about what the agent left, not a transcript.
+  {
+    const goBin = execFileSync('sh', ['-c', 'command -v go']).toString().trim()
+    const goCache = execFileSync(goBin, ['env', 'GOCACHE']).toString().trim()
+    const prompt = "printf '\\033[32mdev@gateway\\033[0m:\\033[34m~/gateway-core\\033[0m$ %s\\n'"
+    const script = [
+      `${prompt} 'git status -sb'`, 'git status -sb',
+      `${prompt} 'go test -race ./...'`, `GOCACHE='${goCache}' '${goBin}' test -race ./...`,
+      `exec env PS1='dev@gateway:~/gateway-core$ ' sh`,
+    ].join('; ')
+    await session(gw.id, ['sh', '-c', script], 'shell', { scratch: true, nearSessionId: limiter.id })
+  }
   const http2 = await session(gw.id, hold('http2'), 'http2-frame-pool')
   await session(vp.id, ['sh', '-c', `cat ${show('shell')}; exec sh`], 'shell', { scratch: true, nearSessionId: cg.id })
   await session(vp.id, ['sh', '-c', 'exec sleep 7200'], 'test-watch', { scratch: true, nearSessionId: cg.id })
   await sleep(1500)
-  for (const [s, st] of [[bench, 'done'], [cg, 'waiting'], [viewer, 'working'], [acme, 'working'], [http2, 'done']]) {
+  for (const [s, st] of [[bench, 'done'], [cg, 'waiting'], [viewer, 'working'], [limiter, 'done'], [acme, 'working'], [http2, 'done']]) {
     await report(s, st)
   }
   // The terminal is most of every picture: if the transcript is not in the
@@ -322,6 +362,7 @@ with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as z:
     // Notifications granted, or the settings photograph a warning that the
     // browser refused them.
     const ctx = await browser.newContext({ colorScheme: theme, locale, deviceScaleFactor: 2, permissions: ['notifications'], ...opts })
+    writeFileSync(themeFile, theme)
     const page = await ctx.newPage()
     await page.addInitScript((t) => {
       try { localStorage.setItem('vibepanel.theme', t) } catch { /* private mode */ }
@@ -338,13 +379,32 @@ with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as z:
       await page.locator('[data-testid="auth-submit"]').click()
     }
     await page.waitForSelector('.xterm-screen', { timeout: 15000 })
-    const row = page.locator(`[data-testid="session-row"][data-session-id="${cg.id}"]`)
-    if ((await row.getAttribute('aria-current').catch(() => null)) !== 'true' && (await row.isVisible().catch(() => false))) {
+    const row = page.locator(`[data-testid="session-row"][data-session-id="${limiter.id}"]`)
+    if ((await row.getAttribute('aria-current').catch(() => null)) !== 'true') {
+      // On a phone the list is in the drawer. Without this the phones were
+      // photographed on whichever session the panel chose for them -- the
+      // most urgent, which is not the one with the recording.
+      if (!(await row.isVisible().catch(() => false))) {
+        await page.locator('[data-testid="menu-button"]').click()
+        await page.locator('[data-testid="sidebar"][data-overlay="true"]').waitFor({ timeout: 5000 })
+        await sleep(500)
+      }
       await row.click()
+      await sleep(800)
     }
     // Every client sizes the pane only once it takes control, and the last one
     // to have taken it was the other theme's phone.
     await page.locator('[data-testid="take-control"]').click({ timeout: 2000 }).catch(() => {})
+    // The player redraws for this client's size; the hook's word is reported
+    // after that, since output is newer evidence than a report before it.
+    await sleep(1500)
+    const width = Number(execFileSync('tmux', ['-L', SOCKET, 'display-message', '-p', '-t', `=${limiter.tmuxName}:`, '#{pane_width}']).toString().trim())
+    const pane = execFileSync('tmux', ['-L', SOCKET, 'capture-pane', '-p', '-t', `=${limiter.tmuxName}:`]).toString()
+    if (pane.includes('no recording at')) throw new Error(`no recording for a ${width}-column pane: run scripts/readme-capture.sh with that width`)
+    // And it is playing: a player that died leaves tmux's "Pane is dead", and
+    // one run photographed a Python traceback as the hero.
+    if (!pane.includes('Limiter')) throw new Error(`the limiter-ttl pane is not playing its recording:\n${pane}`)
+    await report(limiter, 'done')
     // The scratch strip on the shell, whichever tab was last left open.
     // Checked, not assumed: one run's Chinese desktop came out on the empty
     // test-watch tab because the click landed while the strip was re-ordering.
@@ -394,25 +454,13 @@ with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as z:
       }
     }
   }
-  // A phone: the terminal with its keys, the panel sheet, the drawer. After
-  // every desktop picture, not between them: the transcript is printed once,
-  // at the desktop's width, and tmux re-wraps it for a phone, so the phone
-  // opened on "nal/resources   0.412s", the tail of a line cut by the reflow.
-  // It is printed again at the phone's width, once; a desktop photographed
-  // after that showed the phone's wrapping, and redrawing it per picture by
-  // respawning the pane left one desktop with an empty terminal and a trap
-  // on SIGWINCH made the state a shell's (done) between the loop's sleeps.
+  // A phone: the terminal with its keys, the panel sheet, the drawer. The
+  // player shows the recording made at the phone's width; tmux re-wrapping
+  // the desktop's instead opened the phone on the tail of a cut line.
   const phone = { viewport: { width: 390, height: 780 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true }
   for (const theme of ['light', 'dark']) {
     {
       const { ctx, page } = await open(phone, theme, 'zh-CN')
-      if (theme === 'light') {
-        execFileSync('tmux', ['-L', SOCKET, 'respawn-pane', '-k', '-t', `=${cg.tmuxName}:`, ...hold('cgroup')])
-        await sleep(1500)
-        // Fresh output is newer evidence than the report it followed.
-        await report(cg, 'waiting')
-        await sleep(2500)
-      }
       raw[`phone-term-${theme}`] = await shot(page, `phone-term-${theme}`)
       await page.locator('[data-testid="menu-button"]').click()
       await page.locator('[data-testid="open-panel-sheet"]').click()

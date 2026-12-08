@@ -122,7 +122,7 @@ export function TokenUsageView({
   }
 
   return (
-    <div className="vp-backdrop absolute inset-0 z-30 flex items-center justify-center bg-black/45 p-3">
+    <div className="vp-backdrop absolute inset-0 z-30 flex items-center justify-center vp-scrim p-3">
       <div
         ref={dialogRef}
         data-testid="token-view"

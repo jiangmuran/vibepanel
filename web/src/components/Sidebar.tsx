@@ -4,6 +4,7 @@ import { Menu } from './Menu'
 import { DisconnectedBar } from './Disconnected'
 import {
   Archive,
+  ArrowRight,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -676,6 +677,7 @@ export function Sidebar(props: SidebarProps) {
               const movable = !p.ephemeral
               const isLifted = liftedSession?.id === s.id
               const isLanded = drag.landed?.kind === 'session' && drag.landed.id === s.id
+              const into = isLifted && drag.over && drag.over !== p.id ? named.find((x) => x.id === drag.over) : undefined
               return (
                 // The row and its summary line move as one when dragged: the
                 // offset goes on this box, the FLIP slide on the row inside
@@ -754,6 +756,19 @@ export function Sidebar(props: SidebarProps) {
                       else setRenaming((cur) => (cur === s.id ? null : cur))
                     }}
                   />
+                  {/* Where it goes, on the card itself: the card is under
+                      the finger, and over a short group it covers the very
+                      header that would have said so. Arrow and name, so not
+                      by the accent colour alone. */}
+                  {into && (
+                    <span
+                      data-testid="drag-into"
+                      className="inline-flex max-w-[45%] shrink-0 items-center gap-0.5 text-vp-xs font-medium text-accent"
+                    >
+                      <ArrowRight size={11} aria-hidden="true" className="shrink-0" />
+                      <span className="truncate">{projectLabel(into)}</span>
+                    </span>
+                  )}
                   {props.frozen.includes(s.id) && (
                     <span
                       data-testid="session-frozen"

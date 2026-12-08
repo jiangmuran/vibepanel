@@ -354,6 +354,14 @@ func cmdServe(args []string) error {
 				"added", strings.Join(added, ","))
 		}
 	}
+	// The same for the Claude Code settings: a key added since somebody said
+	// yes to the list is written once, on the first start that knows it.
+	if wrote, terr := hooks.UpgradeTune(filepath.Join(a.cfg.DataDir, "hooks", "tune-offered.json")); terr != nil {
+		logger.Warn("claude code settings were not brought up to date", "err", terr)
+	} else if len(wrote) > 0 {
+		logger.Info("claude code settings brought up to date; sessions started before this pick them up when restarted",
+			"keys", strings.Join(wrote, ","))
+	}
 	// The pump reports output and bells straight into the server, which is how
 	// last_output_at stays honest and, from M4, how session state is decided.
 	mgr.OnSignals = srv.HandleSignals

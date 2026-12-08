@@ -21,11 +21,9 @@ import { ArchiveSettings } from './ArchiveSettings'
 import { EphemeralSettings } from './EphemeralSettings'
 
 /**
- * What a session is started with, and how the panel learns what it is doing.
- *
- * The two belong together: a launch profile decides which agent runs, and the
- * hooks below decide whether that agent tells the panel anything or whether
- * every state on the sidebar is a guess from the terminal bell.
+ * What a session is started with, and what happens around it: the profiles
+ * and accounts it launches from, where a pasted image goes, and when an idle
+ * project or an ended temporary session is put away.
  */
 export function SessionsGroup() {
   return (
@@ -36,12 +34,29 @@ export function SessionsGroup() {
       <Section id="profiles" title={t('profile.title')}>
         <LaunchProfiles />
       </Section>
-      <HooksSection />
-      <TuneClaude />
-      <ShareSkillSettings />
       <PasteSettings />
       <ArchiveSettings />
       <EphemeralSettings />
+    </>
+  )
+}
+
+/**
+ * What the panel writes into the agents' own configuration: the hooks that
+ * report state, Claude Code's settings, and the share skill.
+ *
+ * These were the middle of Sessions, between the launch profiles and the
+ * paste setting, and made it four screens long. They are one question —
+ * "what is the panel allowed to write into my agent's home directory" — and
+ * each row of them names a file outside the panel, which nothing else in
+ * Sessions does.
+ */
+export function AgentsGroup() {
+  return (
+    <>
+      <HooksSection />
+      <TuneClaude />
+      <ShareSkillSettings />
     </>
   )
 }
@@ -172,8 +187,9 @@ function HooksSection() {
               it. */}
           {justChanged && (
             <p data-testid="hooks-restart-note" className="mt-3 text-vp-base leading-relaxed text-ink-2">
-              Sessions that are already running will not pick this up. In each one, open{' '}
-              <code className="font-mono">/hooks</code> once to reload, or restart the agent.
+              {t('set.hooksRestartBefore')}
+              <code className="font-mono">/hooks</code>
+              {t('set.hooksRestartAfter')}
             </p>
           )}
 
@@ -439,7 +455,7 @@ function Snippet({ label, text }: { label: string; text: string }) {
           className="vp-control"
         >
           {copied ? <Check size={11} /> : <Copy size={11} />}
-          <span className="text-vp-xs">{copied ? 'Copied' : 'Copy'}</span>
+          <span className="text-vp-xs">{copied ? t('set.copied') : t('set.copy')}</span>
         </button>
       </div>
       <pre className="max-h-56 overflow-auto rounded-vp border border-hairline bg-bg p-2 font-mono text-vp-sm leading-relaxed text-ink">

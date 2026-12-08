@@ -143,28 +143,32 @@ function AuditSection() {
     <Section id="activity" title={t('set.activity')}>
       {/* overflow-y-auto is enough, and that is not obvious.
 
-          These rows are 408px of fixed columns in a dialog about 256 wide on a
-          320px phone, so they do overflow. They are still reachable: CSS
-          computes `overflow-x: visible` to `auto` when the other axis is not
-          visible, so asking for vertical scrolling here quietly granted
-          horizontal scrolling too. Measured, on a phone: overflowX computes to
-          `auto` and the box does scroll sideways.
-
-          Written down because a scan for boxes whose content does not fit
-          flagged this, and the obvious "fix" — spelling out `overflow-auto` —
-          would have changed nothing while claiming to have repaired something.
-          */}
+          The rows were 408px of fixed columns in a dialog about 256 wide on a
+          320px phone, and they were still reachable: CSS computes
+          `overflow-x: visible` to `auto` when the other axis is not visible,
+          so asking for vertical scrolling quietly granted horizontal scrolling
+          too. They fold to two lines on a narrow section now, so nothing
+          should need it; the note stays because a scan for boxes whose
+          content does not fit flagged this once, and spelling out
+          `overflow-auto` would have changed nothing. */}
       <div data-testid="settings-audit" className="max-h-56 overflow-y-auto">
+        {/* Two lines per entry until the section is wide enough for one: as
+            four fixed columns on a phone the address and detail were past the
+            right edge, so the one part that says *where from* was the part
+            nobody saw. */}
         {entries.map((e, i) => (
-          <div key={i} className="flex items-baseline gap-2 py-0.5 text-vp-sm">
-            <span className="tabular w-32 shrink-0 text-ink-2">
+          <div
+            key={i}
+            className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 border-b border-hairline py-1.5 text-vp-sm last:border-0 @lg:flex @lg:items-baseline @lg:gap-2 @lg:border-0 @lg:py-0.5"
+          >
+            <span className="tabular order-2 text-right text-ink-2 @lg:order-none @lg:w-32 @lg:shrink-0 @lg:text-left">
               {new Date(e.at * 1000).toLocaleString()}
             </span>
-            <span className="w-40 shrink-0 truncate text-ink">{e.event}</span>
-            <span className="w-24 shrink-0 truncate text-ink-2">{e.username || '—'}</span>
+            <span className="order-1 truncate text-ink @lg:order-none @lg:w-40 @lg:shrink-0">{e.event}</span>
+            <span className="order-3 truncate text-ink-2 @lg:order-none @lg:w-24 @lg:shrink-0">{e.username || '—'}</span>
             {/* safeText: a memory row carries a process name, which anything
                 running in a session chooses, bidi characters included. */}
-            <span className="min-w-0 flex-1 truncate text-ink-2" title={safeText(e.detail)}>
+            <span className="order-4 min-w-0 truncate text-ink-2 @lg:order-none @lg:flex-1" title={safeText(e.detail)}>
               {e.ip} {safeText(e.detail)}
             </span>
           </div>

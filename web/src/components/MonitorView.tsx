@@ -2043,7 +2043,7 @@ export function MonitorView({
 
   return (
     <div
-      className="vp-backdrop @container fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-2 @xl:p-4"
+      className="vp-backdrop @container fixed inset-0 z-40 flex items-center justify-center vp-scrim p-2 @xl:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
