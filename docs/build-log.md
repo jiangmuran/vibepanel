@@ -30504,3 +30504,39 @@ the data directory and not in the file: a theme somebody sets back to dark
 afterwards is their answer, and the next start must leave it. A guard that a
 missing file is not consent turned out to be redundant under mutation (a
 missing file has none of the rest either) and was removed.
+
+### A graphite ground, and a monitor in the accent
+
+Two complaints about the dark theme, from screenshots of a real panel:
+「灰底 感觉太丑了」 about the whole panel, and 「这边黑白也好丑 上点颜色」 about
+the monitor strip under the usage block.
+
+- **The ground.** #1b1b19 / #252523 / #30302d came from "too black, no
+  depth" two days earlier. It fixed the depth and landed on a lifted, faintly
+  olive charcoal that reads as flat grey. Dark is now graphite: ground
+  #131315, terminal #1a1a1d, card #1f1f22, raised #2b2b2f. That is near black
+  with a little cool in it, the way a Mac's dark mode is. The steps are about
+  six points of lightness each, and the terminal still sits between ground and
+  card, so it does not go back to being a hole. The inks dropped their warmth
+  with the surfaces (#f3f3f5, #b8b8be, #a0a0a7), along with the terminal's
+  foreground, black and bright black and the phone keys. Otherwise the text
+  was cream on blue-grey. contrast.test passes unchanged: ink-3 on raised is
+  5.4:1. The boot screen, `theme-color`, the manifest and the theme swatch
+  carried #141413, the ground from before the last change, and now carry the
+  new one. Two other grounds were rendered on the same screen for comparison:
+  warm ink (#161412 / #211e1c / #2d2a27) and deep slate (#111517 / #1b2123 /
+  #262d30). Warm ink is the brown the two-theme rework removed as 「有点污」.
+  Slate is pleasant but reads as a tint and not as a ground.
+- **The selection pill stays neutral in dark.** A coral wash (11% over the
+  ground) was tried so it would mirror light's green one, and it photographed
+  as a brown slab. On graphite, white at 7.5% is clean, and the coral bar
+  beside the row already carries the accent.
+- **The monitor at ease is drawn in the accent** (`--mon-ok`: #12694b light,
+  #ff8a5b dark). It used to be ink, and before that it was blue. Blue beside
+  the usage chart read as two products, and ink read as a dead panel. One hue
+  makes the strip and the usage chart above it one instrument. Hues per metric
+  were considered and not used. Four lines of four colours is a rainbow, and
+  every candidate hue near coral is either the warn amber or the crit red.
+  Warn and crit still change the line. In dark the coral and the crit red are
+  neighbours, so the percentage also turns semibold at 70%, and that weight is
+  visible whatever colour the line is (red line 4).

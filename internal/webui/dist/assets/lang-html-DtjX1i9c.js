@@ -1,0 +1,1 @@
+export{t as html}from"./dist-ClOFpx87.js";
