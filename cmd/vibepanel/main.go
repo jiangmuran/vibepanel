@@ -122,6 +122,8 @@ func init() {
 		"token":    cmdToken,
 		"audit":    cmdAudit,
 		"settings": cmdSettings,
+		"host":     cmdHost,
+		"fleet":    cmdFleet,
 		"version":  func([]string) error { fmt.Println("vibepanel", version.String()); return nil },
 	}
 }
@@ -981,7 +983,9 @@ func cmdSession(args []string) error {
 			// The panel's own last: tmux takes the last -e when two name the
 			// same variable, so this is what stops a profile redirecting a
 			// session's state reports.
-			Env:    store.LaunchEnv(prof, append(accountEnv, env...)),
+			// The host's layer first, as internal/httpapi/fleet.go's
+			// launchEnv does: a launch profile overrides it.
+			Env:    append(fleetSessionEnv(a.cfg.FleetGrants), store.LaunchEnv(prof, append(accountEnv, env...))...),
 			Width:  *cols,
 			Height: *rows,
 		})

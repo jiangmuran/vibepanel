@@ -398,7 +398,7 @@ func (s *Server) restoreSession(ctx context.Context, rec store.Session) error {
 		Name:    rec.TmuxName,
 		Dir:     dir,
 		Command: argv,
-		Env:     store.LaunchEnv(profile, append(accountEnv, s.hookEnv(ctx, rec.ID, rec.ProjectID)...)),
+		Env:     s.launchEnv(profile, append(accountEnv, s.hookEnv(ctx, rec.ID, rec.ProjectID)...)),
 		Width:   rec.Cols,
 		Height:  rec.Rows,
 	}); err != nil {

@@ -108,6 +108,7 @@ export const SETTINGS_SECTIONS = [
   'recent',
   'update',
   'status',
+  'fleet',
   'storage',
   'env',
   'restart',
@@ -168,6 +169,9 @@ export const SECTION_GROUP: Record<SettingsSection, SettingsGroup> = {
   recent: 'resources',
   update: 'panel',
   status: 'panel',
+  // What this machine's host gave this panel, when it is one of several on
+  // the machine (docs/fleet.md): a fact about the installation, like status.
+  fleet: 'panel',
   // Facts about the installation, like status above it: where it writes and
   // on which disk. Two of the places can be moved here.
   storage: 'panel',

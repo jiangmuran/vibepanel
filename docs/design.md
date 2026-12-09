@@ -837,6 +837,112 @@ which reaches a `nohup` or `setsid` process the pane's tree does not), then the
 row. Without isolation there is no cgroup to ask, and a detached process
 outlives its session.
 
+## Several panels on one machine: an instance is a user
+
+`vibepanel host` ([fleet.md](fleet.md)) runs a panel per person on one
+machine. The decisions that shaped it, each because the alternative failed:
+
+**An instance is a Unix user, not a data directory.** One user with several
+`--data-dir`s was the obvious first shape and it fails on the first agent:
+every file red line 3 lists is in `~`, so two panels merge their hooks into one
+`settings.json`, and a hook in one panel's session reports to whichever panel
+wrote last. As separate users, the homes, the tmux directories
+(`/tmp/tmux-<uid>`), the sessions' scopes (`vibepanel-sessions-<uid>.scope`)
+and every agent's configuration are apart without any code knowing that other
+panels exist. The unit is the system unit with the account replaced, held to it
+line by line by a test.
+
+**Private is the default, and sharing is a list.** The same rule as Claude
+accounts, for the same reason: a list of what is private shares whatever the
+next release adds. Every resource the host declares starts at `private` in
+`Resolve`; a preset or a line moves it.
+
+**The kernel enforces, the panel draws.** Directories and files are ACLs, the
+network is nftables matched on the socket's uid, AI accounts are a proxy that
+holds the keys. The panel learns what it was given from a file the host writes
+and it reads, never from a route: a route into the host would be a door into
+the one process on the machine that is nobody's instance. A control in the
+panel would be the `readOnly` flag red line 8 forbids, one handler away from
+being forgotten.
+
+**An AI account is shared by substituting a token for the key.** Each instance
+presents its own token where the key would go; the proxy checks the instance
+may use the account, swaps in the key and streams. Nobody holds the key, one
+line cuts one instance off, and use is counted per instance from the responses.
+`ANTHROPIC_AUTH_TOKEN` rather than `ANTHROPIC_API_KEY`, because Claude Code asks
+interactively whether to trust an API key it has not seen, in every new
+session. Subscription logins are not shared at all: they are a person's.
+
+**The firewall forces the proxy; the proxy decides by name.** A firewall sees
+addresses, and one CDN address serves ten thousand names, so an allow-list of
+names cannot be a firewall rule. The uid's rule refuses everything but
+loopback; the proxy on loopback decides by name, resolves once, refuses a
+private answer unless a prefix entry covers it, and dials the address it
+checked.
+
+**Matched on the uid, not the cgroup.** A uid is every process of the instance,
+including one that double-forks out of tmux, and it survives restarts and a
+scope recreated under another name. `fleet-check` shows a restarted host daemon
+restoring the table, which is what a reboot is.
+
+**ACLs need defaults and a closed top.** The first `fleet-check` found two
+holes that a reading of the code did not: a file the operator made 0644 under
+the shared home was readable by an instance it was not shared with, and a
+directory one instance made under umask 077 was unwritable by the other
+writer. So every shared path is closed to others (`o-rwx`) on apply, and every
+directory carries default entries. Mutation testing then found the umask case
+was not exercised at all, because the first test wrote its file 0644; it is
+now, and removing the default entries fails two assertions.
+
+**Git's ownership check is given up for shared volumes, out loud.** Git refuses
+a repository another user owns, and the refusal exists because `.git/config`
+can name a program that runs as whoever runs git. Between instances sharing a
+volume that is not a new hole (whoever writes the volume can already put a
+Makefile in front of its readers), so sessions get `safe.directory` for the
+volume, and the volume's sentence on the settings page says that sharing for
+writing is sharing trust. `path/*` needs git 2.46; Debian 12 ships 2.39, which
+`fleet-check` runs, and which trusts the volume's top only.
+
+**Root never walks a shared tree by path.** The first version gave a volume
+its ACLs with `setfacl -R -P`. `-P` stops setfacl following a link it finds,
+but setfacl works by path, and between looking at a component and changing it
+a writer of the volume can swap the component for a link to `/etc` — root then
+hands the writer `/etc`. An audit found it; reading the code had not.
+`internal/fleet/acl.go` walks by descriptor, opening every level relative to
+the one above with `O_NOFOLLOW` and setting the extended attribute through the
+descriptor, so a swapped name changes what is opened next and never what is
+changed. It also stopped one quiet widening: setfacl recomputes the mask, so a
+file its author made 0600 became readable by every sharer at the next apply.
+An existing mask is now left alone.
+
+**An instance cannot see another's processes.** The panel starts a session
+with `tmux new-session -e NAME=value`, so the token is on a command line, and
+command lines are world-readable. `ProtectProc=invisible` on the instance unit
+gives the panel, its tmux server and every session a `/proc` with only their
+own user's processes in it, without asking the operator to remount `/proc`.
+
+**A firewall change applies to what is already open.** Accepting established
+traffic before the per-instance rules meant a connection opened under `all`
+survived a change to `none`. The rules match every packet in the original
+direction instead; replies to connections that came in still pass. A resolver
+on loopback is refused for restricted instances before loopback is accepted,
+because a lookup is a message to whoever answers for the domain.
+
+**Root never writes into an instance's home.** Links and seeded copies are made
+by `vibepanel host link|seed` running as the instance's user, with root
+handing over a tar on stdin. Root creating a path inside a directory somebody
+else controls is how that somebody points root at `/etc`.
+
+**Many machines go over SSH.** An agent on every machine with a control plane
+would be a new port and a new credential per machine, where every operator with
+twenty VMs already has SSH. `vibepanel fleet` runs `vibepanel host` commands,
+so it can do nothing the machine's root could not have typed; `exec = [...]`
+replaces SSH for `pct exec` and `lxc exec`.
+
+**Not a multi-tenant panel.** Each panel still has one account. Strangers get a
+VM each, made and run by the same commands; a Unix user on a shared kernel is
+the right boundary for a team and the wrong one for somebody you have never met.
+
 ## Small decisions that keep being questioned
 
 **Per-session CPU is a share of the whole machine, not top's.** top means "one

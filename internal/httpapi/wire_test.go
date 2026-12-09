@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/jiangmuran/vibepanel/internal/browse"
+	"github.com/jiangmuran/vibepanel/internal/fleet"
 	"github.com/jiangmuran/vibepanel/internal/git"
 	"github.com/jiangmuran/vibepanel/internal/pages"
 	"github.com/jiangmuran/vibepanel/internal/plugins"
@@ -65,6 +66,10 @@ func TestTypeScriptRowsMatchWhatIsSent(t *testing.T) {
 		// none of them is less hand-written than the rows above.
 		{"AuthState", authState{}},
 		{"SettingsInfo", settingsResponse{}},
+		// Absent from SettingsInfo outside a fleet, so pinned on its own:
+		// omitempty would hide a renamed field from the row above.
+		{"FleetInfo", fleetInfo{}},
+		{"FleetLine", fleet.Line{}},
 		// The update surface. The job is what a page reloaded mid-update
 		// reads to know why its socket is about to close, and a stage the
 		// server sends that wire.ts does not know is a bar that never moves.

@@ -132,6 +132,12 @@ type settingsResponse struct {
 	// one request after the panel is a tour that appears over a panel somebody
 	// has started reading.
 	TourDone bool `json:"tourDone"`
+
+	// Fleet is what the machine's host gave this panel (docs/fleet.md), or
+	// absent for a panel that is not part of a fleet. Sentences, in both
+	// languages, so that a mode the host learns tomorrow is on this page
+	// tomorrow without the page learning it.
+	Fleet *fleetInfo `json:"fleet,omitempty"`
 }
 
 // tourKey is the settings row the first-run tour is remembered in.
@@ -248,6 +254,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 
 	out := settingsResponse{
 		TourDone:  tour == "1",
+		Fleet:     s.fleetSettingsInfo(),
 		PasteDir:  pdir,
 		PasteThen: pthen,
 

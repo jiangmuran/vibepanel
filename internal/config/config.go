@@ -119,6 +119,12 @@ type Config struct {
 	// internet-facing deployment, not a requirement for a local one.
 	AllowFrom []string
 
+	// FleetGrants is the grants file `vibepanel host apply` writes for an
+	// instance: what it was given, and the environment its sessions start
+	// with. Empty, or a file that is not there, is a panel that is not part of
+	// a fleet -- almost every panel. Set by vibepanel@.service, never by hand.
+	FleetGrants string
+
 	// UnknownEnv lists VIBEPANEL_* variables that nothing here reads. Not an
 	// error — a future version may add names this build does not know — but
 	// worth saying out loud, because the failure mode is a setting that
@@ -212,6 +218,7 @@ func (c *Config) envOverlay() {
 	str(&c.TmuxSocket, "VIBEPANEL_TMUX_SOCKET")
 	str(&c.StaticDir, "VIBEPANEL_STATIC_DIR")
 	str(&c.Isolation, "VIBEPANEL_ISOLATION")
+	str(&c.FleetGrants, "VIBEPANEL_FLEET_GRANTS")
 	seen["VIBEPANEL_SESSIONS_PREPARED"] = true
 	c.SessionsPrepared = os.Getenv("VIBEPANEL_SESSIONS_PREPARED") == "1"
 

@@ -30813,3 +30813,103 @@ back as `?revokeLinks=`, and `DeleteSharePage` checks inside its transaction
 that they are exactly the links drawing the page, so one an agent minted while
 the dialog was open refuses the whole delete rather than being revoked unseen.
 A card's errors are now said on the card.
+
+## 2026-12-09 — Several panels on one machine, and on many
+
+Asked for: a SaaS-shaped way to run the panel — batch deployment, unattended
+installs, several instances on one device each in its own environment, managed
+in bulk — with AI accounts, the network, the filesystem and individual files
+each shareable or isolated. Built as `vibepanel host` (one machine) and
+`vibepanel fleet` (many, over SSH); `docs/fleet.md` is the design and the
+operator's guide, `docs/fleet-vm.md` the guide for KVM, Proxmox and cloud-init,
+and `docs/design.md` has the decisions.
+
+The shape, briefly: an instance is a `vp-<name>` user running an ordinary panel
+under `vibepanel@<name>.service`; host.toml says what the machine has, a profile
+per instance says what it gets, with private as the default for every line;
+`apply` converges and a second apply does nothing. The panel's whole part is to
+read the grants file, put its environment at the bottom of every session's, and
+draw its sentences on *Settings → This panel*.
+
+What the first run of `make fleet-check` found, against real systemd 252:
+
+- **A file shared read-only was compared against the wrong ACL.** `rX` gives a
+  directory `r-x` and a file `r--`; the check wanted `r-x` for both, so every
+  apply re-applied the .gitconfig share and "a second apply changes nothing"
+  failed. The check that caught it is the idempotency one, which is why it runs
+  twice in the script.
+- **An instance not given a file could read it anyway**, because the operator
+  had made it 0644 and the home base is traversable. Apply now closes every
+  shared path to others; private was the default only on paper before that.
+- **The host daemon failed its first start**: systemd's `ReadWritePaths=` named
+  the usage directory, whose owner is the daemon's user, which was created two
+  steps after the directory step that needed it. The user is made first now.
+- **Git in a shared volume**: Debian 12's git 2.39 does not understand
+  `safe.directory = path/*`. The volume's top is trusted on every version; the
+  settings sentence for a volume now says what trusting a shared repository
+  means, because the refusal git gave was protecting something real.
+- **Refusals were invisible for half a minute** — written on a 30-second tick.
+  Ten now, and the check restarts the daemon before reading them.
+
+Mutation testing, unit level: sixteen guards removed one at a time (the account
+check, the token stripped before the provider, the resolved-address check, the
+name on the proxy credential, panel-written files refused, keys refused,
+unknown keys refused, the private lines kept off the instance's page, the
+host's layer at the bottom, the reject rule, among others); all sixteen failed
+a test. End to end: four guards that only the kernel can show (shared paths
+closed to others, the grants file's mode, the default ACL entries, the reject
+rules). The default-entry mutation **survived** the first time — the test wrote
+its file 0644, so the defaults were never needed. The test now writes under
+umask 077 and has a second writer create files in a directory the first made;
+the mutation fails two assertions.
+
+Also: `internal/netguard` now holds the "is this address public" list that
+share-page sources had alone, so the egress proxy and the sources cannot
+disagree about 100.64.0.0/10.
+
+Done in a worktree of its own: the main checkout had another session's
+uncommitted UI work in it, including a `Settings.tsx` that did not compile, and
+this change touches four of the same files.
+
+### The audit after it
+
+Four reviews ran on the finished work: security, apply's correctness, the
+documentation against the code, and somebody following the guide in a fresh
+container. Each found things the end-to-end check did not:
+
+- **Root's recursive `setfacl` could be raced onto `/etc`** by a writer of a
+  volume swapping a directory for a link mid-walk. `-P` does not help, because
+  setfacl works by path. Replaced with a walk by descriptor (`acl.go`); the
+  mutation that drops `O_NOFOLLOW` from it fails the test that plants links.
+- **A session's token was readable by every other instance** for the moment a
+  tmux client held it on its command line. `ProtectProc=invisible` on the unit;
+  `fleet-check` counts the processes bob's unit can see of alice's.
+- **Egress `none` still had two ways out**: Docker's resolver, like
+  systemd-resolved's, is on loopback, which was accepted for everybody; and a
+  connection opened before the change outlived it, because established
+  traffic was accepted ahead of the instance rules.
+- **The key proxy appended `..`** to an account's base URL.
+- Apply did not converge in four places: a revoked token was replaced by
+  another (so `rm` listed it forever), `read` then `seed` left a link the copy
+  could not replace, a restart lost to a crash was never made up (now a
+  marker file), and a volume removed from host.toml stayed shared (now
+  remembered in the state and taken back). `plan` on a fresh machine printed
+  errors for the volumes apply was about to make, and left out the restarts
+  and reloads apply would do.
+- `restart` and `upgrade` walked the state, which keeps removed instances, so
+  they started units with no environment. `upgrade` went on after a panel
+  failed to come back; it now stops and puts the old binary back.
+- A profile that no longer parsed stopped the host daemon at its next start,
+  taking every instance's AI and egress proxy with it.
+
+None of the apply engine had tests: everything was proved in the container,
+which is slow to run and cannot easily stage "the restart failed". An
+in-memory `System` now runs whole scenarios (`apply_test.go`); 24 new guards
+were each removed once and every removal failed a test.
+
+The person following the guide hit the first missing step on their first
+command: the example `[home]` names a file the guide never said to create, so
+`host add` failed halfway. The quick start says so now, the error names the
+fix, and a failed apply ends with the sentence that it can simply be run
+again.
+

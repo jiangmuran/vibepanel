@@ -12,7 +12,7 @@ A web console for running many coding-agent sessions at once.
 
 **English** · [简体中文](README.zh-CN.md)
 
-[Install](#install) · [Sessions](#sessions) · [Files](#files) · [Tokens](#tokens) · [Phone](#on-a-phone) · [Chat](#from-a-chat-app) · [How it fits together](#how-it-fits-together) · [CLI & API](#command-line-and-api)
+[Install](#install) · [Sessions](#sessions) · [Files](#files) · [Tokens](#tokens) · [Phone](#on-a-phone) · [Chat](#from-a-chat-app) · [Many machines](#many-panels-many-machines) · [How it fits together](#how-it-fits-together) · [CLI & API](#command-line-and-api)
 
 </div>
 
@@ -28,6 +28,7 @@ vibepanel keeps every session in tmux and shows all of them on one page, grouped
 - **Opens the project's files**: code, diffs, Markdown, PDF, PowerPoint, notebooks, SQLite, archives.
 - **Counts tokens** from the transcripts already on disk, with nothing sent anywhere.
 - **Works from a phone**, and from Telegram, Feishu or WeChat when there is no browser.
+- **Gives each person a panel of their own** on a shared machine or across a fleet of VMs, sharing only what you list.
 
 ## Install
 
@@ -119,6 +120,24 @@ An optional assistant mode lets you write what you want in plain words; a headle
 - **Share pages.** Ask an agent to build a page — a status board, a report, a prototype — and publish it behind a link. It runs in a sandboxed frame that sees only what you chose to show it, and the link reaches nothing else in the panel. See [docs/share-pages.md](docs/share-pages.md).
 - **Plugins** add themes, panes, routes and background processes, each with permissions you approve on an install screen that names every one. See [docs/plugins.md](docs/plugins.md).
 
+## Many panels, many machines
+
+One machine can run a panel per person. Each is a Unix user of its own, with its own sessions, logins and agent configuration. What they share is a list you write, one line per resource, and private is the default for every line:
+
+- **AI accounts.** The machine holds the API key; instances use it through a proxy and never see it. Use is counted per instance, and cutting one off is one line.
+- **Files.** A repository checkout, a dataset, a skills directory, a `.gitconfig`: read-only, writable, or copied once.
+- **The network.** The whole internet, nothing, a list of names, or a different exit.
+- **Room.** A memory and CPU cap on each instance's sessions.
+
+```sh
+sudo vibepanel host init --domain panel.example.com
+sudo vibepanel host add alice --preset team --login alice --memory 8G
+sudo vibepanel host add guest --login guest --egress none
+sudo vibepanel host list
+```
+
+Across many machines (KVM guests, a Proxmox cluster, a cloud account), `vibepanel fleet` runs the same commands over SSH from a directory you keep in git. `fleet status` counts, per instance on every machine, the sessions waiting for somebody, `fleet push` declares instances, and `fleet upgrade` rolls a release one machine at a time while every agent keeps running. A machine can come up with its instances from cloud-init, with nobody at the keyboard. See [docs/fleet.md](docs/fleet.md) and [docs/fleet-vm.md](docs/fleet-vm.md).
+
 ## How it fits together
 
 <picture>
@@ -166,6 +185,7 @@ Every flag has a `VIBEPANEL_*` environment variable, and a misspelled one is rep
 | [docs/file-preview.md](docs/file-preview.md) | What the file viewer opens, and its limits |
 | [docs/cli.md](docs/cli.md) · [docs/api.md](docs/api.md) | The command line and the HTTP API |
 | [docs/plugins.md](docs/plugins.md) | Plugins and what each permission allows |
+| [docs/fleet.md](docs/fleet.md) · [docs/fleet-vm.md](docs/fleet-vm.md) | Several panels on one machine, and on many: VMs, KVM, Proxmox, cloud-init |
 | [docs/design.md](docs/design.md) · [docs/runbook.md](docs/runbook.md) | Why it is built this way, and what to do when it misbehaves |
 | [docs/build-log.md](docs/build-log.md) | What was built, in order, and what went wrong |
 
