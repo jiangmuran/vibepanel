@@ -195,13 +195,22 @@ export function DataForm({ pageId, ns }: { pageId: string; ns: SharePageDataName
         const spec = data.schema[key]
         const value = key in values ? values[key] : blank(spec)
         const id = `data-${ns}-${key}`
+        const labelId = `${id}-label`
+        const nonLabelable =
+          spec.type === 'counter' || spec.type === 'object' || spec.type === 'list' || spec.type === 'log'
         const at = data.updatedAt[key] ?? 0
         return (
           <div key={key} data-testid="data-field" data-key={key} className="min-w-0 border-t border-hairline pt-2 first:border-t-0 first:pt-0">
             <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-vp-sm">
-              <label htmlFor={id} className="text-ink-2">
-                {safeText(pageLabel(spec.label || key))}
-              </label>
+              {nonLabelable ? (
+                <span id={labelId} className="text-ink-2">
+                  {safeText(pageLabel(spec.label || key))}
+                </span>
+              ) : (
+                <label htmlFor={id} className="text-ink-2">
+                  {safeText(pageLabel(spec.label || key))}
+                </label>
+              )}
               <code className="font-mono text-vp-xs text-ink-3">{safeText(key)}</code>
               {spec.visibility === 'admin' && (
                 <span className="text-vp-xs text-ink-3" data-testid="data-admin-only">
@@ -231,6 +240,7 @@ export function DataForm({ pageId, ns }: { pageId: string; ns: SharePageDataName
             </div>
             <Editor
               id={id}
+              labelId={labelId}
               spec={spec}
               value={value}
               onChange={(next) => change(key, next)}
@@ -245,12 +255,14 @@ export function DataForm({ pageId, ns }: { pageId: string; ns: SharePageDataName
 
 function Editor({
   id,
+  labelId,
   spec,
   value,
   onChange,
   onIncrement,
 }: {
   id: string
+  labelId: string
   spec: SharePageDataSpec
   value: unknown
   onChange: (next: unknown) => void
@@ -259,7 +271,7 @@ function Editor({
   switch (spec.type) {
     case 'counter':
       return (
-        <div className="flex items-center gap-2">
+        <div role="group" aria-labelledby={labelId} className="flex items-center gap-2">
           <span id={id} className="tabular text-vp-lg text-ink" data-testid="data-counter">
             {Number(value) || 0}
           </span>
@@ -284,13 +296,13 @@ function Editor({
         </div>
       )
     case 'log':
-      return <LogView id={id} spec={spec} value={value} />
+      return <LogView id={id} labelId={labelId} spec={spec} value={value} />
     case 'json':
       return <JsonEditor id={id} value={value} onChange={onChange} />
     case 'list':
-      return <ListEditor id={id} spec={spec} value={value} onChange={onChange} />
+      return <ListEditor id={id} labelId={labelId} spec={spec} value={value} onChange={onChange} />
     case 'object':
-      return <ObjectEditor id={id} spec={spec} value={value} onChange={onChange} />
+      return <ObjectEditor id={id} labelId={labelId} spec={spec} value={value} onChange={onChange} />
     default:
       return <Scalar id={id} spec={spec} value={value} onChange={onChange} />
   }
@@ -299,11 +311,13 @@ function Editor({
 /** text, number, bool, enum, color: the types ParamsForm already draws. */
 function Scalar({
   id,
+  ariaLabel,
   spec,
   value,
   onChange,
 }: {
   id: string
+  ariaLabel?: string
   spec: SharePageDataSpec
   value: unknown
   onChange: (next: unknown) => void
@@ -314,6 +328,7 @@ function Scalar({
       return max > 120 ? (
         <textarea
           id={id}
+          aria-label={ariaLabel}
           value={String(value ?? '')}
           maxLength={max}
           rows={Math.min(6, Math.ceil(max / 120))}
@@ -321,13 +336,14 @@ function Scalar({
           className={`${INPUT} resize-y`}
         />
       ) : (
-        <input id={id} value={String(value ?? '')} maxLength={max} onChange={(e) => onChange(e.target.value)} className={INPUT} />
+        <input id={id} aria-label={ariaLabel} value={String(value ?? '')} maxLength={max} onChange={(e) => onChange(e.target.value)} className={INPUT} />
       )
     }
     case 'number':
       return (
         <input
           id={id}
+          aria-label={ariaLabel}
           type="number"
           min={spec.min}
           max={spec.max}
@@ -342,11 +358,11 @@ function Scalar({
       )
     case 'bool':
       return (
-        <input id={id} type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} className="h-4 w-4" />
+        <input id={id} aria-label={ariaLabel} type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} className="h-4 w-4" />
       )
     case 'enum':
       return (
-        <select id={id} value={String(value ?? '')} onChange={(e) => onChange(e.target.value)} className={INPUT}>
+        <select id={id} aria-label={ariaLabel} value={String(value ?? '')} onChange={(e) => onChange(e.target.value)} className={INPUT}>
           {(spec.values ?? []).map((v) => (
             <option key={v} value={v}>
               {safeText(v)}
@@ -359,6 +375,7 @@ function Scalar({
         <div className="flex items-center gap-2">
           <input
             id={id}
+            aria-label={ariaLabel}
             type="color"
             value={String(value ?? '#000000')}
             onChange={(e) => onChange(e.target.value)}
@@ -368,24 +385,26 @@ function Scalar({
         </div>
       )
     default:
-      return <JsonEditor id={id} value={value} onChange={onChange} />
+      return <JsonEditor id={id} ariaLabel={ariaLabel} value={value} onChange={onChange} />
   }
 }
 
 function ObjectEditor({
   id,
+  labelId,
   spec,
   value,
   onChange,
 }: {
   id: string
+  labelId?: string
   spec: SharePageDataSpec
   value: unknown
   onChange: (next: unknown) => void
 }) {
   const obj = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
   return (
-    <div id={id} className="grid grid-cols-1 gap-2 @md:grid-cols-2">
+    <div id={id} role="group" aria-labelledby={labelId} className="grid grid-cols-1 gap-2 @md:grid-cols-2">
       {Object.entries(spec.fields ?? {}).map(([k, f]) => (
         <div key={k} className="min-w-0">
           <label htmlFor={`${id}-${k}`} className="mb-0.5 block text-vp-xs text-ink-3">
@@ -405,11 +424,13 @@ function ObjectEditor({
 
 function ListEditor({
   id,
+  labelId,
   spec,
   value,
   onChange,
 }: {
   id: string
+  labelId: string
   spec: SharePageDataSpec
   value: unknown
   onChange: (next: unknown) => void
@@ -425,7 +446,7 @@ function ListEditor({
     onChange(next)
   }
   return (
-    <div id={id} data-testid="data-list" className="flex flex-col gap-1.5">
+    <div id={id} role="group" aria-labelledby={labelId} data-testid="data-list" className="flex flex-col gap-1.5">
       {items.map((v, i) => (
         <div key={i} className="flex items-start gap-1">
           <div className="min-w-0 flex-1">
@@ -439,6 +460,7 @@ function ListEditor({
             ) : (
               <Scalar
                 id={`${id}-${i}`}
+                ariaLabel={t('data.listItem', { n: i + 1 })}
                 spec={item}
                 value={v}
                 onChange={(next) => onChange(items.map((x, j) => (j === i ? next : x)))}
@@ -496,13 +518,24 @@ function ListEditor({
 }
 
 /** JSON as text, saved only while it parses. */
-function JsonEditor({ id, value, onChange }: { id: string; value: unknown; onChange: (next: unknown) => void }) {
+function JsonEditor({
+  id,
+  ariaLabel,
+  value,
+  onChange,
+}: {
+  id: string
+  ariaLabel?: string
+  value: unknown
+  onChange: (next: unknown) => void
+}) {
   const [text, setText] = useState(() => JSON.stringify(value ?? null, null, 2))
   const [bad, setBad] = useState(false)
   return (
     <div>
       <textarea
         id={id}
+        aria-label={ariaLabel}
         data-testid="data-json"
         value={text}
         rows={6}
@@ -529,12 +562,22 @@ function JsonEditor({ id, value, onChange }: { id: string; value: unknown; onCha
 }
 
 /** A log is append-only: the newest entries, read-only, and a reset beside them. */
-function LogView({ id, spec, value }: { id: string; spec: SharePageDataSpec; value: unknown }) {
+function LogView({
+  id,
+  labelId,
+  spec,
+  value,
+}: {
+  id: string
+  labelId: string
+  spec: SharePageDataSpec
+  value: unknown
+}) {
   const entries = Array.isArray(value) ? (value as unknown[]) : []
   const shown = entries.slice(-LOG_SHOWN).reverse()
   const fields = spec.item?.type === 'object' ? Object.keys(spec.item.fields ?? {}) : []
   return (
-    <div id={id} data-testid="data-log" className="text-vp-sm">
+    <div id={id} role="group" aria-labelledby={labelId} data-testid="data-log" className="text-vp-sm">
       <p className="mb-1 text-vp-xs text-ink-3">{t('data.logCount', { n: entries.length, max: spec.max ?? 1000 })}</p>
       {shown.length === 0 ? (
         <p className="text-ink-3">{t('data.logEmpty')}</p>

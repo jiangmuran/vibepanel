@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api } from '../../protocol/api'
 import { t } from '../../i18n'
+import { askConfirm } from '../ask'
 import { waitForItToComeBack as waitForItToComeBack_ } from './comeback'
 import { Section } from './parts'
 
@@ -58,7 +59,16 @@ export function RestartPanel() {
           type="button"
           data-testid="panel-restart"
           disabled={state === 'going' || state === 'back'}
-          onClick={go}
+          onClick={() => {
+            void askConfirm({
+              title: t('rst.askTitle'),
+              body: t('rst.askBody'),
+              confirm: t('rst.go'),
+              cancel: t('ask.cancel'),
+            }).then((yes) => {
+              if (yes) go()
+            })
+          }}
           className="vp-press rounded-vp border border-hairline px-3 py-1.5 text-vp-base text-ink-2 transition-colors duration-200 ease-vp hover:bg-surface-2 hover:text-ink disabled:opacity-50"
         >
           {state === 'going' ? t('rst.going') : state === 'back' ? t('rst.back') : t('rst.go')}

@@ -8,7 +8,7 @@ import { showToast } from '../toasts'
 import { Card, Section } from './Chat'
 import { chatError } from './errors'
 import { INPUT, Primary, Secondary, useServerCopy } from './form'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 const FIELDS = ['approve', 'deny', 'interrupt', 'submit'] as const
 
@@ -28,8 +28,20 @@ function split(s: string): string[] {
  * Escape are what that shape answers to, but nobody measured them. A person
  * who finds their agent needs "y" fixes it here rather than in a release.
  */
-export function Keys({ data, onChange }: { data: ChatSettings; onChange: () => void }) {
+export function Keys({
+  data,
+  onChange,
+  onDirtyChange,
+}: {
+  data: ChatSettings
+  onChange: () => void
+  onDirtyChange?: (dirty: boolean) => void
+}) {
   const [dirty, setDirty] = useState(false)
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+    return () => onDirtyChange?.(false)
+  }, [dirty, onDirtyChange])
   const [tools, setTools] = useServerCopy<Record<string, ChatToolProfile>>(data.tools, dirty)
   const [busy, setBusy] = useState(false)
 
@@ -102,6 +114,7 @@ export function Keys({ data, onChange }: { data: ChatSettings; onChange: () => v
                       <input
                         className={`${INPUT} min-w-20 font-mono`}
                         value={join(tools[name][f])}
+                        aria-label={`${name} ${labels[f]}`}
                         onChange={(e) => set(name, f, e.target.value)}
                         data-testid={`chat-key-${name}-${f}`}
                       />

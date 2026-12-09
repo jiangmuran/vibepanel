@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { PointerEvent as ReactPointerEvent } from 'react'
 
+import { createDragController, type DragOptions } from '../hooks/useSidebarDrag'
 import {
   edgeSpeed,
+  LIFT,
   landingIndex,
   moveTo,
   planProjects,
@@ -249,5 +252,186 @@ describe('planSessionInto', () => {
   it('a group that is not there, or a session that is not, plans nothing', () => {
     expect(planSessionInto(groups, 's1', 'charlie', 0)).toBeNull()
     expect(planSessionInto(groups, 'nope', 'bravo', 0)).toBeNull()
+  })
+})
+
+describe('createDragController global listener cleanup', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  function setupDom() {
+    vi.useFakeTimers()
+    const winListeners = new Map<string, Set<(e: unknown) => void>>()
+    const attrs = new Map<string, string>()
+    const docEl = {
+      setAttribute: (k: string, v: string) => attrs.set(k, v),
+      removeAttribute: (k: string) => attrs.delete(k),
+      hasAttribute: (k: string) => attrs.has(k),
+    }
+    const mkEl = (top: number, height: number): HTMLElement => {
+      const elAttrs = new Map<string, string>()
+      const el = {
+        offsetTop: top,
+        offsetLeft: 0,
+        offsetHeight: height,
+        offsetWidth: 200,
+        offsetParent: null as HTMLElement | null,
+        style: { translate: '', transition: '', height: '', width: '' },
+        dataset: {} as Record<string, string>,
+        firstElementChild: null,
+        setAttribute: (k: string, v: string) => elAttrs.set(k, v),
+        removeAttribute: (k: string) => elAttrs.delete(k),
+        hasAttribute: (k: string) => elAttrs.has(k),
+        getAttribute: (k: string) => elAttrs.get(k) ?? null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        closest: () => null,
+        contains: (n: unknown) => n === el,
+        getBoundingClientRect: () => ({ top: 0, bottom: 400, left: 0, right: 200, width: 200, height: 400 }),
+      } as unknown as HTMLElement
+      return el
+    }
+    const nav = mkEl(0, 400)
+    ;(nav as unknown as { scrollTop: number }).scrollTop = 0
+    const unitA = mkEl(0, 40)
+    ;(unitA as unknown as { offsetParent: HTMLElement }).offsetParent = nav
+    const unitB = mkEl(50, 40)
+    ;(unitB as unknown as { offsetParent: HTMLElement }).offsetParent = nav
+    ;(nav as unknown as { contains: (n: unknown) => boolean }).contains = (n: unknown) =>
+      n === nav || n === unitA || n === unitB
+    ;(nav as unknown as { querySelector: (s: string) => HTMLElement | null }).querySelector = (s: string) => {
+      if (s.includes('"a"')) return unitA
+      if (s.includes('"b"')) return unitB
+      return null
+    }
+
+    vi.stubGlobal('document', { documentElement: docEl })
+    vi.stubGlobal('navigator', {})
+    vi.stubGlobal('requestAnimationFrame', (fn: () => void) => setTimeout(fn, 16) as unknown as number)
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id))
+    vi.stubGlobal('window', {
+      setTimeout,
+      clearTimeout,
+      addEventListener: (type: string, fn: (e: unknown) => void) => {
+        let set = winListeners.get(type)
+        if (!set) {
+          set = new Set()
+          winListeners.set(type, set)
+        }
+        set.add(fn)
+      },
+      removeEventListener: (type: string, fn: (e: unknown) => void) => {
+        winListeners.get(type)?.delete(fn)
+      },
+    })
+
+    const ctl = createDragController({
+      setLifted: () => {},
+      setOver: () => {},
+      setLanded: () => {},
+      setSaid: () => {},
+    })
+    const opts: DragOptions = {
+      nav: { current: nav },
+      pill: { current: null },
+      slot: { current: mkEl(0, 0) },
+      zone: { current: mkEl(0, 0) },
+      model: {
+        projects: ['a', 'b'],
+        landing: () => 0,
+        name: (_k, id) => id,
+      },
+      words: {
+        lifted: (n) => n,
+        at: (n) => n,
+        into: (n) => n,
+        dropped: (n) => n,
+        cancelled: (n) => n,
+      },
+      capture: () => {},
+      onProjects: () => {},
+      onMove: () => {},
+      onHeld: () => {},
+    }
+    ctl.use(opts)
+
+    const dispatch = (type: string, ev: Record<string, unknown> = {}) => {
+      let prevented = false
+      const event = {
+        ...ev,
+        preventDefault: () => {
+          prevented = true
+        },
+        stopPropagation: () => {},
+      }
+      for (const fn of [...(winListeners.get(type) ?? [])]) fn(event)
+      return prevented
+    }
+
+    return { ctl, docEl, winListeners, dispatch }
+  }
+
+  function ptrEvent(pointerType: 'mouse' | 'touch', x: number, y: number): ReactPointerEvent {
+    return {
+      isPrimary: true,
+      pointerId: 1,
+      pointerType,
+      button: 0,
+      clientX: x,
+      clientY: y,
+      target: { closest: () => null } as unknown as Element,
+      stopPropagation: () => {},
+    } as unknown as ReactPointerEvent
+  }
+
+  it('never leaves mousedown or click locked out after Alt+Tab (window blur) or Escape mid-drag', () => {
+    const { ctl, docEl, dispatch } = setupDom()
+    ctl.pointerDown('project', 'a', '', false, ptrEvent('mouse', 20, 20))
+    // Move past mouseSlop so the project lifts.
+    dispatch('pointermove', { pointerId: 1, clientX: 20, clientY: 50 })
+    expect(docEl.hasAttribute('data-vp-dragging')).toBe(true)
+
+    // Alt+Tab fires blur with no pointerup ever reaching the window.
+    dispatch('blur')
+    expect(docEl.hasAttribute('data-vp-dragging')).toBe(false)
+    expect(dispatch('mousedown')).toBe(false)
+    expect(dispatch('click')).toBe(false)
+  })
+
+  it('does not block mousedown or a fast second click within 400ms after a mouse drop', () => {
+    const { ctl, dispatch } = setupDom()
+    ctl.pointerDown('project', 'a', '', false, ptrEvent('mouse', 20, 20))
+    dispatch('pointermove', { pointerId: 1, clientX: 20, clientY: 80 })
+    dispatch('pointerup', { pointerId: 1, clientX: 20, clientY: 80 })
+    dispatch('mouseup')
+    // Synchronous synthesis click from the drop itself is swallowed.
+    expect(dispatch('click')).toBe(true)
+    // Mousedown focus is never prevented on mouse drops, and a fast second click 50ms later goes through.
+    expect(dispatch('mousedown')).toBe(false)
+    vi.advanceTimersByTime(50)
+    expect(dispatch('click')).toBe(false)
+  })
+
+  it('guards touch drops for 400ms and cleans up timers and attributes on cancel/dispose', () => {
+    const { ctl, docEl, winListeners, dispatch } = setupDom()
+    ctl.pointerDown('project', 'a', '', false, ptrEvent('touch', 20, 20))
+    vi.advanceTimersByTime(LIFT.holdMs)
+    expect(docEl.hasAttribute('data-vp-dragging')).toBe(true)
+
+    // Touch drop attaches the 400ms synthetic tap guard.
+    dispatch('pointerup', { pointerId: 1, clientX: 20, clientY: 20 })
+    expect(dispatch('mousedown')).toBe(true)
+    expect(dispatch('click')).toBe(true)
+
+    // Disposing during another touch hold clears the hold timer, drop guard, and dragging attribute.
+    ctl.pointerDown('project', 'a', '', true, ptrEvent('touch', 20, 20))
+    expect(docEl.hasAttribute('data-vp-dragging')).toBe(true)
+    ctl.dispose()
+    expect(docEl.hasAttribute('data-vp-dragging')).toBe(false)
+    expect(winListeners.get('mousedown')?.size ?? 0).toBe(0)
+    expect(winListeners.get('click')?.size ?? 0).toBe(0)
+    expect(dispatch('mousedown')).toBe(false)
   })
 })

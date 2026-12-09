@@ -156,6 +156,11 @@ func jsDataObject(vm *goja.Runtime, specs map[string]*pages.DataSpec, working ma
 			entries, _ := working[op.Key].([]any)
 			working[op.Key] = append(append([]any{}, entries...), pages.NewLogEntry(op.Item, time.Now().Unix()))
 		case "reset":
+			if guardSet != nil {
+				if msg := guardSet(op.Key); msg != "" {
+					throw(msg)
+				}
+			}
 			working[op.Key] = spec.Zero()
 		}
 		*ops = append(*ops, op)

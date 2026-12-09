@@ -48,11 +48,20 @@ self.addEventListener('notificationclick', (event) => {
   const sessionId = event.notification.data?.sessionId
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-      for (const client of list) {
-        if ('focus' in client) {
-          if (sessionId) client.postMessage({ t: 'focus-session', sessionId })
-          return client.focus()
+      const focusable = list.filter((client) => 'focus' in client)
+      const root = focusable.find((client) => {
+        try {
+          return new URL(client.url).pathname === '/'
+        } catch {
+          return false
         }
+      })
+      if (root) {
+        if (sessionId) root.postMessage({ t: 'focus-session', sessionId })
+        return root.focus()
+      }
+      if (!sessionId && focusable.length > 0) {
+        return focusable[0].focus()
       }
       return self.clients.openWindow(sessionId ? `/?session=${encodeURIComponent(sessionId)}` : '/')
     }),

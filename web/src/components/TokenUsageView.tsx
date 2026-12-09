@@ -462,9 +462,9 @@ function Stat({
  * colours are not carrying it (red line 4).
  */
 const MIX: { key: keyof Omit<UsageTotals, 'requests'>; label: Key; tone: string }[] = [
-  { key: 'cacheRead', label: 'spend.cacheRead', tone: 'var(--vp-state-dead)' },
-  { key: 'cacheWrite', label: 'spend.cacheWrite', tone: 'var(--vp-hairline-strong)' },
-  { key: 'input', label: 'spend.input', tone: 'var(--vp-ink-3)' },
+  { key: 'cacheRead', label: 'spend.cacheRead', tone: 'var(--mon-cache)' },
+  { key: 'cacheWrite', label: 'spend.cacheWrite', tone: 'var(--vp-state-dead)' },
+  { key: 'input', label: 'spend.input', tone: 'var(--vp-ink-2)' },
   // The accent, not Claude's orange: in a dialog where orange means Claude,
   // an orange output slice read as Claude's output.
   { key: 'output', label: 'spend.output', tone: 'var(--vp-accent)' },
@@ -613,11 +613,15 @@ function Trend({
               return (
                 <div
                   key={pt.day}
+                  tabIndex={0}
                   role="img"
                   aria-label={`${pt.day} ${exact(pt.value)}. ${breakdown}`}
                   title={`${pt.day} · ${exact(pt.value)}\n${breakdown}`}
                   onMouseEnter={() => setHover(i)}
-                  className="relative flex h-full min-w-0 flex-1 items-end"
+                  onFocus={() => setHover(i)}
+                  onBlur={() => setHover((cur) => (cur === i ? null : cur))}
+                  onPointerDown={() => setHover(i)}
+                  className="relative flex h-full min-w-0 flex-1 items-end rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
                 >
                   <span
                     className="flex w-full flex-col-reverse transition-opacity duration-150"
@@ -929,11 +933,22 @@ function cellLabel(day: string, total: number | null): string {
  */
 function shade(total: number | null, level: number): React.CSSProperties {
   if (total === null) {
-    return { background: 'transparent', border: '1px dashed var(--vp-hairline)' }
+    const border = ['1px', 'dashed', 'var(--vp-state-dead)'].join(' ')
+    return { background: 'transparent', border }
   }
-  if (level === 0) return { background: 'var(--vp-surface-2)' }
-  // The accent, for the reason the mix gives: orange is Claude's here.
-  return { background: 'var(--vp-accent)', opacity: 0.25 + level * 0.1875 }
+  if (level === 0) {
+    const boxShadow = ['inset', '0', '0', '0', '1px', 'var(--vp-state-dead)'].join(' ')
+    return { background: 'var(--vp-surface-2)', boxShadow }
+  }
+  // Opaque color-mix plus an accent border rather than element opacity, so
+  // every cell clears >=3:1 against the card surface and keeps a crisp focus
+  // outline.
+  const mixPct = 22 + level * 19
+  const boxShadow = ['inset', '0', '0', '0', '1px', 'var(--vp-accent)'].join(' ')
+  return {
+    background: `color-mix(in srgb, var(--vp-accent) ${mixPct}%, var(--vp-surface))`,
+    boxShadow,
+  }
 }
 
 /** The last directory of a path: the part that tells two rows apart. */

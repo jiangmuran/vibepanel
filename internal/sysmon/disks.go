@@ -225,14 +225,23 @@ func parseDiskstats(r io.Reader) map[string][2]uint64 {
 	return out
 }
 
-// readPackages says which physical CPU package each core is on, by the index
-// /proc/stat lists the cores in. Nil when there is one package or the
-// topology cannot be read: a single-socket machine has nothing to group.
-func readPackages(n int) []int {
-	out := make([]int, n)
+// readPackages says which physical CPU package each core is on, for the exact
+// kernel CPU IDs /proc/stat listed. Nil when there is one package or the
+// topology cannot be read: a single-socket machine has nothing to group, and
+// offline middle cores or CPUAffinity must neither fail the lookup nor shift
+// later cores onto the wrong socket.
+func readPackages(cpuIDs []int) []int {
+	return readPackagesFrom("/sys/devices/system/cpu", cpuIDs)
+}
+
+func readPackagesFrom(sysCPU string, cpuIDs []int) []int {
+	if len(cpuIDs) == 0 {
+		return nil
+	}
+	out := make([]int, len(cpuIDs))
 	seen := map[int]bool{}
-	for i := 0; i < n; i++ {
-		b, err := os.ReadFile(fmt.Sprintf("/sys/devices/system/cpu/cpu%d/topology/physical_package_id", i))
+	for i, id := range cpuIDs {
+		b, err := os.ReadFile(filepath.Join(sysCPU, fmt.Sprintf("cpu%d/topology/physical_package_id", id)))
 		if err != nil {
 			return nil
 		}

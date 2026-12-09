@@ -368,7 +368,10 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
     () => panelState(RIGHT_KEY, RIGHT_OPEN_KEY, RIGHT_DEFAULT_WIDTH).open,
   )
   const rightWidth = rightOpen ? rightSize : 0
-  const [selection, setSelection] = useState('')
+  const [selectionBySession, setSelectionBySession] = useState<{ sessionId: string; text: string }>({
+    sessionId: '',
+    text: '',
+  })
 
   // How the side panel is divided, and which screen that arrangement belongs
   // to. Both live in localStorage and neither is ever sent anywhere: a layout
@@ -378,7 +381,7 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
     layoutStorageKey(window.innerWidth, window.innerHeight, narrow),
   )
   const [storedLayout, setPaneLayoutState] = useState<PaneLayout>(() =>
-    seedLayout(layoutStorageKey(window.innerWidth, window.innerHeight)),
+    seedLayout(layoutStorageKey(window.innerWidth, window.innerHeight, narrow)),
   )
   // The panes plugins add (docs/plugins.md §5). The layout is re-read
   // against the installed set whenever it changes, so a plugin installed in
@@ -1540,17 +1543,21 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
         return
       }
       void (async () => {
-        const rows = req.session ? state.sessions : state.projects
-        for (const row of rows) {
-          const h = await api.pluginHandles(req.plugin, req.session ? row.id : undefined, req.session ? undefined : row.id)
-          if ((req.session && h.session === req.session) || (req.project && h.project === req.project)) {
-            if (req.session) selectSession(row.id)
-            else {
-              const first = state.sessions.find((x) => x.projectId === row.id && !x.scratch)
-              if (first) selectSession(first.id)
+        try {
+          const rows = req.session ? state.sessions.filter((x) => !x.scratch) : state.projects
+          for (const row of rows) {
+            const h = await api.pluginHandles(req.plugin, req.session ? row.id : undefined, req.session ? undefined : row.id)
+            if ((req.session && h.session === req.session) || (req.project && h.project === req.project)) {
+              if (req.session) selectSession(row.id)
+              else {
+                const first = state.sessions.find((x) => x.projectId === row.id && !x.scratch)
+                if (first) selectSession(first.id)
+              }
+              return
             }
-            return
           }
+        } catch {
+          /* transient API failure while resolving plugin handle */
         }
       })()
     })
@@ -1568,9 +1575,31 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
     if (!id) return
     sessionHandedOver.current = null
     history.replaceState(null, '', PANEL_PATH)
-    if (state.sessions.some((s) => s.id === id)) setSelected(id)
+    if (state.sessions.some((s) => s.id === id && !s.scratch)) setSelected(id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, snapshots])
+
+  // A notification click from the service worker (sw.js) asks an already-open
+  // console tab to switch straight to the session that raised it.
+  useEffect(() => {
+    const sw = navigator.serviceWorker
+    if (!sw) return
+    const onMessage = (e: MessageEvent) => {
+      const data = e.data as { t?: unknown; sessionId?: unknown } | null
+      if (data?.t !== 'focus-session' || typeof data.sessionId !== 'string' || !data.sessionId) return
+      const id = data.sessionId
+      wantSelected.current = id
+      if (state.sessions.some((s) => s.id === id && !s.scratch)) {
+        selectSession(id)
+        focusTerminal(id)
+      }
+    }
+    sw.addEventListener('message', onMessage)
+    return () => sw.removeEventListener('message', onMessage)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.sessions])
+
+  const selection = current && selectionBySession.sessionId === current.id ? selectionBySession.text : ''
 
   const showOverlay = narrow && drawerOpen
   const showSidebar = narrow ? drawerOpen : true
@@ -1691,6 +1720,11 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
                   ? t('app.projectsWaiting', { n: String(waiting) })
                   : t('app.projects')
               }
+              aria-label={
+                waiting > 0
+                  ? t('app.projectsWaiting', { n: String(waiting) })
+                  : t('app.projects')
+              }
               data-testid="menu-button"
               className="vp-control relative"
             >
@@ -1799,6 +1833,7 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
               }
               aria-pressed={sheetLayout ? sheetShown !== null : rightWidth > 0}
               title={(sheetLayout ? sheetShown === null : rightWidth === 0) ? t('app.showPanelShort') : t('app.hidePanel')}
+              aria-label={(sheetLayout ? sheetShown === null : rightWidth === 0) ? t('app.showPanelShort') : t('app.hidePanel')}
               className="vp-control"
             >
               <PanelRight size={15} />
@@ -1819,6 +1854,7 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
               data-testid="settings-open"
               onClick={() => setSettingsAt(SETTINGS_HOME)}
               title={t('app.settings')}
+              aria-label={t('app.settings')}
               className="vp-control"
             >
               <SettingsIcon size={15} />
@@ -1829,6 +1865,7 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
               data-testid="sign-out"
               onClick={onSignOut}
               title={t('app.signedInAs', { user: safeText(auth.username ?? '?') })}
+              aria-label={t('app.signedInAs', { user: safeText(auth.username ?? '?') })}
               className="vp-control"
             >
               <LogOut size={15} />
@@ -2088,7 +2125,9 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
                   // draw on the alternate screen and are still exactly where
                   // their cursor says. The predictor checks the cursor instead.
                   predictEcho={echoAgent(state.sessions.find((x) => x.id === id))}
-                  onSelectionChange={setSelection}
+                  onSelectionChange={(sel) => {
+                    if (id === current.id) setSelectionBySession({ sessionId: id, text: sel })
+                  }}
                   onOpenPath={(target, fallback) => void openTerminalPath(id, target, fallback)}
                   onClipboard={(text, ok) => setBlockedClip(ok ? '' : text)}
                   className="h-full w-full py-2 pr-1 pl-2"
@@ -2376,7 +2415,7 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
                 className="flex shrink-0 touch-none flex-col border-b border-hairline px-3 pt-2 pb-2"
               >
                 <span aria-hidden="true" className="mx-auto mb-2 h-1 w-9 rounded-full bg-hairline-strong" />
-                <div className="vp-segmented vp-segmented-fill">
+                <div role="tablist" className="vp-segmented vp-segmented-fill">
                   <button
                     type="button"
                     role="tab"
@@ -2436,7 +2475,7 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
               className="flex shrink-0 touch-none flex-col border-b border-hairline px-3 pt-2 pb-2"
             >
               <span aria-hidden="true" className="mx-auto mb-2 h-1 w-9 rounded-full bg-hairline-strong" />
-              <div className="vp-segmented vp-segmented-fill">
+              <div role="tablist" className="vp-segmented vp-segmented-fill">
                 <button
                   type="button"
                   role="tab"

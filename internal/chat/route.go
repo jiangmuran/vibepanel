@@ -177,6 +177,10 @@ type Change struct {
 type Decision struct {
 	// Send is false when the change is not worth telling anyone about.
 	Send bool `json:"send"`
+	// Silenced is true when a matching rule (or an explicitly empty default)
+	// named no destinations (To: []), distinguishing deliberate silence from a
+	// change that merely fell outside DefaultRoutes' state filter.
+	Silenced bool `json:"silenced"`
 	// To is the destinations, still to be intersected with the paired peers.
 	To         []string `json:"to"`
 	Screenshot string   `json:"screenshot"`
@@ -210,14 +214,14 @@ func (r Routes) Decide(c Change, now time.Time) Decision {
 		return rule.decision(c, now, rule.Name)
 	}
 	if !r.Default.Match.matches(c) {
-		return Decision{Rule: "default"}
+		return Decision{Silenced: len(r.Default.To) == 0, Rule: "default"}
 	}
 	return r.Default.decision(c, now, "default")
 }
 
 func (rule Rule) decision(c Change, now time.Time, name string) Decision {
 	d := Decision{
-		Send: len(rule.To) > 0, To: rule.To, Screenshot: rule.Screenshot,
+		Send: len(rule.To) > 0, Silenced: len(rule.To) == 0, To: rule.To, Screenshot: rule.Screenshot,
 		Coalesce: time.Duration(rule.CoalesceSeconds) * time.Second, Body: rule.Body, Rule: name,
 	}
 	if d.Screenshot == "" {

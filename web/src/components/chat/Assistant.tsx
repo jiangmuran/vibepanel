@@ -18,8 +18,20 @@ import { INPUT, Primary, SELECT, errText, useServerCopy } from './form'
  * is shown here is the spend, because a budget nobody can see is a budget
  * nobody trusts.
  */
-export function Assistant({ data, onChange }: { data: ChatSettings; onChange: () => void }) {
+export function Assistant({
+  data,
+  onChange,
+  onDirtyChange,
+}: {
+  data: ChatSettings
+  onChange: () => void
+  onDirtyChange?: (dirty: boolean) => void
+}) {
   const [dirty, setDirty] = useState(false)
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+    return () => onDirtyChange?.(false)
+  }, [dirty, onDirtyChange])
   const [cfg, setCfg] = useServerCopy<ChatAssistantConfig>(data.assistant, dirty)
   const [busy, setBusy] = useState(false)
   const [profiles, setProfiles] = useState<LaunchProfile[]>([])

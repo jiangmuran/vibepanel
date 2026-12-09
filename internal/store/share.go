@@ -443,14 +443,15 @@ func (d *DB) ShareLinkTokenEnc(ctx context.Context, id string) ([]byte, error) {
 
 // RotateShareLink gives a handed-out link a new token. The old address stops
 // resolving in the same statement that the new one starts to, and password_epoch
-// increments so any previously unlocked cookies or grants minted from the old
-// address stop working immediately too.
+// advances past the current unix timestamp so both per-link grants and
+// shared-password unlock cookies (whose LinkEpoch is their mint timestamp) stop
+// working immediately too.
 func (d *DB) RotateShareLink(ctx context.Context, id string, tokenHash, tokenEnc []byte, prefix string) error {
 	res, err := d.sql.ExecContext(ctx,
 		`UPDATE share_links
-		 SET token_hash = ?, token_enc = ?, prefix = ?, password_epoch = password_epoch + 1
+		 SET token_hash = ?, token_enc = ?, prefix = ?, password_epoch = MAX(password_epoch + 1, ?)
 		 WHERE id = ? AND purpose = ''`,
-		tokenHash, nonNilBytes(tokenEnc), prefix, id)
+		tokenHash, nonNilBytes(tokenEnc), prefix, now()+1, id)
 	if err != nil {
 		return fmt.Errorf("store: rotate share link: %w", err)
 	}

@@ -108,7 +108,7 @@ function renderExited(size: number, status: number) {
     // distinction is real: a clean exit was watched happening, this one was
     // noticed afterwards, and the session may have been killed from a shell
     // while doing something important.
-    const title = 'Gone — the tmux session no longer exists'
+    const title = t('session.goneDetail')
     return (
       <svg width={size} height={size} viewBox="0 0 10 10" role="img" aria-label={title}>
         <title>{title}</title>
@@ -126,7 +126,7 @@ function renderExited(size: number, status: number) {
       </svg>
     )
   }
-  const title = status === 0 ? 'Exited' : `Exited with status ${status}`
+  const title = status === 0 ? t('session.exitedTitle') : t('session.exitedStatus', { n: status })
   const colour = status === 0 ? 'var(--vp-state-dead)' : 'var(--vp-state-crashed)'
   if (status === 0) {
     return (
@@ -207,7 +207,7 @@ function renderGlyph(state: SessionState, size: number, title: string) {
 function unknownGlyph(state: never, size: number, title: string) {
   return (
     <svg width={size} height={size} viewBox="0 0 10 10" role="img" aria-label={title}>
-      <title>{`${title} (unknown state: ${String(state)})`}</title>
+      <title>{t('session.unknownState', { title, state: String(state) })}</title>
       <circle
         cx="5"
         cy="5"

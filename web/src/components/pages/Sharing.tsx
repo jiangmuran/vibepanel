@@ -99,7 +99,7 @@ export function Sharing({
   onOpenPage?: (page: SharePage, fresh: boolean) => void
 }) {
   const lang = useLang()
-  const [pages, setPages] = useState<SharePageRow[]>([])
+  const [pages, setPages] = useState<SharePageRow[] | null>(null)
   const [notice, setNotice] = useState('')
   const importInput = useRef<HTMLInputElement>(null)
   const [links, setLinks] = useState<ShareLink[]>([])
@@ -120,6 +120,7 @@ export function Sharing({
       setPages(p)
       setLinks(l)
       if (s) setSharing(s)
+      setError('')
       const read = await Promise.all(p.map((row) => api.page(row.id).catch(() => null)))
       setDetails(Object.fromEntries(read.filter((d) => d !== null).map((d) => [d.page.id, d])))
     } catch (e) {
@@ -223,6 +224,7 @@ export function Sharing({
             type="file"
             accept=".zip,application/zip"
             hidden
+            aria-label={t('page.import')}
             data-testid="page-import-file"
             onChange={(e) => {
               const file = e.target.files?.[0]
@@ -330,7 +332,7 @@ export function Sharing({
         />
       )}
 
-      {pages.length === 0 && !creating ? (
+      {pages === null ? null : pages.length === 0 && !creating ? (
         <Empty icon={PanelsTopLeft} testid="pages-empty">{t('page.none')}</Empty>
       ) : (
         // One card per page, with its links inside it. Cards rather than
@@ -559,6 +561,7 @@ function PagesRootLine({
               if (isEnter(e)) void save(value.trim())
             }}
             placeholder={t('page.rootPlaceholder')}
+            aria-label={t('page.root')}
             className={`${INPUT} min-w-0 flex-1 font-mono @md:max-w-xl`}
           />
           <button
@@ -804,6 +807,7 @@ function ShareOriginLine({
                 if (isEnter(e)) void save(value)
               }}
               placeholder={t('sharing.originPlaceholder')}
+              aria-label={t('sharing.origin')}
               className={`${INPUT} min-w-52 flex-1 font-mono @md:max-w-xl`}
             />
             <button
@@ -1182,6 +1186,7 @@ function SharePasswordLine({
                   if (isEnter(e) && pw.length >= 8) void save(pw)
                 }}
                 placeholder={t('sharing.passwordPlaceholder')}
+                aria-label={t('sharing.password')}
                 style={showInput || pw === '' ? undefined : ({ WebkitTextSecurity: 'disc' } as CSSProperties)}
                 className={`${INPUT} font-mono`}
               />

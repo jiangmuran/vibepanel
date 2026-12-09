@@ -734,3 +734,32 @@ func TestAWorkspaceOutsideTheRootsBecomesAProject(t *testing.T) {
 		t.Fatal("the button deleted a directory outside the roots")
 	}
 }
+
+// A regular project registered through a symlink pointing at or inside a
+// temporary workspace keeps its files when the temporary workspace is deleted.
+func TestDisposingEphemeralPreservesProjectRegisteredViaSymlink(t *testing.T) {
+	ts, srv := newTestServer(t)
+	srv.Cfg.EphemeralDir = t.TempDir()
+	ws := newWorkspace(t, ts)
+	sub := filepath.Join(ws.Path, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	keepFile := filepath.Join(sub, "precious.txt")
+	if err := os.WriteFile(keepFile, []byte("keep me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sym := filepath.Join(t.TempDir(), "via-symlink")
+	if err := os.Symlink(sub, sym); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.DB.CreateProject(context.Background(), "proj-sym", "linked", sym); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := doJSON(t, ts, http.MethodDelete, "/api/ephemeral/"+ws.ID, ""); code != http.StatusNoContent {
+		t.Fatalf("delete ephemeral = %d: %s", code, body)
+	}
+	if _, err := os.Stat(keepFile); err != nil {
+		t.Fatalf("disposing ephemeral removed a symlinked project's file: %v", err)
+	}
+}

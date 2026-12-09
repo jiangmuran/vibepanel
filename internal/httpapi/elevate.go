@@ -267,6 +267,23 @@ func (s *Server) applyElevated(w http.ResponseWriter, r *http.Request, password,
 		writeErr(w, http.StatusConflict, updateByHand(selfupdate.ErrNotWritable))
 		return
 	}
+	ctx := r.Context()
+	ip := s.clientIP(r)
+	who := ""
+	if u, ok, err := s.currentUser(r); ok && err == nil {
+		who = u.Username
+	}
+	if s.throttled(w, ip) {
+		return
+	}
+	if !s.updates.elevateMu.TryLock() {
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error":  "an elevated update is already in progress",
+			"reason": "busy",
+		})
+		return
+	}
+	defer s.updates.elevateMu.Unlock()
 
 	// `-k` always: the rules decide, never a timestamp left by something else.
 	// With a live timestamp `sudo -S` does not read stdin, and the line would
@@ -359,6 +376,14 @@ func (s *Server) applyElevated(w http.ResponseWriter, r *http.Request, password,
 			if runErr == nil {
 				reason = refusedOther
 			}
+			if reason == refusedWrongPassword && s.Auth != nil {
+				s.Auth.Throttle.Fail(ip, time.Now())
+			}
+			detail := reason
+			if askedFor != "" {
+				detail += " (" + askedFor + ")"
+			}
+			s.audit(ctx, "update.elevate_refused", who, ip, detail)
 			// 403, not 401. The panel session is fine; it is this machine's
 			// sudo that refused, and the frontend reads a 401 as "signed out".
 			writeJSON(w, http.StatusForbidden, map[string]string{
@@ -385,6 +410,7 @@ func (s *Server) applyElevated(w http.ResponseWriter, r *http.Request, password,
 		case <-deadline.C:
 			_ = cmd.Process.Kill()
 			<-done
+			s.audit(ctx, "update.elevate_refused", who, ip, "timeout")
 			writeJSON(w, http.StatusGatewayTimeout, map[string]string{
 				"error":  "sudo neither started the upgrade nor refused within a minute: " + sudoSays(said(), nil),
 				"reason": refusedOther,
@@ -406,9 +432,13 @@ func (s *Server) elevatedStarted(w http.ResponseWriter, r *http.Request, expecte
 	if u, ok, err := s.currentUser(r); ok && err == nil {
 		name = u.Username
 	}
+	ip := s.clientIP(r)
+	if s.Auth != nil {
+		s.Auth.Throttle.Succeed(ip)
+	}
 	// The event, never the password. The audit log is read on a settings page,
 	// printed into a journal and shipped to whatever collects journals.
-	s.audit(r.Context(), "update.elevated", name, s.clientIP(r), "")
+	s.audit(r.Context(), "update.elevated", name, ip, "")
 	job := &updateJob{
 		Stage: "restarting", Version: expected, StartedAt: time.Now().Unix(),
 		Total: -1, Elevated: true, Restarting: true,

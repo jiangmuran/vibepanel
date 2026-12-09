@@ -141,6 +141,9 @@ describe('viewerAction', () => {
     expect(viewerAction(key('Home'), deck)).toBe('firstPage')
     expect(viewerAction(key('End'), deck)).toBe('lastPage')
     expect(viewerAction(key('p'), deck)).toBe('present')
+    expect(viewerAction(key('n'), deck)).toBe('toggleNotes')
+    // When Source is on (`slides: false`), `n` toggles line numbers instead.
+    expect(viewerAction(key('n'), { ...body, pages: true, slides: false })).toBe('toggleLineNumbers')
     // A PDF scrolls, so its arrows and space bar are the browser's.
     for (const k of ['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', ' ', 'Home', 'End', 'p']) {
       expect(viewerAction(key(k), { ...body, pages: true }), k).toBeNull()
@@ -148,6 +151,7 @@ describe('viewerAction', () => {
       expect(viewerAction(key(k), { ...finding, pages: true, slides: true }), k).toBeNull()
       expect(viewerAction(key(k, { ctrlKey: true }), deck), k).toBeNull()
     }
+    expect(viewerAction(key('n'), { ...finding, pages: true, slides: true })).toBeNull()
     // Shift with an arrow extends a selection in the notes.
     expect(viewerAction(key('ArrowRight', { shiftKey: true }), deck)).toBeNull()
   })

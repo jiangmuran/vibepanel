@@ -1,9 +1,10 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { ChevronLeft, Maximize2, X } from 'lucide-react'
 
 import type { DetailBlock } from './chrome'
 import { t, useLang, type Key } from '../i18n'
 import { useLeaving } from './Presence'
+import { useDialogFocus } from './useDialogFocus'
 
 /**
  * A block opened out of its compact form.
@@ -55,11 +56,12 @@ export function PanelDetail({
 
   // Escape, from anywhere inside it. A surface you can only leave by finding
   // the one control that closes it is a surface people leave by reloading.
+  // In full-window mode useDialogFocus owns Escape and Tab containment.
   const leaving = useLeaving()
   useEffect(() => {
     // Closed and playing its exit (Presence): a second Escape or Enter is
     // not an answer to anything.
-    if (leaving) return
+    if (leaving || full) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       // Stopped here rather than left to bubble: the pane's own Escape handler
@@ -69,7 +71,7 @@ export function PanelDetail({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onBack, leaving])
+  }, [onBack, leaving, full])
 
   const name = t(title)
   const body = (
@@ -115,15 +117,40 @@ export function PanelDetail({
 
   if (!full) return body
 
+  return (
+    <FullDetailModal block={block} name={name} onBack={onBack}>
+      {body}
+    </FullDetailModal>
+  )
+}
+
+function FullDetailModal({
+  block,
+  name,
+  onBack,
+  children,
+}: {
+  block: DetailBlock
+  name: string
+  onBack: () => void
+  children: React.ReactNode
+}) {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(dialogRef, onBack)
   // Over everything, opaque, and its own stacking context. Modelled on the
   // settings and token overlays so there is one way a full-screen surface
   // appears in this product rather than three.
   return (
     <div
+      ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={name}
+      data-vp-modal={`detail-${block}`}
       data-testid={`detail-full-view-${block}`}
       className="vp-panel-in fixed inset-0 z-50 flex flex-col vp-solid"
     >
-      {body}
+      {children}
     </div>
   )
 }

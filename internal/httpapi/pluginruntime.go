@@ -85,6 +85,7 @@ func pluginCredFrom(r *http.Request) (pluginCred, bool) {
 type pluginRuntime struct {
 	saltMu sync.Mutex
 	salt   []byte
+	dataMu sync.Mutex
 	bus    pluginBus
 	// The panel state the views are cut from, built once per change for
 	// every open stream and poll rather than once per stream: see
@@ -531,11 +532,14 @@ func (s *Server) pluginHandle(ctx context.Context, pluginID, realID string) stri
 }
 
 func (s *Server) pluginSessionByHandle(ctx context.Context, pluginID, h string) (store.Session, bool, error) {
-	list, err := s.DB.ListSessions(ctx)
+	list, err := s.DB.ListVisibleSessions(ctx)
 	if err != nil {
 		return store.Session{}, false, err
 	}
 	for _, sess := range list {
+		if sess.Scratch || sess.ArchivedAt != nil {
+			continue
+		}
 		if s.pluginHandle(ctx, pluginID, sess.ID) == h {
 			return sess, true, nil
 		}
@@ -840,35 +844,39 @@ func (s *Server) handlePluginDataOp(kind string) http.HandlerFunc {
 			}
 		}
 		ctx := r.Context()
-		rows, err := s.DB.PluginData(ctx, c.plugin.ID, c.ns)
-		if err != nil {
-			s.writeStoreErr(w, err)
-			return
-		}
-		m := pages.Manifest{Data: c.manifest.Data}
-		changed, batch, err := applyDataOps(m, rows, []pageDataOp{op}, false, true)
+		var changed map[string]any
+		err := func() error {
+			s.prt.dataMu.Lock()
+			defer s.prt.dataMu.Unlock()
+			rows, err := s.DB.PluginData(ctx, c.plugin.ID, c.ns)
+			if err != nil {
+				return err
+			}
+			m := pages.Manifest{Data: c.manifest.Data}
+			var batch []store.PageDataWrite
+			changed, batch, err = applyDataOps(m, rows, []pageDataOp{op}, false, true)
+			if err != nil {
+				return err
+			}
+			if len(batch) > 0 {
+				return s.DB.WritePluginData(ctx, c.plugin.ID, c.ns, batch, "plugin:"+c.plugin.ID, pages.MaxDataBytes, pages.MaxDataKeys)
+			}
+			return nil
+		}()
 		var de dataError
-		if errors.As(err, &de) {
+		switch {
+		case errors.As(err, &de):
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
-		}
-		if err != nil {
+		case errors.Is(err, store.ErrPageDataTooLarge):
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("this plugin's data would be larger than %d KiB", pages.MaxDataBytes>>10))
+			return
+		case errors.Is(err, store.ErrPageDataTooManyKeys):
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("this plugin's data would have more than %d keys", pages.MaxDataKeys))
+			return
+		case err != nil:
 			s.writeStoreErr(w, err)
 			return
-		}
-		if len(batch) > 0 {
-			err = s.DB.WritePluginData(ctx, c.plugin.ID, c.ns, batch, "plugin:"+c.plugin.ID, pages.MaxDataBytes, pages.MaxDataKeys)
-			switch {
-			case errors.Is(err, store.ErrPageDataTooLarge):
-				writeErr(w, http.StatusBadRequest, fmt.Sprintf("this plugin's data would be larger than %d KiB", pages.MaxDataBytes>>10))
-				return
-			case errors.Is(err, store.ErrPageDataTooManyKeys):
-				writeErr(w, http.StatusBadRequest, fmt.Sprintf("this plugin's data would have more than %d keys", pages.MaxDataKeys))
-				return
-			case err != nil:
-				s.writeStoreErr(w, err)
-				return
-			}
 		}
 		s.bumpPluginWatchers()
 		if kind == "reset" {
@@ -1172,13 +1180,27 @@ func (s *Server) handlePluginUsage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	usage, err := s.sessionUsage(r.Context())
+	ctx := r.Context()
+	visible, err := s.DB.ListVisibleSessions(ctx)
+	if err != nil {
+		s.writeStoreErr(w, err)
+		return
+	}
+	vis := make(map[string]bool, len(visible))
+	for _, sess := range visible {
+		if !sess.Scratch && sess.ArchivedAt == nil {
+			vis[sess.ID] = true
+		}
+	}
+	usage, err := s.sessionUsage(ctx)
 	if err != nil {
 		s.writeStoreErr(w, err)
 		return
 	}
 	for sid, u := range usage {
-		out.Sessions[s.pluginHandle(r.Context(), c.plugin.ID, sid)] = u
+		if vis[sid] {
+			out.Sessions[s.pluginHandle(ctx, c.plugin.ID, sid)] = u
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

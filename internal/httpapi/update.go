@@ -1,9 +1,12 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
 	"os"
 	"os/exec"
@@ -174,9 +177,10 @@ type updateStatus struct {
 
 // updateState is the process-wide record. The zero value works.
 type updateState struct {
-	mu     sync.Mutex
-	loaded bool
-	last   *checkRecord
+	mu        sync.Mutex
+	elevateMu sync.Mutex
+	loaded    bool
+	last      *checkRecord
 	// inflight is non-nil while a check runs and closed when it ends, so a
 	// second asker waits for the first answer rather than asking again.
 	inflight chan struct{}
@@ -440,10 +444,26 @@ func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 		Expected string `json:"expected"`
 	}
-	if r.ContentLength > 0 {
-		if !decode(w, r, &req) {
+	if r.Body != nil {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "bad request body: "+err.Error())
 			return
 		}
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+				writeErr(w, http.StatusUnsupportedMediaType, "a body here is JSON, sent as Content-Type: application/json")
+				return
+			}
+			if err := decodeStrictJSON(raw, &req); err != nil {
+				writeErr(w, http.StatusBadRequest, "bad request body: "+err.Error())
+				return
+			}
+		}
+	}
+	if strings.ContainsAny(req.Password, "\r\n") {
+		writeErr(w, http.StatusBadRequest, "a password cannot contain newlines")
+		return
 	}
 
 	if job := s.currentJob(); job.active() {

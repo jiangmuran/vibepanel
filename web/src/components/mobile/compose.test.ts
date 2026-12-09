@@ -59,15 +59,23 @@ describe('and the component actually uses it', () => {
     .replace(/\/\*[\s\S]*?\*\//g, ' ')
     .replace(/^\s*\/\/.*$/gm, ' ')
 
-  it('guards send with the predicate', () => {
-    expect(code).toMatch(/if \(!isNewSubmission\(text, lastSent\.current\)\) return/)
-    expect(code).toMatch(/lastSent\.current = text/)
+  it('guards send with the predicate, scoped per session', () => {
+    expect(code).toMatch(/if \(!isNewSubmission\(text, lastSent\.current\[sessionId\] \?\? ''\)\) return/)
+    expect(code).toMatch(/lastSent\.current\[sessionId\] = text/)
   })
 
-  it('clears the record whenever the box changes', () => {
+  it('clears the record whenever the box changes, and resets unsent on session switch', () => {
     // Without this, sending the same command twice on purpose is impossible:
     // the second one looks exactly like the double the guard exists to drop.
-    expect(code).toMatch(/lastSent\.current = ''/)
+    expect(code).toMatch(/lastSent\.current\[sessionId\] = ''/)
+    const switchBlock = code.slice(code.indexOf('if (shownFor !== sessionId)'), code.indexOf('const send ='))
+    expect(switchBlock).toMatch(/setUnsent\(false\)/)
+  })
+
+  it('labels the textarea and widens touch targets', () => {
+    expect(code).toMatch(/aria-label=\{t\('compose\.placeholder'\)\}/)
+    expect(code).toMatch(/pointer-coarse:w-11/)
+    expect((code.match(/\bvp-tap\b/g) ?? []).length).toBeGreaterThanOrEqual(4)
   })
 
   it('treats an IME keycode as composition, like the rest of the panel', () => {

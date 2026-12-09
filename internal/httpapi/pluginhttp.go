@@ -64,6 +64,7 @@ const (
 	pluginHTTPRateCaller   = 120 // per minute, per token or owner
 	pluginHTTPStreams      = 8   // open streaming responses per plugin
 	pluginHTTPInflight     = 32  // in-flight requests per plugin
+	pluginHTTPHMACReads    = 8   // concurrent unverified hmac body reads across the door
 	pluginHTTPBudget       = 60 * time.Second
 	pluginHTTPMaxOrigins   = 20
 	pluginHTTPCallerHeader = "X-Vibepanel-Caller"
@@ -76,6 +77,33 @@ type pluginHTTPState struct {
 	rate     map[string][]time.Time
 	inflight map[string]int
 	streams  map[string]int
+	hmacSem  chan struct{}
+}
+
+func (s *Server) pluginHTTPHMACSem() chan struct{} {
+	st := &s.phx
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.hmacSem == nil {
+		st.hmacSem = make(chan struct{}, pluginHTTPHMACReads)
+	}
+	return st.hmacSem
+}
+
+func samePanelOrigin(r *http.Request, origin string, allowed []string) bool {
+	from := hostOfOrigin(origin)
+	if from == "" {
+		return false
+	}
+	if sameOrigin(from, r.Host) {
+		return true
+	}
+	for _, a := range allowed {
+		if sameOrigin(origin, a) {
+			return true
+		}
+	}
+	return false
 }
 
 // pluginHTTPMethods is what the door forwards: the methods an HTTP API is
@@ -218,7 +246,7 @@ func (s *Server) handlePluginHTTP(w http.ResponseWriter, r *http.Request) {
 	// carries none, and a request from an origin the owner did not list is
 	// refused whatever it carries.
 	origin := strings.TrimSuffix(r.Header.Get("Origin"), "/")
-	cross := origin != "" && origin != "null" && !sameOrigin(hostOfOrigin(origin), r.Host)
+	cross := origin != "" && origin != "null" && !samePanelOrigin(r, origin, s.publicOrigins(r))
 	if cross {
 		if !originAllowed(s.pluginOrigins(ctx, p.ID), origin) {
 			writeErr(w, http.StatusForbidden, "this origin is not on the plugin's list; the owner adds it on the plugin's card")
@@ -285,14 +313,44 @@ func (s *Server) handlePluginHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		caller, rateKey = "token:"+tok.Name, "token:"+tok.ID
 	case "hmac":
+		ipKey := auth.SourceKey(s.clientIP(r))
+		rejectKey := "http-hmac|" + p.ID + "|" + ipKey
+		if s.inboundOver(rejectKey, pluginInboundRejects, false) {
+			w.Header().Set("Retry-After", "60")
+			writeErr(w, http.StatusTooManyRequests, "too many failed requests from this address")
+			return
+		}
+		if r.Header.Get("Authorization") == "" && r.Header.Get("X-Signature-256") == "" && r.Header.Get("X-Hub-Signature-256") == "" {
+			s.inboundOver(rejectKey, pluginInboundRejects, true)
+			if !s.inboundOver("http-hmac-log|"+p.ID+"|"+ipKey, 3, true) {
+				s.pluginLog(p.ID, "warn", "a request that failed the secret check, from "+s.clientIP(r))
+			}
+			writeErr(w, http.StatusUnauthorized, "the request did not verify against the plugin's secret")
+			return
+		}
+		sem := s.pluginHTTPHMACSem()
+		select {
+		case sem <- struct{}{}:
+		case <-time.After(2 * time.Second):
+			w.Header().Set("Retry-After", "1")
+			writeErr(w, http.StatusTooManyRequests, "too many hmac verifications in flight")
+			return
+		case <-ctx.Done():
+			return
+		}
 		body, rerr := io.ReadAll(http.MaxBytesReader(w, r.Body, spec.MaxBodyBytes()))
+		<-sem
 		if rerr != nil {
+			s.inboundOver(rejectKey, pluginInboundRejects, true)
 			writeErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("a body is at most %d bytes", spec.MaxBodyBytes()))
 			return
 		}
 		secret, serr := s.pluginSecretValue(ctx, p.ID, spec.Secret)
 		if serr != nil || !inboundVerified(r, body, secret) {
-			s.pluginLog(p.ID, "warn", "a request that failed the secret check, from "+s.clientIP(r))
+			s.inboundOver(rejectKey, pluginInboundRejects, true)
+			if !s.inboundOver("http-hmac-log|"+p.ID+"|"+ipKey, 3, true) {
+				s.pluginLog(p.ID, "warn", "a request that failed the secret check, from "+s.clientIP(r))
+			}
 			writeErr(w, http.StatusUnauthorized, "the request did not verify against the plugin's secret")
 			return
 		}
@@ -385,6 +443,9 @@ func (s *Server) handlePluginHTTP(w http.ResponseWriter, r *http.Request) {
 			pr.Out.Header.Set(pluginHTTPCallerHeader, caller)
 			pr.Out.Header.Set(pluginHTTPProxyHeader, proxySecret)
 			pr.Out.Header.Set("X-Forwarded-Prefix", strings.TrimSuffix(pluginMountPath(p.ID), "/"))
+			if !stream {
+				stripUpgradeHeaders(pr.Out.Header)
+			}
 		},
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -397,9 +458,15 @@ func (s *Server) handlePluginHTTP(w http.ResponseWriter, r *http.Request) {
 		},
 		FlushInterval: -1,
 		ModifyResponse: func(resp *http.Response) error {
+			if !stream && resp.StatusCode == http.StatusSwitchingProtocols {
+				_ = resp.Body.Close()
+				return errors.New("protocol upgrades are not enabled for this plugin")
+			}
 			sanitisePluginResponse(resp)
 			if stream {
-				resp.Body = &idleBody{ReadCloser: resp.Body, idle: idle, every: deadline}
+				ib := &idleBody{ReadCloser: resp.Body, idle: idle, every: deadline}
+				ib.stopWatch = context.AfterFunc(pctx, func() { _ = ib.Close() })
+				resp.Body = ib
 			}
 			return nil
 		},
@@ -411,7 +478,12 @@ func (s *Server) handlePluginHTTP(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadGateway, "the plugin's process did not answer: "+firstLine(err.Error()))
 		},
 	}
-	proxy.ServeHTTP(w, r.WithContext(pctx))
+	outReq := r.WithContext(pctx)
+	if !stream && (r.Header.Get("Upgrade") != "" || strings.Contains(strings.ToLower(r.Header.Get("Connection")), "upgrade")) {
+		outReq.Header = r.Header.Clone()
+		stripUpgradeHeaders(outReq.Header)
+	}
+	proxy.ServeHTTP(w, outReq)
 }
 
 // wantsStream is a request that asked for an event stream, or any request
@@ -423,20 +495,74 @@ func wantsStream(r *http.Request) bool {
 		r.Header.Get("X-Vibepanel-Stream") == "1"
 }
 
-// idleBody resets the idle timer on every read: a stream that keeps sending
-// stays open; one that goes quiet for the idle timeout is ended.
+func stripUpgradeHeaders(h http.Header) {
+	h.Del("Upgrade")
+	vals := h.Values("Connection")
+	if len(vals) == 0 {
+		return
+	}
+	var kept []string
+	for _, v := range vals {
+		for _, tok := range strings.Split(v, ",") {
+			t := strings.TrimSpace(tok)
+			if t != "" && !strings.EqualFold(t, "upgrade") {
+				kept = append(kept, t)
+			}
+		}
+	}
+	h.Del("Connection")
+	if len(kept) > 0 {
+		h.Set("Connection", strings.Join(kept, ", "))
+	}
+}
+
+// idleBody resets the idle timer on every read and write: a stream or upgraded
+// connection that keeps sending stays open; one that goes quiet for the idle
+// timeout is ended.
 type idleBody struct {
 	io.ReadCloser
-	idle  *time.Timer
-	every time.Duration
+	mu        sync.Mutex
+	idle      *time.Timer
+	every     time.Duration
+	closeOnce sync.Once
+	closeErr  error
+	stopWatch func() bool
+}
+
+func (b *idleBody) touch() {
+	b.mu.Lock()
+	b.idle.Reset(b.every)
+	b.mu.Unlock()
 }
 
 func (b *idleBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if n > 0 {
-		b.idle.Reset(b.every)
+		b.touch()
 	}
 	return n, err
+}
+
+func (b *idleBody) Write(p []byte) (int, error) {
+	w, ok := b.ReadCloser.(io.Writer)
+	if !ok {
+		return 0, io.ErrClosedPipe
+	}
+	n, err := w.Write(p)
+	if n > 0 {
+		b.touch()
+	}
+	return n, err
+}
+
+func (b *idleBody) Close() error {
+	b.closeOnce.Do(func() {
+		if b.stopWatch != nil {
+			b.stopWatch()
+		}
+		b.closeErr = b.ReadCloser.Close()
+	})
+	return b.closeErr
 }
 
 // pluginHTTPAdmit applies the rate limits and the in-flight caps. It returns
@@ -508,7 +634,9 @@ func sanitisePluginResponse(resp *http.Response) {
 	}
 	if !renderablePluginType(h.Get("Content-Type")) {
 		h.Set("Content-Security-Policy", "sandbox")
-		if h.Get("Content-Disposition") == "" {
+		cd := strings.ToLower(strings.TrimSpace(h.Get("Content-Disposition")))
+		if len(h.Values("Content-Disposition")) != 1 ||
+			(cd != "attachment" && !strings.HasPrefix(cd, "attachment;") && !strings.HasPrefix(cd, "attachment ") && !strings.HasPrefix(cd, "attachment\t")) {
 			h.Set("Content-Disposition", "attachment")
 		}
 	}

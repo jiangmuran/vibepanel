@@ -181,6 +181,19 @@ func TestARouteAnswersThroughBothDoors(t *testing.T) {
 	if status, _ := anonJSON(t, ts, http.MethodGet, "/api/ext/svc/digest", ""); status != http.StatusUnauthorized {
 		t.Errorf("anonymous owner door: %d", status)
 	}
+	// A non-empty body sent with a non-JSON Content-Type is 415 on both doors.
+	for _, url := range []string{"/api/ext/svc/nudge", g.API + "x/nudge"} {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+url, strings.NewReader(`{"text":"x"}`))
+		req.Header.Set("Content-Type", "text/plain")
+		res, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusUnsupportedMediaType {
+			t.Errorf("POST %s with text/plain = %d, want 415", url, res.StatusCode)
+		}
+	}
 }
 
 // ctx has one member per granted capability and no stub for the rest.

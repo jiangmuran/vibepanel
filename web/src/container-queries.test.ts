@@ -14,15 +14,30 @@ const here = new URL('./components/', import.meta.url)
 const files = [
   'Settings.tsx',
   ...readdirSync(new URL('settings/', here)).filter((f) => f.endsWith('.tsx')).map((f) => `settings/${f}`),
+  ...readdirSync(new URL('settings/resources/', here))
+    .filter((f) => f.endsWith('.tsx'))
+    .map((f) => `settings/resources/${f}`),
+  'pages/ManageDialog.tsx',
+  'MonitorView.tsx',
+  'TokenUsageView.tsx',
+  'RightPanel.tsx',
+  ...readdirSync(new URL('panels/', here)).filter((f) => f.endsWith('.tsx')).map((f) => `panels/${f}`),
 ]
 
 // `sm:flex-row`, `lg:w-40`, `max-md:hidden` -- a viewport variant at the start
 // of a class. `@xl:` and `@max-xl:` are the container ones and do not match.
 const viewportVariant = /(?:^|[\s"'`{])(?:max-)?(?:sm|md|lg|xl|2xl):[\w[]/
 
-describe('dialog components use container queries', () => {
+// An element cannot query a container it establishes on itself: `@container`
+// and `@xl:...` in the same className ask an ancestor container (often none),
+// never that element's own box.
+const selfContainer = (cls: string) =>
+  /(?:^|\s)@container(?:\s|$|\/)/.test(cls) &&
+  /(?:^|\s)@(?:max-)?(?:\d+xs|xs|sm|md|lg|xl|[2-7]xl|\[[^\]]+\]):/.test(cls)
+
+describe('dialog and panel components use container queries', () => {
   it('has files to look at', () => {
-    expect(files.length).toBeGreaterThan(3)
+    expect(files.length).toBeGreaterThan(10)
   })
 
   for (const f of files) {
@@ -32,7 +47,20 @@ describe('dialog components use container queries', () => {
         .map((l, i) => [i + 1, l] as const)
         .filter(([, l]) => !l.trim().startsWith('//') && !l.trim().startsWith('*') && viewportVariant.test(l))
         .map(([n, l]) => `${n}: ${l.trim().slice(0, 90)}`)
-      expect(hits, `${f} uses a window breakpoint inside the settings dialog`).toEqual([])
+      expect(hits, `${f} uses a window breakpoint inside a dialog or panel`).toEqual([])
+    })
+
+    it(`${f} does not declare @container and @<bp>:* on the same element`, () => {
+      const src = readFileSync(new URL(f, here), 'utf8')
+      const hits: string[] = []
+      for (const m of src.matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\})/g)) {
+        const cls = m[1] ?? m[2]
+        if (selfContainer(cls)) {
+          const line = src.slice(0, m.index).split('\n').length
+          hits.push(`${line}: ${cls.trim().slice(0, 90)}`)
+        }
+      }
+      expect(hits, `${f} puts @container and a container variant on the same element`).toEqual([])
     })
   }
 

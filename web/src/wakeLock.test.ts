@@ -253,4 +253,35 @@ describe('what the audit found', () => {
     expect(lock.live()).toBe(0)
     expect(k.status).toBe('off')
   })
+
+  it('releases an in-flight request immediately if pause() ran before it resolved, and re-acquires on resume()', async () => {
+    let resolvePending!: (s: FakeSentinel) => void
+    const deferredLock = {
+      request: () =>
+        new Promise<FakeSentinel>((resolve) => {
+          resolvePending = resolve
+        }),
+    }
+    const k = new ScreenKeeper({ wakeLock: deferredLock, secure: true, hidden: () => false }, 'always')
+    k.resume()
+    expect(k.status).toBe('requesting')
+
+    // Unmount/sign-out pauses the keeper while request('screen') is still in flight.
+    k.pause()
+    expect(k.status).toBe('off')
+
+    const late = new FakeSentinel()
+    resolvePending(late)
+    await settle()
+    expect(late.released).toBe(true)
+    expect(k.status).toBe('off')
+
+    // Re-mounting calls resume() and acquires a fresh lock.
+    const next = new FakeSentinel()
+    k.resume()
+    resolvePending(next)
+    await settle()
+    expect(next.released).toBe(false)
+    expect(k.status).toBe('held')
+  })
 })

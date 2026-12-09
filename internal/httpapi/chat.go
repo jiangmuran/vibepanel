@@ -970,6 +970,9 @@ func (s *Server) handleChatWebhook(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) requireChatToolsToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.refuseRemoteOffAllowlist(r.Context(), w, r) {
+			return
+		}
 		want, err := s.ChatToolsToken()
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "token unavailable")
@@ -1036,19 +1039,28 @@ func (s *Server) handleChatToolSessions(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) toolSession(w http.ResponseWriter, r *http.Request) (store.Session, bool) {
+	ctx := r.Context()
 	h, err := strconv.Atoi(chi.URLParam(r, "handle"))
 	if err != nil || h <= 0 {
 		writeErr(w, http.StatusBadRequest, "handle is a number")
 		return store.Session{}, false
 	}
-	id, ok, err := s.DB.SessionByHandle(r.Context(), h)
+	id, ok, err := s.DB.SessionByHandle(ctx, h)
 	if err != nil || !ok {
 		writeErr(w, http.StatusNotFound, "no such handle")
 		return store.Session{}, false
 	}
-	row, err := s.DB.GetSession(r.Context(), id)
+	row, err := s.DB.GetSession(ctx, id)
 	if err != nil {
 		s.writeStoreErr(w, err)
+		return store.Session{}, false
+	}
+	if row.Scratch || row.ArchivedAt != nil {
+		writeErr(w, http.StatusNotFound, "no such handle")
+		return store.Session{}, false
+	}
+	if p, err := s.DB.GetProject(ctx, row.ProjectID); err != nil || p.ArchivedAt != nil {
+		writeErr(w, http.StatusNotFound, "no such handle")
 		return store.Session{}, false
 	}
 	return row, true
@@ -1137,7 +1149,10 @@ func (s *Server) handleChatToolSystem(w http.ResponseWriter, r *http.Request) {
 	}
 	for id, u := range usage {
 		row, err := s.DB.GetSession(ctx, id)
-		if err != nil || !chat.Addressable(row) || s.Chat == nil {
+		if err != nil || row.Scratch || row.ArchivedAt != nil || !chat.Addressable(row) || s.Chat == nil {
+			continue
+		}
+		if p, err := s.DB.GetProject(ctx, row.ProjectID); err != nil || p.ArchivedAt != nil {
 			continue
 		}
 		h, err := s.Chat.Handle(ctx, id)

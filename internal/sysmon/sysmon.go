@@ -8,8 +8,10 @@ package sysmon
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -109,21 +111,28 @@ type Sampler struct {
 	// directory alone.
 	Places func() []Place
 
-	disk     diskState
-	pkgOnce  sync.Once
-	packages []int
+	disk diskState
 
-	mu        sync.Mutex
-	prevCPU   cpuTimes
-	prevCores []cpuTimes
-	prevAt    time.Time
-	lastPct   *float64
-	lastUser  *float64
-	lastSys   *float64
-	lastWait  *float64
-	lastSteal *float64
-	lastCores []float64
-	haveprev  bool
+	// procStatPath and sysCPUPath default to /proc/stat and
+	// /sys/devices/system/cpu; tests override them to exercise sparse/offline
+	// core layouts and multi-socket topologies deterministically.
+	procStatPath string
+	sysCPUPath   string
+
+	mu         sync.Mutex
+	prevCPU    cpuTimes
+	prevCores  []cpuTimes
+	prevCPUIDs []int
+	pkgCPUIDs  []int
+	packages   []int
+	prevAt     time.Time
+	lastPct    *float64
+	lastUser   *float64
+	lastSys    *float64
+	lastWait   *float64
+	lastSteal  *float64
+	lastCores  []float64
+	haveprev   bool
 
 	// Network counters keep their own window rather than sharing the CPU
 	// one above. Both are read in the same Sample() call, but a second
@@ -182,10 +191,19 @@ func clampPct(pct float64) float64 {
 func (s *Sampler) Sample() Sample {
 	out := Sample{At: time.Now().Unix(), Cores: runtime.NumCPU(), DiskPath: s.DiskPath}
 
-	if agg, cores, ok := readCPUDetail(); ok {
+	var pkgs []int
+	if agg, cores, cpuIDs, ok := readCPUDetailFrom(s.statPath()); ok {
 		out.CPUReadable = true
+		if len(cores) > 0 {
+			out.Cores = len(cores)
+		}
 		now := time.Now()
 		s.mu.Lock()
+		if !slices.Equal(cpuIDs, s.pkgCPUIDs) {
+			s.pkgCPUIDs = append([]int(nil), cpuIDs...)
+			s.packages = readPackagesFrom(s.cpuSysPath(), cpuIDs)
+		}
+		pkgs = s.packages
 		switch {
 		case s.haveprev && now.Sub(s.prevAt) < minCPUWindow:
 			// Too soon to measure anything. Repeat the last answer and leave the
@@ -223,7 +241,7 @@ func (s *Sampler) Sample() Sample {
 			stealPct := delta(agg.steal, s.prevCPU.steal)
 
 			var perCore []float64
-			if len(cores) > 0 && len(cores) == len(s.prevCores) {
+			if len(cores) > 0 && len(cores) == len(s.prevCores) && slices.Equal(cpuIDs, s.prevCPUIDs) {
 				perCore = make([]float64, len(cores))
 				for i, c := range cores {
 					prev := s.prevCores[i]
@@ -256,11 +274,11 @@ func (s *Sampler) Sample() Sample {
 			s.lastWait = waitPct
 			s.lastSteal = stealPct
 			s.lastCores = perCore
-			s.prevCPU, s.prevCores, s.prevAt, s.haveprev = agg, cores, now, true
+			s.prevCPU, s.prevCores, s.prevCPUIDs, s.prevAt, s.haveprev = agg, cores, cpuIDs, now, true
 		default:
 			// First sample, or the counters went backwards. Nothing to report
 			// yet; start the window here.
-			s.prevCPU, s.prevCores, s.prevAt, s.haveprev = agg, cores, now, true
+			s.prevCPU, s.prevCores, s.prevCPUIDs, s.prevAt, s.haveprev = agg, cores, cpuIDs, now, true
 		}
 		s.mu.Unlock()
 	}
@@ -320,9 +338,8 @@ func (s *Sampler) Sample() Sample {
 	out.PSIIO = readPSI("io")
 	out.Uptime = readUptime()
 	out.Disks = s.Disks()
-	s.pkgOnce.Do(func() { s.packages = readPackages(runtime.NumCPU()) })
-	if len(s.packages) > 0 && len(s.packages) == len(out.CorePercents) {
-		out.CorePackages = append([]int(nil), s.packages...)
+	if len(pkgs) > 0 && len(pkgs) == len(out.CorePercents) {
+		out.CorePackages = append([]int(nil), pkgs...)
 	}
 
 	if s.DiskPath != "" {
@@ -364,40 +381,76 @@ func parseCPUTimes(fields []string) (cpuTimes, bool) {
 	return t, true
 }
 
-func readCPUDetail() (agg cpuTimes, cores []cpuTimes, ok bool) {
-	f, err := os.Open("/proc/stat")
+func (s *Sampler) statPath() string {
+	if s.procStatPath != "" {
+		return s.procStatPath
+	}
+	return "/proc/stat"
+}
+
+func (s *Sampler) cpuSysPath() string {
+	if s.sysCPUPath != "" {
+		return s.sysCPUPath
+	}
+	return "/sys/devices/system/cpu"
+}
+
+func readCPUDetail() (agg cpuTimes, cores []cpuTimes, ids []int, ok bool) {
+	return readCPUDetailFrom("/proc/stat")
+}
+
+func readCPUDetailFrom(path string) (agg cpuTimes, cores []cpuTimes, ids []int, ok bool) {
+	f, err := os.Open(path)
 	if err != nil {
-		return cpuTimes{}, nil, false
+		return cpuTimes{}, nil, nil, false
 	}
 	defer f.Close()
+	return parseCPUStat(f)
+}
 
-	sc := bufio.NewScanner(f)
+func parseCPUStat(r io.Reader) (agg cpuTimes, cores []cpuTimes, ids []int, ok bool) {
+	sc := bufio.NewScanner(r)
 	if !sc.Scan() {
-		return cpuTimes{}, nil, false
+		return cpuTimes{}, nil, nil, false
 	}
 	fields := strings.Fields(sc.Text())
 	if len(fields) < 5 || fields[0] != "cpu" {
-		return cpuTimes{}, nil, false
+		return cpuTimes{}, nil, nil, false
 	}
 	agg, ok = parseCPUTimes(fields)
 	if !ok {
-		return cpuTimes{}, nil, false
+		return cpuTimes{}, nil, nil, false
 	}
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
 		if len(f) == 0 || !strings.HasPrefix(f[0], "cpu") || len(f[0]) == 3 {
 			break
 		}
+		id, err := strconv.Atoi(f[0][3:])
+		if err != nil || id < 0 {
+			continue
+		}
 		if ct, valid := parseCPUTimes(f); valid {
 			cores = append(cores, ct)
+			ids = append(ids, id)
 		}
 	}
-	return agg, cores, true
+	return agg, cores, ids, true
+}
+
+// onlineCPUCount returns how many online CPUs /proc/stat lists, falling back
+// to runtime.NumCPU() off Linux so process-tree CPU percentages share the
+// machine sample's denominator even under CPUAffinity.
+func onlineCPUCount() int {
+	if _, cores, _, ok := readCPUDetail(); ok && len(cores) > 0 {
+		return len(cores)
+	}
+	return max(1, runtime.NumCPU())
 }
 
 // readCPU returns cumulative idle and total jiffies from /proc/stat.
 func readCPU() (idle, all uint64, ok bool) {
-	agg, _, ok := readCPUDetail()
+	agg, _, _, ok := readCPUDetail()
 	if !ok {
 		return 0, 0, false
 	}

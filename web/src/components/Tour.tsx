@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, Circle, Triangle, X } from 'lucide-react'
 
 import { api } from '../protocol/api'
@@ -14,7 +14,7 @@ import type {
 import { hookAgentInstalled, hookAgentName, visibleHookAgents } from './hookAgents'
 import type { SettingsSection } from './settings/groups'
 import { t, getLang, useLang } from '../i18n'
-import { useLeaving } from './Presence'
+import { useDialogFocus } from './useDialogFocus'
 
 /**
  * The first-run tour.
@@ -64,19 +64,11 @@ export function Tour({
     onDone()
   }
 
-  // Escape closes it, like every other dialog here. It is dismissed for good
-  // either way: a tour you have to escape twice is a tour you resent.
-  const leaving = useLeaving()
-  useEffect(() => {
-    // Closed and playing its exit (Presence): a second Escape or Enter is
-    // not an answer to anything.
-    if (leaving) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') finish()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  })
+  // Escape, Tab containment and stack ordering are useDialogFocus's: opening
+  // Settings from inside the tour puts Settings above it on the dialog stack,
+  // so Escape closes Settings first rather than both at once.
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(dialogRef, finish)
 
   return (
     // z-30, the same layer as the settings dialog, not above it: "Continue in
@@ -84,10 +76,12 @@ export function Tour({
     // the tour so equal layers stack it on top. At z-50 the dialog opened
     // underneath the tour's backdrop and could not be clicked.
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-30 flex items-center justify-center vp-scrim p-4"
       role="dialog"
       aria-modal="true"
       aria-label={t('tour.title')}
+      data-vp-modal="tour"
       data-testid="tour"
     >
       <div className="vp-panel-in flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-vp-lg border border-hairline bg-surface shadow-xl">

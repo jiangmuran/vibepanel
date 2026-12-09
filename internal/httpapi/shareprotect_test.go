@@ -718,3 +718,61 @@ func TestShareUnlockShellForwardsTitleAndFavicon(t *testing.T) {
 		t.Errorf("shellExternal allowed external icon or missed fallback:\n%s", shellExternal)
 	}
 }
+
+func TestRotatingASharedPasswordLinkInvalidatesPreviousUnlockCookie(t *testing.T) {
+	ts, srv := newTestServer(t)
+	nets, err := auth.ParseCIDRs([]string{"127.0.0.1/32", "::1/128"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Auth.TrustedProxies = nets
+
+	// Configure a global shared password and create two shared-password links.
+	if status, body := doJSON(t, ts, http.MethodPut, "/api/settings/sharing/password", `{"password":"rotate-shared-pw"}`); status != http.StatusOK {
+		t.Fatalf("set shared password: %d %s", status, body)
+	}
+	p := newPublishedPage(t, ts, kioskManifest, kioskFiles)
+	rotatedLink := pageLink(t, ts, p.page.ID, ``)
+	siblingLink := pageLink(t, ts, p.page.ID, ``)
+
+	// Visitor unlocks rotatedLink -> receives vp_share_shared cookie.
+	visitor := newVisitorClient(t)
+	if code, _, _ := doVisitor(t, visitor, http.MethodPost, ts.URL+"/share/"+rotatedLink.Token+"/unlock",
+		url.Values{"password": {"rotate-shared-pw"}}.Encode(), "", "198.51.100.55", ""); code != http.StatusSeeOther {
+		t.Fatalf("unlock = %d, want 303", code)
+	}
+	code, shellBefore, _ := doVisitor(t, visitor, http.MethodGet, ts.URL+"/share/"+rotatedLink.Token+"/", "", "", "198.51.100.55", "")
+	if code != http.StatusOK || !iframeGrantRe.MatchString(shellBefore) {
+		t.Fatalf("unlocked GET before rotate = %d:\n%s", code, shellBefore)
+	}
+	oldGrant := extractGrant(t, shellBefore)
+
+	// Owner rotates rotatedLink via POST /api/settings/shares/{id}/rotate.
+	status, rotRaw := doJSON(t, ts, http.MethodPost, "/api/settings/shares/"+rotatedLink.ID+"/rotate", `{}`)
+	if status != http.StatusOK {
+		t.Fatalf("rotate = %d %s", status, rotRaw)
+	}
+	var rot struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rotRaw, &rot); err != nil || rot.Token == "" || rot.Token == rotatedLink.Token {
+		t.Fatalf("rotate response = %s, err = %v", rotRaw, err)
+	}
+
+	// Presenting the previously minted vp_share_shared cookie on the new rotated /share/{newToken}/ URL MUST be rejected (shows password gate, not iframe grant!).
+	code, afterBody, _ := doVisitor(t, visitor, http.MethodGet, ts.URL+"/share/"+rot.Token+"/", "", "", "198.51.100.55", "")
+	if code != http.StatusOK {
+		t.Fatalf("GET rotated link = %d", code)
+	}
+	if iframeGrantRe.MatchString(afterBody) || !strings.Contains(afterBody, `type="password"`) {
+		t.Fatalf("rotated shared-password link accepted pre-rotation vp_share_shared unlock cookie:\n%s", afterBody)
+	}
+	// And the previously minted /share-u/{oldGrant}/ iframe grant is invalidated too.
+	if gcode, _, _ := doVisitor(t, anonymousClient(t), http.MethodGet, ts.URL+"/share-u/"+oldGrant+"/", "", "", "198.51.100.55", ""); gcode == http.StatusOK {
+		t.Errorf("old unlock grant survived rotation with 200")
+	}
+	// Sibling shared link that was NOT rotated remains accessible with that cookie.
+	if scode, sbody, _ := doVisitor(t, visitor, http.MethodGet, ts.URL+"/share/"+siblingLink.Token+"/", "", "", "198.51.100.55", ""); scode != http.StatusOK || !iframeGrantRe.MatchString(sbody) {
+		t.Errorf("unrotated sibling shared link rejected cookie: %d", scode)
+	}
+}

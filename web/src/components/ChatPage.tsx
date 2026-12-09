@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowLeft, LogOut } from 'lucide-react'
 
+import { useMediaQuery } from '../hooks/useMediaQuery'
 import { t, useLang } from '../i18n'
 import type { AuthState } from '../protocol/wire'
 import { PANEL_PATH } from '../routes'
@@ -26,6 +27,7 @@ import type { ThemeChoice } from './theme'
  */
 export function ChatPage({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void }) {
   useLang()
+  const narrow = useMediaQuery('(max-width: 639px)')
   const [theme, setThemeState] = useState<ThemeChoice>(loadTheme)
   const setTheme = useCallback((next: ThemeChoice) => {
     applyTheme(next)
@@ -37,7 +39,7 @@ export function ChatPage({ auth, onSignOut }: { auth: AuthState; onSignOut: () =
   })
 
   return (
-    <div data-testid="chat-page" className="h-full w-full overflow-y-auto bg-surface text-ink">
+    <div data-testid="chat-page" className="h-full w-full overflow-y-auto bg-bg text-ink">
       <header className="vp-blur vp-safe-pad-top sticky top-0 z-10 border-b border-hairline">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-2 px-4 py-2 sm:px-6">
           <a
@@ -79,7 +81,7 @@ export function ChatPage({ auth, onSignOut }: { auth: AuthState; onSignOut: () =
       {/* Every save on this page answers with a toast; without the stack
           mounted here they were raised and never drawn, and a save looked
           like a button that did nothing. */}
-      <ToastStack narrow={false} />
+      <ToastStack narrow={narrow} />
     </div>
   )
 }

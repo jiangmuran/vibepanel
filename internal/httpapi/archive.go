@@ -90,7 +90,16 @@ func splitArchived(archived []store.Project, sessions []store.Session) (visible 
 func (s *Server) handleArchiveProject(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	pid := chi.URLParam(r, "id")
-	err := s.DB.ArchiveProject(ctx, pid, false)
+	p, err := s.DB.GetProject(ctx, pid)
+	if err != nil {
+		s.writeStoreErr(w, err)
+		return
+	}
+	if p.Ephemeral {
+		writeErr(w, http.StatusConflict, "a temporary workspace cannot be archived; keep it as a project first")
+		return
+	}
+	err = s.DB.ArchiveProject(ctx, pid, false)
 	if errors.Is(err, store.ErrAlreadyArchived) {
 		// Two tabs, one click each: the second one got what it asked for.
 		err = nil
@@ -99,7 +108,7 @@ func (s *Server) handleArchiveProject(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreErr(w, err)
 		return
 	}
-	p, err := s.DB.GetProject(ctx, pid)
+	p, err = s.DB.GetProject(ctx, pid)
 	if err != nil {
 		s.writeStoreErr(w, err)
 		return

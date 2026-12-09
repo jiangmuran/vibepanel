@@ -3,10 +3,22 @@ import { useEffect, useState } from 'react'
 import { api, errorText } from '../../protocol/api'
 import type { AuditEntry, SettingsInfo } from '../../protocol/wire'
 import { safeText } from '../text'
-import { t } from '../../i18n'
+import { t, tKey, useLang } from '../../i18n'
 import { ApiTokens } from '../ApiTokens'
+import { useSettingsDirty } from './dirty'
 import { PasskeysSection } from './Passkeys'
 import { Section } from './parts'
+
+function auditEventLabel(ev: string): string {
+  const exact = tKey(`audit.ev.${ev}`)
+  if (exact) return exact
+  const dot = ev.indexOf('.')
+  if (dot > 0) {
+    const pfx = tKey(`audit.pfx.${ev.slice(0, dot)}`)
+    if (pfx) return `${pfx} · ${safeText(ev.slice(dot + 1).replaceAll('_', ' '))}`
+  }
+  return safeText(ev)
+}
 
 /**
  * The ways in, and who has come in.
@@ -54,6 +66,7 @@ function PasswordSection() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
+  useSettingsDirty('password', current !== '' || next !== '')
 
   const submit = async () => {
     setBusy(true)
@@ -83,6 +96,7 @@ function PasswordSection() {
           value={current}
           onChange={(e) => setCurrent(e.target.value)}
           placeholder={t('set.currentPassword')}
+          aria-label={t('set.currentPassword')}
           autoComplete="current-password"
           className="min-w-48 flex-1 rounded-vp border border-hairline bg-surface px-2 py-1.5 text-vp-base text-ink outline-none focus:border-accent"
         />
@@ -92,6 +106,7 @@ function PasswordSection() {
           value={next}
           onChange={(e) => setNext(e.target.value)}
           placeholder={t('set.newPassword')}
+          aria-label={t('set.newPassword')}
           autoComplete="new-password"
           className="min-w-48 flex-1 rounded-vp border border-hairline bg-surface px-2 py-1.5 text-vp-base text-ink outline-none focus:border-accent"
         />
@@ -120,6 +135,7 @@ function PasswordSection() {
 }
 
 function AuditSection() {
+  useLang()
   const [entries, setEntries] = useState<AuditEntry[]>([])
 
   useEffect(() => {
@@ -164,7 +180,9 @@ function AuditSection() {
             <span className="tabular order-2 text-right text-ink-2 @lg:order-none @lg:w-32 @lg:shrink-0 @lg:text-left">
               {new Date(e.at * 1000).toLocaleString()}
             </span>
-            <span className="order-1 truncate text-ink @lg:order-none @lg:w-40 @lg:shrink-0">{e.event}</span>
+            <span className="order-1 truncate text-ink @lg:order-none @lg:w-40 @lg:shrink-0" title={safeText(e.event)}>
+              {auditEventLabel(e.event)}
+            </span>
             <span className="order-3 truncate text-ink-2 @lg:order-none @lg:w-24 @lg:shrink-0">{e.username || '—'}</span>
             {/* safeText: a memory row carries a process name, which anything
                 running in a session chooses, bidi characters included. */}

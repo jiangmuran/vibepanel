@@ -229,7 +229,7 @@ export interface Deck {
   width: number
   height: number
   slides: Slide[]
-  media: Map<string, Blob>
+  media: Map<string, Blob | string>
   /** Things the file had that are not drawn, by kind, counted. */
   skipped: Record<string, number>
 }

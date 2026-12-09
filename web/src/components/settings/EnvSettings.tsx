@@ -6,6 +6,8 @@ import type { EnvSettings as EnvPayload } from '../../protocol/wire'
 import { t } from '../../i18n'
 import type { Key } from '../../i18n'
 import { Section } from './parts'
+import { useSettingsDirty } from './dirty'
+import { askConfirm } from '../ask'
 
 /**
  * The service's environment file, as fields.
@@ -130,28 +132,47 @@ function Row({
   name,
   label,
   note,
+  htmlFor,
+  labelId,
   children,
 }: {
   name: string
   label?: Key
   note?: Key
+  htmlFor?: string
+  labelId?: string
   children: React.ReactNode
 }) {
+  const heading = (
+    <>
+      {label && <span className="block text-vp-base text-ink">{t(label)}</span>}
+      <span className="block font-mono text-vp-xs text-ink-3">{name}</span>
+    </>
+  )
   return (
     // Stacked until the section is wide enough for both columns. It was a
     // wrapping flex row whose field could shrink to nothing, so on a phone
     // it never wrapped: the inputs were 90px wide beside a 224px label and
     // the certificate choice ran off the edge.
-    <label className="grid items-baseline gap-x-3 gap-y-1 @lg:grid-cols-[14rem_1fr]">
-      <span className="min-w-0">
-        {label && <span className="block text-vp-base text-ink">{t(label)}</span>}
-        <span className="block font-mono text-vp-xs text-ink-3">{name}</span>
-      </span>
-      <span className="min-w-0 flex-1">
+    //
+    // A <div> rather than a wrapping <label>: wrapping a segmented button row
+    // or an input+clear-button pair in <label> makes clicking the label click
+    // the first button ("Off" for TLS!). Single-input rows bind htmlFor.
+    <div className="grid items-baseline gap-x-3 gap-y-1 @lg:grid-cols-[14rem_1fr]">
+      {htmlFor ? (
+        <label htmlFor={htmlFor} className="min-w-0">
+          {heading}
+        </label>
+      ) : (
+        <span id={labelId} className="min-w-0">
+          {heading}
+        </span>
+      )}
+      <div className="min-w-0 flex-1">
         {children}
         {note && <span className="mt-1 block text-vp-xs text-ink-3">{t(note)}</span>}
-      </span>
-    </label>
+      </div>
+    </div>
   )
 }
 
@@ -197,14 +218,33 @@ export function EnvSettings() {
 
   // An empty string is what removes an assignment, so this is a real clear and
   // not a no-op: the field being blank means "leave it alone", which is why
-  // removing a token needs a button of its own.
-  const clearSecret = () => {
+  // removing a token needs a button of its own. Sent over `env.values` rather
+  // than `draft` so unsaved edits in other fields are not silently committed.
+  const clearSecret = async () => {
+    if (!env) return
+    const yes = await askConfirm({
+      title: t('env.tokenClearTitle'),
+      body: t('env.tokenClearBody'),
+      confirm: t('env.tokenClear'),
+      cancel: t('ask.cancel'),
+      destructive: true,
+    })
+    if (!yes) return
     setBusy(true)
+    const prevValues = env.values
     api
-      .saveEnvSettings({ ...draft, CLOUDFLARE_API_TOKEN: '' })
+      .saveEnvSettings({ ...env.values, CLOUDFLARE_API_TOKEN: '' })
       .then((e) => {
         setEnv(e)
-        setDraft({ ...e.values })
+        setDraft((cur) => {
+          const next = { ...e.values }
+          for (const k of Object.keys(cur)) {
+            if (k !== 'CLOUDFLARE_API_TOKEN' && (cur[k] ?? '') !== (prevValues[k] ?? '')) {
+              next[k] = cur[k]
+            }
+          }
+          return next
+        })
         setSecret('')
         setSaved(true)
       })
@@ -215,6 +255,7 @@ export function EnvSettings() {
   const dirty =
     secret !== '' ||
     (env !== null && env.keys.some((k) => (draft[k] ?? '') !== (env.values[k] ?? '')))
+  useSettingsDirty('env', dirty)
   // What is on disk versus what this process is running with. A file edited an
   // hour ago and never applied looks exactly like one that is in force, and
   // that is the mistake this block is most likely to cause.
@@ -250,12 +291,17 @@ export function EnvSettings() {
                 <div className="flex flex-col gap-2">
                   {fields.map((k) =>
                     k === 'VIBEPANEL_TLS_MODE' ? (
-                      <Row key={k} name={k} label={LABEL[k]}>
+                      <Row key={k} name={k} label={LABEL[k]} labelId="env-tls-mode-label">
                         {/* A segmented control and not a text box. The three
                             values are the whole domain of this setting, and
                             typing `acme ` with a trailing space into the box
                             was a panel that started with TLS off. */}
-                        <div className="vp-segmented w-fit max-w-full" data-testid="env-tls-mode">
+                        <div
+                          role="group"
+                          aria-labelledby="env-tls-mode-label"
+                          className="vp-segmented w-fit max-w-full"
+                          data-testid="env-tls-mode"
+                        >
                           {TLS_MODES.map(([value, label]) => (
                             <button
                               key={value}
@@ -272,8 +318,9 @@ export function EnvSettings() {
                         </div>
                       </Row>
                     ) : (
-                      <Row key={k} name={k} label={LABEL[k]} note={NOTE[k]}>
+                      <Row key={k} name={k} label={LABEL[k]} note={NOTE[k]} htmlFor={`env-input-${k}`}>
                         <input
+                          id={`env-input-${k}`}
                           value={draft[k] ?? ''}
                           onChange={(e) => setDraft((d) => ({ ...d, [k]: e.target.value }))}
                           placeholder={SHAPE[k] ?? ''}
@@ -292,9 +339,10 @@ export function EnvSettings() {
                       who rotated the token had to go and find the file. The
                       response says whether one is set and never what it is. */}
                   {g.title === 'env.grpTls' && (draft.VIBEPANEL_TLS_MODE || 'off') === 'acme' && (
-                    <Row name="CLOUDFLARE_API_TOKEN" label="env.lblToken">
+                    <Row name="CLOUDFLARE_API_TOKEN" label="env.lblToken" htmlFor="env-input-CLOUDFLARE_API_TOKEN">
                       <div className="flex flex-wrap items-center gap-2">
                         <input
+                          id="env-input-CLOUDFLARE_API_TOKEN"
                           type="password"
                           value={secret}
                           onChange={(e) => setSecret(e.target.value)}
@@ -312,7 +360,7 @@ export function EnvSettings() {
                           <button
                             type="button"
                             data-testid="env-secret-clear"
-                            onClick={clearSecret}
+                            onClick={() => void clearSecret()}
                             className="vp-press rounded-vp border border-hairline px-2 py-1 text-vp-sm text-ink-2 hover:bg-surface-2 hover:text-ink"
                           >
                             {t('env.tokenClear')}

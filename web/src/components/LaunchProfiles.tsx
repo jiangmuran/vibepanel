@@ -9,6 +9,7 @@ import { envCount, envTemplateFor, looksSecret, profileLabel } from './profiles'
 import { joinArgv, splitArgv } from '../shell'
 import { safeText } from './text'
 import { askConfirm } from './ask'
+import { useSettingsDirty } from './settings/dirty'
 import { t, useLang } from '../i18n'
 
 /** What the editor holds while it is open. A profile, before it is a profile. */
@@ -59,6 +60,7 @@ export function LaunchProfiles() {
   const [profiles, setProfiles] = useState<LaunchProfile[]>([])
   const [draft, setDraft] = useState<Draft | null>(null)
   const [error, setError] = useState('')
+  useSettingsDirty('profiles', draft !== null)
   // For the account picker and the tag on a row. Fetched again whenever the
   // editor opens: the accounts section above is where one is made, a moment
   // before somebody comes down here to use it.
@@ -77,21 +79,31 @@ export function LaunchProfiles() {
     setDraft(d)
   }
 
+  const reorderIds = (ids: string[]) => {
+    // Redrawn before the request, because the alternative is a list that snaps
+    // back to the old order for as long as the round trip takes.
+    setProfiles((cur) => ids.map((id) => cur.find((p) => p.id === id)!).filter(Boolean))
+    void api.reorderLaunchProfiles(ids).catch((e: unknown) => {
+      setError(e instanceof Error ? e.message : String(e))
+      void reload()
+    })
+  }
+
   // The order is the owner's, and it covers built-ins too -- which is why it
   // is one list of ids rather than a sort_index: half the rows have no row.
   const drag = useDragList(
     profiles.map((p) => p.id),
-    (ids) => {
-      // Redrawn from the drag before the request, because the alternative is a
-      // list that snaps back to the old order for as long as the round trip
-      // takes, under the finger that just moved it.
-      setProfiles((cur) => ids.map((id) => cur.find((p) => p.id === id)!).filter(Boolean))
-      void api.reorderLaunchProfiles(ids).catch((e: unknown) => {
-        setError(e instanceof Error ? e.message : String(e))
-        void reload()
-      })
-    },
+    reorderIds,
   )
+
+  const moveByKey = (index: number, delta: -1 | 1) => {
+    const to = index + delta
+    if (to < 0 || to >= profiles.length) return
+    const ids = profiles.map((p) => p.id)
+    const [moved] = ids.splice(index, 1)
+    ids.splice(to, 0, moved)
+    reorderIds(ids)
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -183,6 +195,12 @@ export function LaunchProfiles() {
           ref={(el) => drag.register(p.id, el)}
           data-testid="profile-row"
           data-profile={p.id}
+          onKeyDown={(e) => {
+            if (!e.altKey || !e.shiftKey) return
+            if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+            e.preventDefault()
+            moveByKey(index, e.key === 'ArrowUp' ? -1 : 1)
+          }}
           className={`relative flex items-center gap-2 border-t border-hairline py-2 text-vp-base first:border-t-0 transition-opacity duration-200 ease-vp ${
             drag.draggingId === p.id ? 'opacity-40' : ''
           }`}
@@ -205,6 +223,9 @@ export function LaunchProfiles() {
           )}
           <span
             {...drag.handleProps(p.id)}
+            role="button"
+            tabIndex={0}
+            aria-label={t('profile.reorder')}
             data-testid="profile-grip"
             title={t('profile.reorder')}
             className="vp-tap -ml-1 shrink-0 cursor-grab rounded-md p-0.5 text-ink-2 active:cursor-grabbing"
@@ -244,6 +265,7 @@ export function LaunchProfiles() {
             type="button"
             onClick={() => openEditor(draftOf(p, '', t('profile.copySuffix', { name: profileLabel(p) })))}
             title={t('profile.duplicate')}
+            aria-label={t('profile.duplicate')}
             data-testid="profile-duplicate"
             className="vp-control vp-press"
           >
@@ -253,6 +275,7 @@ export function LaunchProfiles() {
             type="button"
             onClick={() => openEditor(draftOf(p, p.id, profileLabel(p)))}
             title={t('profile.edit')}
+            aria-label={t('profile.edit')}
             data-testid="profile-edit"
             className="vp-control vp-press"
           >
@@ -262,6 +285,7 @@ export function LaunchProfiles() {
             type="button"
             onClick={() => void remove(p)}
             title={t('profile.remove')}
+            aria-label={t('profile.remove')}
             data-testid="profile-remove"
             className="vp-control vp-press"
           >
@@ -385,6 +409,7 @@ function Editor({
           value={draft.name}
           onChange={(e) => onChange({ ...draft, name: e.target.value })}
           placeholder={t('profile.name')}
+          aria-label={t('profile.name')}
           data-testid="profile-name"
           className={field}
         />
@@ -394,6 +419,7 @@ function Editor({
           value={draft.command}
           onChange={(e) => onChange({ ...draft, command: e.target.value })}
           placeholder={t('profile.command')}
+          aria-label={t('profile.command')}
           data-testid="profile-command"
           className={`${field} font-mono`}
         />
@@ -434,6 +460,7 @@ function Editor({
             value={v.name}
             onChange={(e) => setName(i, e.target.value)}
             placeholder={t('profile.envName')}
+            aria-label={t('profile.envName')}
             data-testid="profile-env-name"
             className={`${field} font-mono`}
           />
@@ -442,6 +469,7 @@ function Editor({
             type={v.secret ? 'password' : 'text'}
             onChange={(e) => setVar(i, { value: e.target.value })}
             placeholder={v.secret && v.hasValue ? t('profile.secretKept') : t('profile.envValue')}
+            aria-label={t('profile.envValue')}
             data-testid="profile-env-value"
             className={`${field} font-mono`}
           />
@@ -458,6 +486,7 @@ function Editor({
             type="button"
             onClick={() => removeVar(i)}
             title={t('profile.envRemove')}
+            aria-label={t('profile.envRemove')}
             data-testid="profile-env-remove"
             className="vp-control vp-press"
           >

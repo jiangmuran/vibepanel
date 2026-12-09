@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { AlertTriangle, Loader2, RotateCcw } from 'lucide-react'
 
 import type { LaunchProfile, Project, Session } from '../protocol/wire'
@@ -8,6 +8,7 @@ import { profileLabel, profileOf } from './profiles'
 import { safeText } from './text'
 import { shellQuote } from '../shell'
 import { t, useLang } from '../i18n'
+import { useDialogFocus } from './useDialogFocus'
 
 /**
  * What will be run, and where, before anything is pressed.
@@ -38,6 +39,8 @@ export function RestoreDialog({
   onDone: () => void
 }) {
   useLang()
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(dialogRef, onClose)
   const [chosen, setChosen] = useState<Set<string>>(() => new Set(sessions.map((s) => s.id)))
   const [busy, setBusy] = useState(false)
   const [failures, setFailures] = useState<{ id: string; error?: string }[]>([])
@@ -82,13 +85,18 @@ export function RestoreDialog({
       data-testid="restore-backdrop"
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="vp-restore-title"
+        data-vp-modal="restore"
         className="vp-panel-in flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-vp border border-hairline bg-surface shadow-xl"
         onClick={(e) => e.stopPropagation()}
         data-testid="restore-dialog"
       >
         <div className="flex shrink-0 items-center gap-2 border-b border-hairline px-4 py-2.5">
-          <RotateCcw size={14} className="shrink-0 text-ink-2" />
-          <span className="min-w-0 flex-1 text-vp-md font-semibold">
+          <RotateCcw size={14} className="shrink-0 text-ink-2" aria-hidden="true" />
+          <span id="vp-restore-title" className="min-w-0 flex-1 text-vp-md font-semibold">
             {t('restore.dialogTitle')}
           </span>
           <button
@@ -132,6 +140,7 @@ export function RestoreDialog({
                   type="checkbox"
                   checked={chosen.has(s.id)}
                   onChange={() => toggle(s.id)}
+                  aria-label={safeText(labels.get(s.id) ?? sessionLabel(s))}
                   data-testid="restore-pick"
                   className="mt-1 shrink-0"
                 />

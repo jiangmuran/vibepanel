@@ -67,7 +67,10 @@ export function MachineList({
             data-kind={p.where.kind}
           >
             <div className="flex min-w-0 items-baseline gap-2">
-              <span className="min-w-0 flex-1 truncate font-mono text-vp-sm text-ink" title={`${cmd} (pid ${p.pid})`}>
+              <span
+                className="min-w-0 flex-1 truncate font-mono text-vp-sm text-ink"
+                title={`${cmd} (${t('monitor.pid', { n: p.pid })})`}
+              >
                 {cmd}
               </span>
               <span className="tabular shrink-0 text-vp-sm text-ink">{formatBytes(p.rss)}</span>

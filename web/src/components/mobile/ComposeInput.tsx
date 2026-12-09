@@ -53,9 +53,10 @@ export function ComposeInput({
 }) {
   useLang()
   const chooser = useRef<HTMLInputElement | null>(null)
-  // The last thing actually sent, so a second commit of it is dropped. Cleared
-  // on every change to the box. See isNewSubmission.
-  const lastSent = useRef('')
+  // The last thing actually sent per session, so a second commit of it in the
+  // same session is dropped without blocking an identical command in another.
+  // Cleared on every change to that session's box. See isNewSubmission.
+  const lastSent = useRef<Record<string, string>>({})
   const [text, setText] = useState('')
   const [newline, setNewline] = useState(true)
   // Set when a send did not leave: the words stay in the box and this says
@@ -86,11 +87,12 @@ export function ComposeInput({
     setDrafts((d) => ({ ...d, [shownFor]: text }))
     setShownFor(sessionId)
     setText(drafts[sessionId] ?? '')
+    setUnsent(false)
   }
 
   const send = () => {
-    if (!isNewSubmission(text, lastSent.current)) return
-    lastSent.current = text
+    if (!isNewSubmission(text, lastSent.current[sessionId] ?? '')) return
+    lastSent.current[sessionId] = text
     // A block with line breaks in it is a paste, not typing.
     //
     // Written into the PTY byte by byte it is indistinguishable from someone
@@ -128,7 +130,7 @@ export function ComposeInput({
       // Not connected. The box used to clear regardless, and the text was in
       // no pane after the reconnect. Kept, and not queued: whether it still
       // makes sense to send once the link is back is the person's call.
-      lastSent.current = ''
+      lastSent.current[sessionId] = ''
       setUnsent(true)
       return
     }
@@ -166,15 +168,16 @@ export function ComposeInput({
           type="button"
           onClick={() => chooser.current?.click()}
           title={t('compose.attach')}
+          aria-label={t('compose.attach')}
           data-testid="compose-attach"
-          className="vp-control shrink-0"
+          className="vp-control vp-tap shrink-0"
         >
           <ImagePlus size={15} />
         </button>
         <textarea
           value={text}
           onChange={(e) => {
-            lastSent.current = ''
+            lastSent.current[sessionId] = ''
             setUnsent(false)
             setText(e.target.value)
           }}
@@ -186,6 +189,7 @@ export function ComposeInput({
             }
           }}
           rows={1}
+          aria-label={t('compose.placeholder')}
           placeholder={t('compose.placeholder')}
           data-testid="compose-input"
           className="vp-compose-field max-h-24 min-h-8 flex-1 resize-none border-0 bg-transparent px-1.5 py-1 font-mono text-vp-md text-ink outline-none placeholder:font-sans placeholder:text-ink-3"
@@ -197,7 +201,7 @@ export function ComposeInput({
           data-testid="compose-newline"
           data-on={newline ? 'true' : 'false'}
           aria-pressed={newline}
-          className="vp-control shrink-0"
+          className="vp-control vp-tap shrink-0"
         >
           <CornerDownLeft size={14} />
         </button>
@@ -208,7 +212,7 @@ export function ComposeInput({
             title={t('app.toggleKeys')}
             data-testid="compose-keys-toggle"
             aria-pressed={keysShown}
-            className="vp-control shrink-0"
+            className="vp-control vp-tap shrink-0"
           >
             <Keyboard size={14} />
           </button>
@@ -218,8 +222,9 @@ export function ComposeInput({
           onClick={send}
           disabled={!text || disconnected}
           title={t('compose.send')}
+          aria-label={t('compose.send')}
           data-testid="compose-send"
-          className="vp-primary w-9 shrink-0 px-0"
+          className="vp-primary vp-tap w-9 pointer-coarse:w-11 shrink-0 px-0"
         >
           <Send size={14} />
         </button>

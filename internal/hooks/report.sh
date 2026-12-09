@@ -48,19 +48,19 @@ esac
 # in argv and inherits whatever stdin Codex had, which under `codex exec` from
 # a program is a pipe that never closes. The agents that pipe a document close
 # it. 256 KiB is the panel's own cap; reading past it would only be discarded.
-body=""
+# Stream stdin through a pipe into curl (`--data-binary @-`) rather than
+# capturing into a shell variable and passing on argv: argv hits Linux's
+# 128 KiB MAX_ARG_STRLEN E2BIG limit on 128-256 KiB Stop payloads and exposes
+# smaller prompts in /proc/<pid>/cmdline. When stdin is a terminal or the
+# caller is legacy codex-notify, nothing is read from stdin and curl receives
+# an immediate EOF (empty body).
 if [ "$source" != "codex-notify" ] && [ ! -t 0 ]; then
-  body=$(head -c 262144 2>/dev/null)
-fi
-
-# --insecure is safe and necessary here: the destination is 127.0.0.1, and when
-# the panel is serving TLS its certificate is issued for the public hostname,
-# which a loopback address will never match.
-curl --silent --show-error --insecure --max-time 2 --output /dev/null \
+  head -c 262144 2>/dev/null
+fi | curl --silent --show-error --insecure --max-time 2 --output /dev/null \
   --request POST "$VIBEPANEL_URL/api/hook/state?sessionId=$VIBEPANEL_SESSION_ID&state=$state&source=$source" \
   --header "Authorization: Bearer $VIBEPANEL_TOKEN" \
   --header 'Content-Type: application/json' \
-  --data-binary "$body" \
+  --data-binary @- \
   >/dev/null 2>&1
 
 exit 0

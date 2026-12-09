@@ -1,4 +1,6 @@
 import type { ResourcesView, SystemSample } from '../../protocol/wire'
+import { t } from '../../i18n'
+import { fullest } from './disks'
 
 export type MonitorPosture = 'ok' | 'warn' | 'critical'
 
@@ -34,7 +36,9 @@ export function overallPosture(
 
   const cpu = sample.cpuReadable && sample.cpuPercent !== null ? sample.cpuPercent : 0
   const mem = sample.memTotal > 0 ? ((sample.memTotal - sample.memAvailable) / sample.memTotal) * 100 : 0
-  const disk = sample.diskTotal > 0 ? ((sample.diskTotal - sample.diskFree) / sample.diskTotal) * 100 : 0
+  const disk =
+    fullest(sample)?.pct ??
+    (sample.diskTotal > 0 ? ((sample.diskTotal - sample.diskFree) / sample.diskTotal) * 100 : 0)
 
   if (cpu >= 96 || mem >= 92 || disk >= 95) return 'critical'
   if (resLevel === 'warn' || cpu >= 80 || mem >= 80 || disk >= 88) return 'warn'
@@ -123,8 +127,8 @@ export function formatUptime(seconds: number): string {
   const d = Math.floor(s / 86400)
   const h = Math.floor((s % 86400) / 3600)
   const m = Math.floor((s % 3600) / 60)
-  if (d > 0) return `${d}d ${h}h`
-  if (h > 0) return `${h}h ${m}m`
-  if (m > 0) return `${m}m`
-  return `${s}s`
+  if (d > 0) return t('dur.dayHour', { d, h })
+  if (h > 0) return t('dur.hourMin', { h, m })
+  if (m > 0) return t('dur.min', { n: m })
+  return t('dur.sec', { n: s })
 }

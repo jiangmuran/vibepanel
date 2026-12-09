@@ -568,3 +568,248 @@ func TestTheDoorRefusesTheCookieFromANullOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestPluginHTTPForcesAttachmentEvenWhenProcessSendsInline(t *testing.T) {
+	for _, tc := range []struct {
+		ct, cd, want string
+	}{
+		{"text/html; charset=utf-8", `inline; filename="evil.html"`, "attachment"},
+		{"image/svg+xml", "inline", "attachment"},
+		{"text/html", `attachment; filename="report.html"`, `attachment; filename="report.html"`},
+	} {
+		resp := &http.Response{Header: http.Header{}}
+		resp.Header.Set("Content-Type", tc.ct)
+		resp.Header.Set("Content-Disposition", tc.cd)
+		sanitisePluginResponse(resp)
+		if got := resp.Header.Get("Content-Disposition"); got != tc.want {
+			t.Errorf("ct=%q cd=%q -> Content-Disposition=%q, want %q", tc.ct, tc.cd, got, tc.want)
+		}
+	}
+}
+
+func TestPluginHTTPconfiguredPublicOriginAllowsOwnerCookie(t *testing.T) {
+	ts, srv := newTestServer(t)
+	srv.Cfg.PublicOrigins = []string{"https://panel.example.com"}
+	trusted, err := parseTestCIDRs("127.0.0.1/32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Auth.TrustedProxies = trusted
+	echo, _ := installDoor(t, ts, srv, "owner")
+
+	// Sign in via the reverse-proxy public origin so the session is bound to it.
+	jarClient := anonymousClient(t)
+	loginReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/auth/login",
+		strings.NewReader(`{"username":"tester","password":"a sufficiently long password"}`))
+	loginReq.Header.Set("Content-Type", "application/json")
+	loginReq.Header.Set("Origin", "https://panel.example.com")
+	loginReq.Header.Set("X-Forwarded-Proto", "https")
+	loginReq.Header.Set("X-Forwarded-Host", "panel.example.com")
+	lres, err := jarClient.Do(loginReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lres.Body.Close()
+	if lres.StatusCode != http.StatusOK {
+		t.Fatalf("proxy login = %d", lres.StatusCode)
+	}
+
+	// Proxy forwards Host as upstream (127.0.0.1:<port>), X-Forwarded-* as public domain, and browser sends Origin: https://panel.example.com.
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/plugin-http/door/save", strings.NewReader(`{"ok":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "https://panel.example.com")
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Header.Set("X-Forwarded-Host", "panel.example.com")
+	res, err := jarClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("same-panel reverse-proxy cookie POST = %d %s, want 200", res.StatusCode, raw)
+	}
+	_ = echo
+}
+
+func parseTestCIDRs(cidr string) ([]*net.IPNet, error) {
+	_, n, err := net.ParseCIDR(cidr)
+	if err != nil {
+		return nil, err
+	}
+	return []*net.IPNet{n}, nil
+}
+
+func TestPluginHTTPHMACRateLimitsUnauthenticatedFailures(t *testing.T) {
+	ts, srv := newTestServer(t)
+	installDoor(t, ts, srv, "hmac")
+	anon := anonymousClient(t)
+	saw429 := false
+	for i := 0; i < pluginInboundRejects+5; i++ {
+		r, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/plugin-http/door/hook", strings.NewReader(`{"x":1}`))
+		r.Header.Set("X-Signature-256", "sha256=deadbeef")
+		res, err := anon.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode == http.StatusTooManyRequests {
+			saw429 = true
+			break
+		}
+	}
+	if !saw429 {
+		t.Fatalf("repeated failed hmac requests were never rate-limited with 429")
+	}
+	_, logBody := doJSON(t, ts, http.MethodGet, "/api/settings/plugins/door/server/log", "")
+	if n := strings.Count(string(logBody), "failed the secret check"); n > 3 {
+		t.Errorf("pluginLog flooded with %d failure lines from one IP, want <= 3", n)
+	}
+}
+
+func TestPluginHTTPWebSocketUpgradeAndNoStreamGuard(t *testing.T) {
+	t.Run("stream true upgrades cleanly and duplexes", func(t *testing.T) {
+		ts, srv := newTestServer(t)
+		installDoor(t, ts, srv, "token")
+		sock, _, ok := srv.pluginSocketFor("door")
+		if !ok {
+			t.Fatal("no socket")
+		}
+		// Replace listener with one that supports /ws 101 upgrade.
+		_ = os.Remove(sock)
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ln.Close() })
+		go func() {
+			_ = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hj, ok := w.(http.Hijacker)
+				if !ok {
+					http.Error(w, "no hijack", 500)
+					return
+				}
+				conn, brw, err := hj.Hijack()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				_, _ = brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+				_ = brw.Flush()
+				line, err := brw.ReadString('\n')
+				if err != nil {
+					return
+				}
+				_, _ = brw.WriteString("echo:" + line)
+				_ = brw.Flush()
+			}))
+		}()
+
+		_, body := doJSON(t, ts, http.MethodPost, "/api/settings/plugins/door/tokens", `{"name":"ws"}`)
+		var made struct {
+			Token string `json:"token"`
+		}
+		_ = json.Unmarshal(body, &made)
+
+		addr := strings.TrimPrefix(ts.URL, "http://")
+		conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		fmt.Fprintf(conn, "GET /api/plugin-http/door/ws HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", addr, made.Token)
+		br := bufio.NewReader(conn)
+		statusLine, err := br.ReadString('\n')
+		if err != nil || !strings.Contains(statusLine, "101") {
+			t.Fatalf("upgrade status = %q, err = %v; want 101 Switching Protocols", statusLine, err)
+		}
+		for {
+			h, err := br.ReadString('\n')
+			if err != nil {
+				t.Fatal(err)
+			}
+			if h == "\r\n" {
+				break
+			}
+		}
+		if _, err := conn.Write([]byte("ping\n")); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := br.ReadString('\n')
+		if err != nil || reply != "echo:ping\n" {
+			t.Fatalf("duplex reply = %q, err = %v; want echo:ping", reply, err)
+		}
+	})
+
+	t.Run("stream false strips Upgrade and rejects unsolicited 101", func(t *testing.T) {
+		ts, srv := newTestServer(t)
+		manifest := strings.Replace(httpProcessManifest("owner"), `"stream": true`, `"stream": false`, 1)
+		if status, body := postZip(t, ts, pluginZip(t, manifest, map[string]string{"cmd.sh": "sleep 60"})); status != http.StatusCreated {
+			t.Fatalf("add: %d %s", status, body)
+		}
+		if status, _ := doJSON(t, ts, http.MethodPost, "/api/settings/plugins/door/install", `{"caps":[]}`); status != http.StatusOK {
+			t.Fatal("install")
+		}
+		if status, _ := doJSON(t, ts, http.MethodPut, "/api/settings/plugins/door/secrets/HOOK_SECRET", `{"value":"s3cret"}`); status != http.StatusNoContent {
+			t.Fatal("secret")
+		}
+		if status, _ := doJSON(t, ts, http.MethodPost, "/api/settings/plugins/door/enable", `{}`); status != http.StatusOK {
+			t.Fatal("enable")
+		}
+		srv.serviceCtx = t.Context()
+		srv.ensurePluginProcesses(t.Context())
+		var sock string
+		waitFor(t, "socket", 5000, func() bool {
+			s, _, ok := srv.pluginSocketFor("door")
+			sock = s
+			return ok
+		})
+		_ = os.Remove(sock)
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ln.Close() })
+		go func() {
+			_ = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/unsolicited101" {
+					hj, _ := w.(http.Hijacker)
+					conn, brw, _ := hj.Hijack()
+					defer conn.Close()
+					_, _ = brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+					_ = brw.Flush()
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]string{
+					"upgrade":    r.Header.Get("Upgrade"),
+					"connection": r.Header.Get("Connection"),
+				})
+			}))
+		}()
+
+		req := doorReq(t, ts, http.MethodGet, "/api/plugin-http/door/check", "", map[string]string{
+			"Connection": "Upgrade",
+			"Upgrade":    "websocket",
+		})
+		res, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK || strings.Contains(strings.ToLower(string(raw)), "websocket") {
+			t.Fatalf("stream:false forwarded Upgrade header: %d %s", res.StatusCode, raw)
+		}
+
+		res2, err := ts.Client().Get(ts.URL + "/api/plugin-http/door/unsolicited101")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res2.Body.Close()
+		if res2.StatusCode != http.StatusBadGateway {
+			t.Fatalf("unsolicited 101 on stream:false = %d, want 502", res2.StatusCode)
+		}
+	})
+}

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, RefObject } from 'react'
 
 import { isEnter } from '../components/enter'
@@ -64,7 +64,7 @@ export interface DragOptions {
   onHeld: (kind: DragKind, id: string) => void
 }
 
-interface Ui {
+export interface DragUi {
   setLifted: (v: Lifted | null) => void
   setOver: (v: string | null) => void
   setLanded: (v: { kind: DragKind; id: string } | null) => void
@@ -98,7 +98,8 @@ interface Press {
   target: string
 }
 
-const sel = (attr: string, id: string) => `[${attr}="${CSS.escape(id)}"]`
+const esc = (s: string) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(s) : s.replace(/["\\]/g, '\\$&'))
+const sel = (attr: string, id: string) => `[${attr}="${esc(id)}"]`
 
 function buzz(ms: number) {
   try {
@@ -113,14 +114,39 @@ function buzz(ms: number) {
  * drag is sixty writes a second to the DOM and a handful of state changes in
  * its whole life, and only the second belong in a render.
  */
-function controller(ui: Ui) {
+export function createDragController(ui: DragUi) {
   let current: DragOptions | null = null
   const opts = () => current!
   let press: Press | null = null
   let raf = 0
   let landTimer = 0
   let listeners: (() => void) | null = null
+  let swallow: ((e: MouseEvent) => void) | null = null
+  let still: ((e: MouseEvent) => void) | null = null
+  let clear: (() => void) | null = null
+  let clearTimer = 0
   const touched = new Set<HTMLElement>()
+
+  const clearDropGuard = () => {
+    if (clearTimer) {
+      window.clearTimeout(clearTimer)
+      clearTimer = 0
+    }
+    if (swallow) {
+      window.removeEventListener('click', swallow, true)
+      swallow = null
+    }
+    if (still) {
+      window.removeEventListener('mousedown', still, true)
+      still = null
+    }
+    if (clear) {
+      window.removeEventListener('pointerup', clear, true)
+      window.removeEventListener('pointercancel', clear, true)
+      window.removeEventListener('mouseup', clear, true)
+      clear = null
+    }
+  }
 
   const unitOf = (kind: DragKind, id: string) =>
     opts().nav.current?.querySelector<HTMLElement>(
@@ -253,15 +279,70 @@ function controller(ui: Ui) {
     const st = press
     press = null
     cancelAnimationFrame(raf)
+    raf = 0
     listeners?.()
     listeners = null
-    if (!st) return
+    if (!commit) clearDropGuard()
+    if (typeof document !== 'undefined') document.documentElement.removeAttribute('data-vp-dragging')
+    if (!st) {
+      current?.nav.current?.removeAttribute('data-dragging')
+      return
+    }
     window.clearTimeout(st.timer)
-    if (!st.lifted) return
+    if (!st.lifted) {
+      current?.nav.current?.removeAttribute('data-dragging')
+      return
+    }
     const o = opts()
     const { model, words } = o
     const nav = o.nav.current
     const name = model.name(st.kind, st.id)
+
+    if (commit && st.via === 'pointer') {
+      clearDropGuard()
+      if (st.touch) {
+        // The touch press can synthesise a delayed tap (mousedown + click) a
+        // task after touchend: swallow the click so dropping on a row does not
+        // select it or close the phone's drawer, and prevent the synthetic
+        // mousedown from blurring a rename opened by holding in place.
+        const onSwallow = (e: MouseEvent) => {
+          e.stopPropagation()
+          e.preventDefault()
+          if (swallow === onSwallow) {
+            window.removeEventListener('click', onSwallow, true)
+            swallow = null
+          }
+        }
+        const onStill = (e: MouseEvent) => e.preventDefault()
+        swallow = onSwallow
+        still = onStill
+        window.addEventListener('click', onSwallow, true)
+        window.addEventListener('mousedown', onStill, true)
+        clearTimer = window.setTimeout(clearDropGuard, 400)
+      } else {
+        // Mouse drop: swallow at most the synchronous synthesis click from
+        // this release, and clear immediately after so neither mousedown focus
+        // nor a fast second click within 400ms is ever blocked.
+        const onSwallow = (e: MouseEvent) => {
+          e.stopPropagation()
+          e.preventDefault()
+          clearDropGuard()
+        }
+        const onMouseUp = () => {
+          if (clear === onMouseUp) {
+            window.removeEventListener('mouseup', onMouseUp, true)
+            clear = null
+          }
+          if (clearTimer) window.clearTimeout(clearTimer)
+          clearTimer = window.setTimeout(clearDropGuard, 0)
+        }
+        swallow = onSwallow
+        clear = onMouseUp
+        window.addEventListener('click', onSwallow, true)
+        window.addEventListener('mouseup', onMouseUp, true)
+        clearTimer = window.setTimeout(clearDropGuard, 0)
+      }
+    }
 
     let projects: string[] | null = null
     let into: string | null = null
@@ -350,31 +431,6 @@ function controller(ui: Ui) {
     if (st.via === 'pointer') {
       buzz(10)
       document.documentElement.setAttribute('data-vp-dragging', '')
-      // The press ends in a click on whatever is under it, which on a row
-      // selects the session -- and on a phone closes the drawer the drop
-      // just happened in. Capture phase, before the row's own handler; taken
-      // away a moment after the finger lifts rather than at once, because on
-      // a phone the click is made from the tap after touchend, a task later.
-      const swallow = (e: MouseEvent) => {
-        e.stopPropagation()
-        e.preventDefault()
-        window.removeEventListener('click', swallow, true)
-      }
-      window.addEventListener('click', swallow, true)
-      // The mousedown a phone makes from the same tap, a few milliseconds
-      // after the finger lifts, moves focus to wherever it lands -- which
-      // blurred the name a hold had just opened, so the rename shut again
-      // about one time in three. Only its default goes, and only until
-      // 400ms after the drop, the same window the click has.
-      const still = (e: MouseEvent) => e.preventDefault()
-      window.addEventListener('mousedown', still, true)
-      const clear = () =>
-        window.setTimeout(() => {
-          window.removeEventListener('click', swallow, true)
-          window.removeEventListener('mousedown', still, true)
-        }, 400)
-      window.addEventListener('pointerup', clear, { once: true, capture: true })
-      window.addEventListener('pointercancel', clear, { once: true, capture: true })
     }
     unit.setAttribute('data-lifted-unit', st.via)
     touched.add(unit)
@@ -483,9 +539,14 @@ function controller(ui: Ui) {
     /** Whether a lifted finger's moves should be kept from the page. */
     holding: () => press?.lifted === true,
     dispose: () => {
+      end(false)
+      clearDropGuard()
       cancelAnimationFrame(raf)
+      raf = 0
       window.clearTimeout(landTimer)
+      landTimer = 0
       listeners?.()
+      listeners = null
     },
 
     pointerDown(kind: DragKind, id: string, from: string, handle: boolean, e: ReactPointerEvent) {
@@ -497,6 +558,7 @@ function controller(ui: Ui) {
       // The grip is inside the header: the header's own handler must not
       // start a second press for the same pointer.
       if (handle) e.stopPropagation()
+      clearDropGuard()
       const st = fresh(kind, id, from, handle, 'pointer')
       st.pointerId = e.pointerId
       st.touch = e.pointerType !== 'mouse'
@@ -590,7 +652,7 @@ export function useSidebarDrag(opts: DragOptions) {
   // a lifted project's sessions to stay folded until it has arrived.
   const [landed, setLanded] = useState<{ kind: DragKind; id: string } | null>(null)
   const [said, setSaid] = useState('')
-  const [ctl] = useState(() => controller({ setLifted, setOver, setLanded, setSaid }))
+  const [ctl] = useState(() => createDragController({ setLifted, setOver, setLanded, setSaid }))
   // Before any handler can run, and after every render: a drag reads the
   // model of the render it is drawn over, not of the one it started in.
   useLayoutEffect(() => {
@@ -645,5 +707,7 @@ export function useSidebarDrag(opts: DragOptions) {
   const key = (kind: DragKind, id: string, from: string, e: ReactKeyboardEvent, handle = false) =>
     ctl.keyDown(kind, id, from, handle, e)
 
-  return { lifted, over, landed, said, source, key }
+  const cancel = useCallback(() => ctl.end(false), [ctl])
+
+  return { lifted, over, landed, said, source, key, cancel }
 }

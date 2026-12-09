@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -90,5 +91,46 @@ func TestAnAttachmentReachesThePhone(t *testing.T) {
 	last := r.ad.sent[len(r.ad.sent)-1]
 	if last.Card == nil || !strings.Contains(last.Card.Body, "report.pdf") || !strings.Contains(last.Card.Body, "attachments/report.pdf") {
 		t.Errorf("the file card: %+v", last.Card)
+	}
+}
+
+func TestSilenceRuleAndToolMatchApplyToNoticesAndAttachments(t *testing.T) {
+	r := newRig(t, Capabilities{Proactive: true, Buttons: true, Images: true})
+	r.peer("me", store.PeerPaired, store.ModeNormal)
+	r.peer("other", store.PeerPaired, store.ModeNormal)
+
+	claudeRow := r.session("s-claude", "claude-job", "claude", session.StateWorking)
+	codexRow := r.session("s-codex", "codex-job", "codex", session.StateWorking)
+
+	// Rule 1 silences tool=claude (To: []); Rule 2 routes tool=codex only to
+	// r.ad.kind+":me". Previously Tool was omitted on Notify/SendAttachment and
+	// To: [] set Send=false without Silenced=true, causing silenced notices and
+	// attachments to broadcast to every paired peer.
+	raw, err := json.Marshal(Routes{
+		Rules: []Rule{
+			{ID: "r1", Name: "silence claude", Enabled: true, Match: Match{Tools: []string{"claude"}}, To: []string{}},
+			{ID: "r2", Name: "codex to me", Enabled: true, Match: Match{Tools: []string{"codex"}}, To: []string{r.ad.kind + ":me"}},
+		},
+		Default: DefaultRoutes().Default,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.db.SetSetting(r.ctx, RoutesKey, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := r.b.Notify(r.ctx, claudeRow, Notice{Text: "should be silenced"}); got != 0 {
+		t.Fatalf("silenced claude Notify delivered to %d peers, want 0", got)
+	}
+	if got := r.b.SendAttachment(r.ctx, claudeRow, "a.png", []byte("png"), "image/png", "", ""); got != 0 {
+		t.Fatalf("silenced claude SendAttachment delivered to %d peers, want 0", got)
+	}
+
+	if got := r.b.Notify(r.ctx, codexRow, Notice{Text: "only for me"}); got != 1 {
+		t.Fatalf("tool-matched codex Notify delivered to %d peers, want 1", got)
+	}
+	if got := r.b.SendAttachment(r.ctx, codexRow, "b.png", []byte("png"), "image/png", "", ""); got != 1 {
+		t.Fatalf("tool-matched codex SendAttachment delivered to %d peers, want 1", got)
 	}
 }

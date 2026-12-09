@@ -144,6 +144,10 @@ func (s *Server) handlePutPagesRoot(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		dir = filepath.Clean(dir)
+		if msg := s.storageConflict(r.Context(), "pages", dir); msg != "" {
+			writeErrCode(w, http.StatusBadRequest, codeStorageOverlap, msg)
+			return
+		}
 		if err := usableDir(dir); err != nil {
 			writeErr(w, http.StatusBadRequest, fmt.Sprintf("%s: %v", dir, err))
 			return

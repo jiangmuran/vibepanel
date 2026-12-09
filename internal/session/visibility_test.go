@@ -2,6 +2,8 @@ package session
 
 import (
 	"context"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -385,6 +387,10 @@ func TestCatchUpAfterRingOverflowDoesNotDropOnNextLiveOutput(t *testing.T) {
 	_, _ = live.ring.Write(big)
 	live.mu.Unlock()
 
+	// Exercise the synchronous full-ring fallback (> subscriberBytes) when no
+	// snapshot capture is configured; the async capture path is covered below.
+	live.captureSnapshot = nil
+
 	// Unhiding queues EventCatchUp (size > subscriberBytes).
 	live.SetHidden(sub, false)
 
@@ -430,5 +436,206 @@ func TestCatchUpAfterRingOverflowDoesNotDropOnNextLiveOutput(t *testing.T) {
 			}
 			return
 		}
+	}
+}
+
+func TestUnhidingAfterRingOverflowRebuildsFromCaptureAsynchronously(t *testing.T) {
+	live := attachedFor(t, "vp_vis_async_capture")
+
+	sub, _ := live.Subscribe("desktop")
+	defer live.Unsubscribe(sub)
+	// Drain initial EventSize.
+	for {
+		select {
+		case ev := <-sub.Events:
+			sub.Took(ev)
+		default:
+			goto drained
+		}
+	}
+drained:
+
+	live.SetHidden(sub, true)
+	overflow(t, live)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	live.captureSnapshot = func(context.Context, int) (tmux.Snapshot, error) {
+		close(entered)
+		<-release
+		return tmux.Snapshot{
+			History:    "HISTORY_FROM_TMUX",
+			Screen:     "SCREEN_FROM_TMUX",
+			PaneHeight: 24,
+		}, nil
+	}
+
+	// SetHidden(false) must return immediately rather than blocking the caller
+	// (WS readLoop) or holding l.mu while tmux captures the pane.
+	doneShow := make(chan struct{})
+	go func() {
+		live.SetHidden(sub, false)
+		close(doneShow)
+	}()
+	select {
+	case <-doneShow:
+	case <-time.After(2 * time.Second):
+		t.Fatal("SetHidden(false) blocked waiting for captureSnapshot")
+	}
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("captureSnapshot was never started after unhiding an overflowed ring")
+	}
+
+	// Output arriving while the capture is in flight must not block on l.mu,
+	// must not reach sub ahead of EventCatchUp, and must appear in the
+	// catch-up's stitched tail.
+	during := []byte("WRITTEN_DURING_CAPTURE\r\n")
+	live.mu.Lock()
+	_, _ = live.ring.Write(during)
+	live.broadcastLocked(Event{Kind: EventOutput, Data: during})
+	live.mu.Unlock()
+
+	select {
+	case ev := <-sub.Events:
+		t.Fatalf("live event %+v arrived ahead of EventCatchUp while capture was in flight", ev.Kind)
+	default:
+	}
+
+	close(release)
+
+	var catchUp Event
+	select {
+	case catchUp = <-sub.Events:
+		sub.Took(catchUp)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for async EventCatchUp")
+	}
+	if catchUp.Kind != EventCatchUp || catchUp.Replay.Continued {
+		t.Fatalf("got kind=%v continued=%v, want non-continuing snapshot EventCatchUp",
+			catchUp.Kind, catchUp.Replay.Continued)
+	}
+	body := string(catchUp.Replay.Data)
+	hIdx := strings.Index(body, "HISTORY_FROM_TMUX")
+	sIdx := strings.Index(body, "SCREEN_FROM_TMUX")
+	dIdx := strings.Index(body, "WRITTEN_DURING_CAPTURE")
+	if hIdx < 0 || sIdx < hIdx || dIdx < sIdx {
+		t.Fatalf("snapshot catch-up indices history=%d screen=%d during=%d in %q", hIdx, sIdx, dIdx, body)
+	}
+
+	// Live output resumes seamlessly after EventCatchUp.
+	after := []byte("WRITTEN_AFTER_CAPTURE\r\n")
+	live.mu.Lock()
+	_, _ = live.ring.Write(after)
+	live.broadcastLocked(Event{Kind: EventOutput, Data: after})
+	live.mu.Unlock()
+
+	select {
+	case ev := <-sub.Events:
+		sub.Took(ev)
+		if ev.Kind != EventOutput || string(ev.Data) != string(after) {
+			t.Fatalf("got %+v (%q), want live EventOutput %q", ev.Kind, ev.Data, after)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("live output did not resume after async EventCatchUp")
+	}
+
+	// Generation guard: hiding again while a capture is in flight cancels that
+	// stale catch-up so nothing is delivered to an off-screen viewer.
+	live.SetHidden(sub, true)
+	live.mu.Lock()
+	since := sub.sentUntil
+	chunk := []byte(strings.Repeat("spinner-redraw ", 1024))
+	for i := 0; ; i++ {
+		if _, _, ok := live.ring.SnapshotFrom(since); !ok && live.ring.Overflowed() {
+			break
+		}
+		if i > 4096 {
+			live.mu.Unlock()
+			t.Fatal("the ring never wrapped past sub.sentUntil")
+		}
+		_, _ = live.ring.Write(chunk)
+	}
+	live.mu.Unlock()
+	entered2 := make(chan struct{})
+	release2 := make(chan struct{})
+	live.captureSnapshot = func(context.Context, int) (tmux.Snapshot, error) {
+		close(entered2)
+		<-release2
+		return tmux.Snapshot{Screen: "STALE_CAPTURE", PaneHeight: 24}, nil
+	}
+	live.SetHidden(sub, false)
+	<-entered2
+	live.SetHidden(sub, true)
+	close(release2)
+	time.Sleep(50 * time.Millisecond)
+	select {
+	case ev := <-sub.Events:
+		t.Fatalf("re-hidden subscriber received stale async event %+v", ev.Kind)
+	default:
+	}
+}
+
+func TestClaimingControlOnVisibilityChangeAdoptsStoredScheme(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close() //nolint:errcheck
+	defer w.Close() //nolint:errcheck
+
+	readReport := func() string {
+		_ = r.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+		buf := make([]byte, 64)
+		n, _ := r.Read(buf)
+		return string(buf[:n])
+	}
+
+	now := time.Now()
+	l := &Live{
+		ptmx:          w,
+		ring:          NewRingBuffer(4096),
+		modes:         newModeTracker(),
+		subs:          map[*Subscriber]struct{}{},
+		schemeReports: true,
+		cols:          120,
+		rows:          40,
+		now:           func() time.Time { return now },
+	}
+
+	desk, _ := l.Subscribe("desk")
+	defer l.Unsubscribe(desk)
+	if !l.SetScheme("desk", false) || l.Dark() {
+		t.Fatal("desk should start driving with light scheme")
+	}
+	_ = readReport()
+
+	// Phone subscribes hidden (and later backgrounded) and reports dark: stored
+	// in l.schemes["phone"] without disturbing desk's light scheme.
+	phone, _ := l.SubscribeView("phone", true, true, Resume{})
+	defer l.Unsubscribe(phone)
+	if l.SetScheme("phone", true) || l.Dark() {
+		t.Fatal("hidden/background phone should not override desk's light scheme")
+	}
+	if got := readReport(); got != "" {
+		t.Fatalf("unexpected scheme report %q while phone is passive", got)
+	}
+
+	// Desk hides and its grace period expires.
+	l.SetHidden(desk, true)
+	now = now.Add(controllerGrace + time.Second)
+
+	// Phone unhides and comes to the foreground: claiming control must adopt
+	// phone's stored dark scheme and write the DSR 997 dark report to tmux.
+	l.SetVisibility(phone, false, false)
+	if got := l.Controller(); got != "phone" {
+		t.Fatalf("controller = %q, want phone", got)
+	}
+	if !l.Dark() {
+		t.Fatal("session kept desk's light scheme after phone claimed control on SetVisibility")
+	}
+	if got := readReport(); got != "\x1b[?997;1n" {
+		t.Fatalf("ptmx scheme report = %q, want dark DSR 997 \\x1b[?997;1n", got)
 	}
 }

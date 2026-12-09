@@ -2,10 +2,11 @@ package httpapi
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/jiangmuran/vibepanel/internal/auth"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,9 +15,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jiangmuran/vibepanel/internal/auth"
 	"github.com/jiangmuran/vibepanel/internal/selfupdate"
 )
 
@@ -505,6 +508,7 @@ func TestElevatedUpgrade(t *testing.T) {
 				if n := r.ranCount(t, 0); n != 0 {
 					t.Fatalf("the upgrade ran %d times before sudo let it", n)
 				}
+				r.srv.Auth.Throttle.Succeed("127.0.0.1")
 				if a := r.apply(t, fakeUserPW); a.code != http.StatusOK || !a.Elevated {
 					t.Errorf("the right password: %d %q, want 200 elevated", a.code, a.Error)
 				}
@@ -566,6 +570,7 @@ func TestElevatedUpgrade(t *testing.T) {
 				if a := r.apply(t, fakeUserPW); a.code != http.StatusForbidden || a.Reason != refusedWrongPassword || a.AskedFor != "root" {
 					t.Errorf("the user's password: %d %q for %q, want 403 %s for root", a.code, a.Reason, a.AskedFor, refusedWrongPassword)
 				}
+				r.srv.Auth.Throttle.Succeed("127.0.0.1")
 				if a := r.apply(t, fakeRootPW); a.code != http.StatusOK {
 					t.Errorf("root's password: %d %q %q, want 200", a.code, a.Reason, a.Error)
 				}
@@ -610,6 +615,7 @@ func TestElevatedUpgrade(t *testing.T) {
 				if a.Reason != refusedWrongPassword || strings.Contains(a.Error, "lecture") || strings.Contains(a.Error, "#1)") {
 					t.Errorf("a wrong password under the lecture: %q shown as %q", a.Reason, a.Error)
 				}
+				r.srv.Auth.Throttle.Succeed("127.0.0.1")
 				if b := r.apply(t, fakeUserPW); b.code != http.StatusOK {
 					t.Errorf("the right password under the lecture: %d %q", b.code, b.Error)
 				}
@@ -806,6 +812,7 @@ func TestElevatedUpgradeAgainstRealSudo(t *testing.T) {
 	}
 	accepted := func(pw string) {
 		t.Helper()
+		srv.Auth.Throttle.Succeed("127.0.0.1")
 		if a := answer(pw); a.code != http.StatusOK || !a.Elevated {
 			t.Errorf("%s: %d %q %q, want 200 elevated", variant, a.code, a.Reason, a.Error)
 		}
@@ -873,4 +880,107 @@ func TestElevatedUpgradeAgainstRealSudo(t *testing.T) {
 	default:
 		t.Fatalf("unknown variant %q", variant)
 	}
+}
+
+func TestElevatedUpgradeHardening(t *testing.T) {
+	t.Run("rejects newlines and chunked non-JSON or unknown fields", func(t *testing.T) {
+		r := newSudoRig(t, "classic", "password")
+		for _, badPW := range []string{"secret\ninjected", "secret\rinjected"} {
+			if a := r.apply(t, badPW); a.code != http.StatusBadRequest {
+				t.Errorf("password with newline (%q): %d %q, want 400", badPW, a.code, a.Error)
+			}
+		}
+		if recs := r.records(t); len(recs) != 0 {
+			t.Errorf("sudo ran %d times on a newline-containing password", len(recs))
+		}
+
+		// Chunked body (ContentLength == -1) with text/plain is rejected as 415.
+		req1, _ := http.NewRequest(http.MethodPost, r.ts.URL+"/api/update", io.NopCloser(strings.NewReader(`{"expected":"v1.0.0"}`)))
+		req1.ContentLength = -1
+		req1.Header.Set("Content-Type", "text/plain")
+		res1, err := r.ts.Client().Do(req1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res1.Body.Close()
+		if res1.StatusCode != http.StatusUnsupportedMediaType {
+			t.Errorf("chunked text/plain POST /api/update = %d, want 415", res1.StatusCode)
+		}
+
+		// Chunked body (ContentLength == -1) with unknown field is rejected as 400.
+		req2, _ := http.NewRequest(http.MethodPost, r.ts.URL+"/api/update", io.NopCloser(strings.NewReader(`{"unknownField":123}`)))
+		req2.ContentLength = -1
+		req2.Header.Set("Content-Type", "application/json")
+		res2, err := r.ts.Client().Do(req2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res2.Body.Close()
+		if res2.StatusCode != http.StatusBadRequest {
+			t.Errorf("chunked unknown field POST /api/update = %d, want 400", res2.StatusCode)
+		}
+	})
+
+	t.Run("throttles wrong password and audits refusal without password", func(t *testing.T) {
+		r := newSudoRig(t, "classic", "password")
+		bad := "wrong-sudo-secret"
+		a := r.apply(t, bad)
+		if a.code != http.StatusForbidden || a.Reason != refusedWrongPassword {
+			t.Fatalf("first wrong password = %d %q, want 403 %s", a.code, a.Reason, refusedWrongPassword)
+		}
+		if r.srv.Auth.Throttle.Failures("127.0.0.1") != 1 {
+			t.Errorf("throttle failures = %d, want 1", r.srv.Auth.Throttle.Failures("127.0.0.1"))
+		}
+		// Immediate retry hits 429 Too Many Requests without spawning sudo again.
+		b := r.apply(t, bad)
+		if b.code != http.StatusTooManyRequests {
+			t.Errorf("immediate retry after wrong password = %d %q, want 429", b.code, b.Error)
+		}
+		if len(r.records(t)) != 1 {
+			t.Errorf("sudo spawned %d times across throttled retry, want 1", len(r.records(t)))
+		}
+		entries, err := r.srv.DB.RecentAuditPrefix(context.Background(), "update.", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, e := range entries {
+			if strings.Contains(e.Detail, bad) {
+				t.Fatalf("audit leaked password: %+v", e)
+			}
+			if e.Event == "update.elevate_refused" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("expected update.elevate_refused audit entry, got %+v", entries)
+		}
+	})
+
+	t.Run("serializes concurrent applyElevated with 409 Conflict", func(t *testing.T) {
+		r := newSudoRig(t, "classic", "hang")
+		old := elevatedStartWait
+		elevatedStartWait = 400 * time.Millisecond
+		t.Cleanup(func() { elevatedStartWait = old })
+
+		codes := make([]int, 2)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			codes[0] = r.apply(t, fakeUserPW).code
+		}()
+		time.Sleep(60 * time.Millisecond)
+		go func() {
+			defer wg.Done()
+			codes[1] = r.apply(t, fakeUserPW).code
+		}()
+		wg.Wait()
+		if codes[0] != http.StatusGatewayTimeout || codes[1] != http.StatusConflict {
+			t.Errorf("concurrent applyElevated codes = %v, want [504 409]", codes)
+		}
+		if n := len(r.records(t)); n != 1 {
+			t.Errorf("concurrent requests spawned %d sudo processes, want 1", n)
+		}
+	})
 }

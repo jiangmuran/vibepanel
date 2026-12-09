@@ -188,8 +188,18 @@ export function dragRows(dy: number, rowHeight: number, carried: number) {
  * A function of three values so it can be tested: the branch it replaces could
  * be deleted without failing anything, which is how the wrong half shipped.
  */
-export function scrollAction(mouseTracking: string, fullscreen: boolean, baseY: number): 'wheel' | 'arrows' | 'buffer' | 'none' {
-  if (mouseTracking !== 'none') return 'wheel'
+export function mouseEncoding(term: Pick<Terminal, 'modes'>): string {
+  const core = (term as unknown as { _core?: { coreMouseService?: { activeEncoding?: string } } })._core
+  return core?.coreMouseService?.activeEncoding ?? ''
+}
+
+export function scrollAction(
+  mouseTracking: string,
+  fullscreen: boolean,
+  baseY: number,
+  encoding = 'SGR',
+): 'wheel' | 'arrows' | 'buffer' | 'none' {
+  if (mouseTracking !== 'none') return encoding === 'SGR' ? 'wheel' : baseY > 0 ? 'buffer' : 'none'
   if (fullscreen) return 'arrows'
   return baseY > 0 ? 'buffer' : 'none'
 }
@@ -277,7 +287,12 @@ export function attachTouchSelection(
   }
 
   const onStart = (e: TouchEvent) => {
-    if (e.touches.length !== 1) return
+    if (e.touches.length !== 1) {
+      cancelHold()
+      startPoint = null
+      scrolling = false
+      return
+    }
     const t = e.touches[0]
     startPoint = { x: t.clientX, y: t.clientY }
     lastY = t.clientY
@@ -303,6 +318,10 @@ export function attachTouchSelection(
   }
 
   const onMove = (e: TouchEvent) => {
+    if (!selecting && e.touches.length !== 1) {
+      cancelHold()
+      return
+    }
     const t = e.touches[0]
     if (!t) return
     if (!selecting) {
@@ -359,6 +378,7 @@ export function attachTouchSelection(
           term.modes.mouseTrackingMode,
           isFullscreen?.() ?? false,
           term.buffer.active.baseY,
+          mouseEncoding(term),
         )
         if (action === 'wheel' && send && notch.rows !== 0) {
           // The application's scroll, not the terminal's. Down reveals what

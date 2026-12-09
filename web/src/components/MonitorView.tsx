@@ -499,26 +499,36 @@ function CoreMicroStrip({ cores, packages }: { cores: number[]; packages?: numbe
         <span>{t('monitor.coresGrid')}</span>
         {label && <span className="tabular text-ink">{label}</span>}
       </div>
-      <div className="space-y-1.5" onPointerLeave={() => setHoverCore(null)} aria-hidden="true">
+      <div className="space-y-1.5" onPointerLeave={() => setHoverCore(null)}>
         {groups.map(({ pkg, idx }) => (
           <div key={pkg ?? 'all'}>
             {pkg !== null && <div className="mb-0.5 text-vp-xs text-ink-3">{t('monitor.package', { n: pkg })}</div>}
             {idx.length <= 32 ? (
               // Bars, up to 32: each one has room to be read as a height.
               <div className="flex h-5 items-end gap-1">
-                {idx.map((i) => (
-                  <div
-                    key={i}
-                    data-testid="monitor-core"
-                    onPointerEnter={() => setHoverCore(i)}
-                    className="flex h-full min-w-0 flex-1 items-end overflow-hidden rounded-full bg-surface-2"
-                  >
-                    <span
-                      className="w-full rounded-full transition-[height] duration-300 ease-vp"
-                      style={{ height: `${Math.max(10, pct[i] ?? 0)}%`, background: pressureTone(pct[i] ?? 0, 75, 92) }}
-                    />
-                  </div>
-                ))}
+                {idx.map((i) => {
+                  const coreText = `${t('monitor.coreN', { n: String(i) })} · ${Math.round(pct[i] ?? 0)}%`
+                  return (
+                    <div
+                      key={i}
+                      tabIndex={0}
+                      role="img"
+                      aria-label={coreText}
+                      title={coreText}
+                      data-testid="monitor-core"
+                      onPointerEnter={() => setHoverCore(i)}
+                      onPointerDown={() => setHoverCore(i)}
+                      onFocus={() => setHoverCore(i)}
+                      onBlur={() => setHoverCore((c) => (c === i ? null : c))}
+                      className="flex h-full min-w-0 flex-1 items-end overflow-hidden rounded-full bg-surface-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+                    >
+                      <span
+                        className="w-full rounded-full transition-[height] duration-300 ease-vp"
+                        style={{ height: `${Math.max(10, pct[i] ?? 0)}%`, background: pressureTone(pct[i] ?? 0, 75, 92) }}
+                      />
+                    </div>
+                  )
+                })}
               </div>
             ) : (
               // Past 32, a grid of cells, one per core, coloured by load.
@@ -526,16 +536,24 @@ function CoreMicroStrip({ cores, packages }: { cores: number[]; packages?: numbe
               // one became a 50% bar: the single-threaded job this view
               // exists to show was the thing it hid. A cell keeps every core
               // and still fits 128 in four rows. The colour is not alone:
-              // the label above names the busiest, and hovering says each.
+              // the label above names the busiest, and hovering or focusing says each.
               <div className="grid gap-[3px]" style={{ gridTemplateColumns: 'repeat(32, minmax(0, 1fr))' }}>
                 {idx.map((i) => {
                   const v = pct[i] ?? 0
+                  const coreText = `${t('monitor.coreN', { n: String(i) })} · ${Math.round(v)}%`
                   return (
                     <div
                       key={i}
+                      tabIndex={0}
+                      role="img"
+                      aria-label={coreText}
+                      title={coreText}
                       data-testid="monitor-core"
                       onPointerEnter={() => setHoverCore(i)}
-                      className="aspect-square rounded-md bg-surface-2"
+                      onPointerDown={() => setHoverCore(i)}
+                      onFocus={() => setHoverCore(i)}
+                      onBlur={() => setHoverCore((c) => (c === i ? null : c))}
+                      className="aspect-square rounded-md bg-surface-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
                     >
                       <span
                         className="block h-full w-full rounded-md"
@@ -1677,6 +1695,24 @@ export function MonitorView({
                 aria-label={t('monitor.perSession')}
                 data-marker={tabMarker ? 'on' : 'off'}
                 className="vp-segmented w-fit"
+                onKeyDown={(e) => {
+                  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return
+                  const tabs: readonly InspectorTab[] = hasHostProcs
+                    ? ['sessions', 'projects', 'host']
+                    : ['sessions', 'projects']
+                  const at = tabs.indexOf(activeTab)
+                  if (at < 0) return
+                  e.preventDefault()
+                  const to =
+                    e.key === 'Home'
+                      ? 0
+                      : e.key === 'End'
+                        ? tabs.length - 1
+                        : (at + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+                  const next = tabs[to]
+                  switchTab(next)
+                  tabRef.current?.querySelector<HTMLElement>(`[data-testid="monitor-tab-${next}"]`)?.focus()
+                }}
               >
                 {tabMarker && (
                   <span
@@ -1692,6 +1728,7 @@ export function MonitorView({
                 <button
                   type="button"
                   role="tab"
+                  tabIndex={activeTab === 'sessions' ? 0 : -1}
                   aria-selected={activeTab === 'sessions'}
                   data-active={activeTab === 'sessions'}
                   data-testid="monitor-tab-sessions"
@@ -1708,6 +1745,7 @@ export function MonitorView({
                 <button
                   type="button"
                   role="tab"
+                  tabIndex={activeTab === 'projects' ? 0 : -1}
                   aria-selected={activeTab === 'projects'}
                   data-active={activeTab === 'projects'}
                   data-testid="monitor-tab-projects"
@@ -1720,6 +1758,7 @@ export function MonitorView({
                   <button
                     type="button"
                     role="tab"
+                    tabIndex={activeTab === 'host' ? 0 : -1}
                     aria-selected={activeTab === 'host'}
                     data-active={activeTab === 'host'}
                     data-testid="monitor-tab-host"
@@ -2043,29 +2082,31 @@ export function MonitorView({
   }
 
   return (
-    <div
-      className="vp-backdrop @container fixed inset-0 z-40 flex items-center justify-center vp-scrim p-2 @xl:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-    >
+    <div className="@container fixed inset-0 z-40">
       <div
-        ref={dialogRef}
-        data-testid="monitor-view"
-        data-vp-modal="monitor"
-        data-size={sizeMode}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="vp-monitor-title"
-        style={{
-          maxWidth: sizeMode === 'wide' ? '92rem' : '72rem',
-          maxHeight: sizeMode === 'wide' ? '94dvh' : '90dvh',
+        className="vp-backdrop flex h-full w-full items-start justify-center overflow-y-auto vp-scrim p-2 @xl:p-4"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose()
         }}
-        className="vp-panel-in @container flex w-full flex-col overflow-hidden rounded-vp-lg border border-hairline-strong bg-surface shadow-2xl transition-[max-width,max-height] duration-200 ease-vp"
       >
-        {headerBar}
-        <div className="vp-safe-bottom min-h-0 flex-1 overflow-y-auto bg-bg px-3 py-3.5 @xl:px-5 @xl:py-4">
-          {renderDashboardBody()}
+        <div
+          ref={dialogRef}
+          data-testid="monitor-view"
+          data-vp-modal="monitor"
+          data-size={sizeMode}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="vp-monitor-title"
+          style={{
+            maxWidth: sizeMode === 'wide' ? '92rem' : '72rem',
+            maxHeight: sizeMode === 'wide' ? '94dvh' : '90dvh',
+          }}
+          className="vp-panel-in @container my-auto flex w-full flex-col overflow-hidden rounded-vp-lg border border-hairline-strong bg-surface shadow-2xl transition-[max-width,max-height] duration-200 ease-vp"
+        >
+          {headerBar}
+          <div className="vp-safe-bottom min-h-0 flex-1 overflow-y-auto bg-bg px-3 py-3.5 @xl:px-5 @xl:py-4">
+            {renderDashboardBody()}
+          </div>
         </div>
       </div>
     </div>

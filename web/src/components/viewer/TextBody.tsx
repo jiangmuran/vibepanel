@@ -113,10 +113,13 @@ export function TextBody({ lines, wrap, numbers, matches, current, scrollTo, onT
   // Go to a line: its block is drawn as rows in this render whether or not it
   // has been seen, and the row is put in the middle once it exists. Scrolling
   // the block alone would land on its estimated height, not on the line.
-  // It stays rows afterwards because it has been on screen, and the observer
-  // marks it seen like any other -- which needs each block to keep its
-  // element when it changes shape (BlockView).
+  // Recorded in `seen` here too, because a second jump arriving before
+  // IntersectionObserver delivers its asynchronous entry would otherwise fold
+  // the block back into `<pre>` and drop its `[data-line]` rows.
   const target = scrollTo ? blockOf(scrollTo.line) : -1
+  if (target >= 0 && !seen.has(target)) {
+    setSeen((prev) => (prev.has(target) ? prev : new Set(prev).add(target)))
+  }
   useLayoutEffect(() => {
     if (!scrollTo) return
     boxRef.current?.querySelector(`[data-line="${scrollTo.line}"]`)?.scrollIntoView({ block: 'center' })

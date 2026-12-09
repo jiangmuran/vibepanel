@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useRef, useState } from 'react'
 import { X } from 'lucide-react'
 
 import { t, useLang } from '../../i18n'
 import type { PluginDetail, PluginLine } from '../../protocol/wire'
 import { safeText } from '../text'
+import { useDialogFocus } from '../useDialogFocus'
 import { canConfirm, capOf, capsToSend, grouped, initialTicks, textIn } from './screen'
 import type { Heading } from './screen'
-import { useLeaving } from '../Presence'
 
 /**
  * The install screen: docs/plugins.md §6, drawn from what the server said.
@@ -52,18 +52,8 @@ export function InstallScreen({
   const [ticks, setTicks] = useState<Set<string>>(() => initialTicks(screen))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-
-  const leaving = useLeaving()
-  useEffect(() => {
-    // Closed and playing its exit (Presence): a second Escape or Enter is
-    // not an answer to anything.
-    if (leaving) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, leaving])
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(dialogRef, onClose)
 
   const pressConfirm = async () => {
     setBusy(true)
@@ -81,14 +71,15 @@ export function InstallScreen({
   const danger = screen.confirm === 'run'
 
   return (
-    <div className="vp-backdrop absolute inset-0 z-30 flex items-start justify-center overflow-y-auto vp-scrim px-4 py-8">
+    <div className="vp-backdrop fixed inset-0 z-50 flex items-start justify-center overflow-y-auto vp-scrim px-4 py-8">
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={t('plg.screen.title', { name, version: plugin.version })}
         data-testid="plugin-install-screen"
         data-vp-modal="plugin-install"
-        className="vp-panel-in flex max-h-full w-full max-w-xl flex-col rounded-vp-lg border border-hairline bg-surface shadow-xl"
+        className="vp-panel-in my-auto flex max-h-[calc(100dvh-4rem)] w-full max-w-xl flex-col rounded-vp-lg border border-hairline bg-surface shadow-xl"
       >
         <div className="flex items-center gap-2 border-b border-hairline px-5 py-3">
           <h2 className="mr-auto min-w-0 truncate text-vp-lg font-semibold tracking-tight text-ink">

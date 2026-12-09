@@ -66,6 +66,33 @@ describe('text', () => {
     const d = await readPptx(deck({ slides: [''], slideRels: [[['rN', 'notesSlide', '../notesSlides/notesSlide1.xml']]], parts: { 'ppt/notesSlides/notesSlide1.xml': notes } }))
     expect(d.slides[0].notes).toBe('one\ntwo\nthree')
   })
+
+  it('neutralises bidi overrides in slide text, titles, notes, links and charts without drifting find offsets', async () => {
+    const NOTES = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    const notes = `<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="${NOTES}"><p:cSld><p:spTree>${sp('Notes', '<a:p><a:r><a:t>note\u202Eevil</a:t></a:r></a:p>', '<p:ph type="body" idx="1"/>')}</p:spTree></p:cSld></p:notes>`
+    const d = await readPptx(
+      deck({
+        slides: [
+          sp('Title', '<a:p><a:r><a:t>Head\u202Eing</a:t></a:r></a:p>', '<p:ph type="title"/>') +
+            sp('Body', '<a:p><a:r><a:t>report\u202Efdp.exe</a:t></a:r><a:r><a:rPr><a:hlinkClick r:id="rL"/></a:rPr><a:t> tail</a:t></a:r></a:p>'),
+        ],
+        slideRels: [[
+          ['rL', 'hyperlink', 'https://evil.example/\u202Efdp.exe'],
+          ['rN', 'notesSlide', '../notesSlides/notesSlide1.xml'],
+        ]],
+        parts: { 'ppt/notesSlides/notesSlide1.xml': notes },
+      }),
+    )
+    const s = d.slides[0]
+    expect(s.title).toBe('Head\uFFFDing')
+    expect(s.notes).toBe('note\uFFFDevil')
+    const body = flat(s.elements).find((e) => e.name === 'Body') as ShapeEl
+    const runs = body.text!.paras[0].runs
+    expect(runs[0].text).toBe('report\uFFFDfdp.exe')
+    expect(runs[1].link?.url).toBe('https://evil.example/\uFFFDfdp.exe')
+    const bodyPiece = s.pieces.find((p) => p.key === body.text!.paras[0].key)!
+    expect(bodyPiece.text).toBe(runs.map((r) => r.text).join(''))
+  })
 })
 
 describe('links and bullets', () => {

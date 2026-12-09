@@ -105,6 +105,7 @@ export class ScreenKeeper {
   private pref: ScreenPreference
   private sentinel: Sentinel | null = null
   private asking = false
+  private paused = false
   // The browser said no, or took the lock back, while the page was visible
   // (battery saver). Not asked again until the page comes back or the
   // preference changes: with an idle preference every keystroke runs apply,
@@ -159,10 +160,16 @@ export class ScreenKeeper {
    * belong to whatever renders it.
    */
   pause() {
+    this.paused = true
     clearTimeout(this.timer)
     this.timer = undefined
     this.drop()
     this.set('off')
+  }
+
+  resume() {
+    this.paused = false
+    this.apply()
   }
 
   /** A pointer, a key or terminal input. */
@@ -192,7 +199,7 @@ export class ScreenKeeper {
 
   /** Whether the lock should be held right now, and the status if not. */
   private wanted(): ScreenStatus | null {
-    if (this.pref === 'system') return 'off'
+    if (this.paused || this.pref === 'system') return 'off'
     if (!this.env.wakeLock) return this.env.secure ? 'unsupported' : 'insecure'
     if (this.env.hidden()) return 'hidden'
     if (typeof this.pref === 'number' && Date.now() - this.lastActive >= this.pref * 60_000) return 'idle'
@@ -320,7 +327,7 @@ export function useScreenKeeper() {
     document.addEventListener('visibilitychange', onVisible)
     const opts = { capture: true, passive: true } as const
     for (const e of ['pointerdown', 'keydown', 'input', 'wheel'] as const) window.addEventListener(e, onActive, opts)
-    k.apply()
+    k.resume()
     return () => {
       document.removeEventListener('visibilitychange', onVisible)
       for (const e of ['pointerdown', 'keydown', 'input', 'wheel'] as const) window.removeEventListener(e, onActive, opts)

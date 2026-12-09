@@ -94,7 +94,19 @@ export default function SqliteView({
 }
 
 /** How many tables, how many rows of the one shown, and what was left out. */
-export function SqliteFooter({ db, copied, source, lines }: { db: DBListing; copied: boolean; source: boolean; lines: number }) {
+export function SqliteFooter({
+  db,
+  copied,
+  source,
+  lines,
+  onGoTo,
+}: {
+  db: DBListing
+  copied: boolean
+  source: boolean
+  lines: number
+  onGoTo?: () => void
+}) {
   const chosen = db.tables.find((tb) => tb.name === db.table)
   // The server stops at a column bound and a text bound as well as at 200
   // rows; which one is read from the fields, not from its English note.
@@ -113,9 +125,21 @@ export function SqliteFooter({ db, copied, source, lines }: { db: DBListing; cop
       {source ? (
         <>
           <span aria-hidden="true">·</span>
-          <span className="tabular" data-testid="viewer-lines">
-            {t('preview.lines', { n: lines.toLocaleString() })}
-          </span>
+          {onGoTo && lines > 0 ? (
+            <button
+              type="button"
+              onClick={onGoTo}
+              data-testid="viewer-lines"
+              title={t('viewer.goto')}
+              className="tabular inline-flex items-center rounded-md px-1 -mx-1 hover:bg-surface-2 hover:text-ink"
+            >
+              {t('preview.lines', { n: lines.toLocaleString() })}
+            </button>
+          ) : (
+            <span className="tabular" data-testid="viewer-lines">
+              {t('preview.lines', { n: lines.toLocaleString() })}
+            </span>
+          )}
         </>
       ) : (
         chosen && (

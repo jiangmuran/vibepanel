@@ -56,7 +56,7 @@ func (r *Runner) codexTranslate(ctx context.Context, prompt string) (chat.Intent
 	if r.cfg.Model != "" {
 		args = append(args, "-m", r.cfg.Model)
 	}
-	args = append(args, r.codexPrompt(translateFile, prompt))
+	args = append(args, "--", r.codexPrompt(translateFile, prompt))
 	if _, err := r.run(ctx, args); err != nil {
 		return chat.Intent{}, 0, err
 	}
@@ -77,6 +77,11 @@ func (r *Runner) codexAsk(ctx context.Context, prompt, resume string) (chat.Assi
 		return chat.AssistantAnswer{}, "", err
 	}
 	defer os.Remove(out)
+	tokenPath, err := r.tokenFile()
+	if err != nil {
+		return chat.AssistantAnswer{}, "", err
+	}
+	defer os.Remove(tokenPath)
 
 	var args []string
 	if resume != "" {
@@ -85,12 +90,12 @@ func (r *Runner) codexAsk(ctx context.Context, prompt, resume string) (chat.Assi
 		args = []string{"exec", "--json", "-C", r.cfg.WorkDir, "--sandbox", "read-only"}
 	}
 	args = append(args, "--skip-git-repo-check")
-	args = append(args, r.codexMCP()...)
+	args = append(args, r.codexMCP(tokenPath)...)
 	args = append(args, "-o", out)
 	if r.cfg.Model != "" {
 		args = append(args, "-m", r.cfg.Model)
 	}
-	args = append(args, r.codexPrompt(askFile, prompt))
+	args = append(args, "--", r.codexPrompt(askFile, prompt))
 	stdout, err := r.run(ctx, args)
 	if err != nil {
 		return chat.AssistantAnswer{}, "", err
@@ -109,13 +114,13 @@ func (r *Runner) codexAsk(ctx context.Context, prompt, resume string) (chat.Assi
 // codexMCP is the panel's MCP server as -c overrides. TOML values, quoted
 // with the JSON encoder because a TOML basic string escapes the same way
 // and the token is opaque bytes we did not choose.
-func (r *Runner) codexMCP() []string {
+func (r *Runner) codexMCP(tokenPath string) []string {
 	q := func(s string) string { return mustJSON(s) }
 	return []string{
 		"-c", "mcp_servers.vibepanel.command=" + q(r.cfg.SelfBinary),
 		"-c", `mcp_servers.vibepanel.args=["mcp"]`,
 		"-c", "mcp_servers.vibepanel.env.VIBEPANEL_URL=" + q(r.cfg.PanelURL),
-		"-c", "mcp_servers.vibepanel.env.VIBEPANEL_TOOLS_TOKEN_FILE=" + q(r.tokenPathOrEmpty()),
+		"-c", "mcp_servers.vibepanel.env.VIBEPANEL_TOOLS_TOKEN_FILE=" + q(tokenPath),
 	}
 }
 
@@ -148,15 +153,4 @@ func codexThreadID(stdout []byte) string {
 		}
 	}
 	return ""
-}
-
-// tokenPathOrEmpty is the tools token's file for the MCP server's
-// environment; an error leaves it empty and the MCP server refuses to
-// start, which the answer then says.
-func (r *Runner) tokenPathOrEmpty() string {
-	p, err := r.tokenFile()
-	if err != nil {
-		return ""
-	}
-	return p
 }

@@ -43,7 +43,7 @@ export function TouchControls({
         aria-pressed={open}
         data-testid="touch-keys"
         title={open ? t('touch.hideKeys') : t('touch.showKeys')}
-        className="vp-control"
+        className="vp-control vp-tap"
       >
         <Keyboard size={15} />
       </button>
@@ -67,7 +67,7 @@ export function TouchControls({
         onClick={() => chooser.current?.click()}
         data-testid="touch-attach"
         title={t('compose.attach')}
-        className="vp-control"
+        className="vp-control vp-tap"
       >
         <ImagePlus size={15} />
       </button>

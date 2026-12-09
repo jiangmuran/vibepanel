@@ -43,11 +43,33 @@ func WriteMeta(root, name string, data []byte) error {
 	if info, lerr := os.Lstat(target); lerr == nil && !info.Mode().IsRegular() {
 		return fmt.Errorf("%s/%s is not a regular file", MetaDir, name)
 	}
-	tmp := target + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil { //nolint:gosec // the user's own page directory
+	// Unique O_EXCL staging file rather than a fixed "<name>.tmp": a planted
+	// symlink at .vibepanel/*.tmp is never followed, and concurrent log flushes
+	// never truncate or splice each other's temp file.
+	tmp, err := os.CreateTemp(dir, "."+name+".vp-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, target)
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 // AppendHistory adds one line to .vibepanel/HISTORY.md, creating it with a

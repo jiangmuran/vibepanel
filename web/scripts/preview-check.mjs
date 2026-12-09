@@ -2074,6 +2074,8 @@ try {
       if (!(await waitStatus(v, 'changed'))) note('FAIL', 'edit', `${scheme}: a save over a file changed on disk was not refused (${await status(v)})`)
       if (disk('note.ts').toString() !== 'export const theirs = 3\n') note('FAIL', 'edit', `${scheme}: the refused save changed the disk: ${JSON.stringify(disk('note.ts').toString())}`)
       await v.locator('[data-testid="edit-reload"]').click()
+      const confirmReload = page.locator('[data-testid="confirm-yes"]')
+      if (await confirmReload.waitFor({ state: 'visible', timeout: 2000 }).then(() => true, () => false)) await confirmReload.click()
       const reloaded = await page.waitForFunction((sel) => document.querySelector(`${sel} [data-testid="editor-content"]`)?.textContent.includes('theirs'), VIEWER, { timeout: 8000 }).then(() => true, () => false)
       if (!reloaded) note('FAIL', 'edit', `${scheme}: Reload did not bring in the file as it is on disk`)
       if (await v.locator('[data-testid="viewer-dirty"]').count()) note('FAIL', 'edit', `${scheme}: dirty after a reload`)

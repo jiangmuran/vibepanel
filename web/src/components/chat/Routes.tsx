@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Check, Plus, Search, Trash2 } from 'lucide-react'
 
 import { api } from '../../protocol/api'
@@ -87,8 +87,20 @@ function newRule(): ChatRule {
  * says which rule would fire and who would be told, which is the answer to
  * "why did I not get that" without waiting for the next one.
  */
-export function Routes({ data, onChange }: { data: ChatSettings; onChange: () => void }) {
+export function Routes({
+  data,
+  onChange,
+  onDirtyChange,
+}: {
+  data: ChatSettings
+  onChange: () => void
+  onDirtyChange?: (dirty: boolean) => void
+}) {
   const [dirty, setDirty] = useState(false)
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+    return () => onDirtyChange?.(false)
+  }, [dirty, onDirtyChange])
   const [routes, setRoutes] = useServerCopy<ChatRoutes>(data.routes, dirty)
   const [busy, setBusy] = useState(false)
   const [previewId, setPreviewId] = useState('')
@@ -291,6 +303,7 @@ function RuleEditor({
             <input
               className={`${INPUT} flex-1`}
               placeholder={t('chat.ruleName')}
+              aria-label={t('chat.ruleName')}
               value={rule.name}
               onChange={(e) => set({ name: e.target.value })}
             />

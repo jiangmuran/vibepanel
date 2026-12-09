@@ -83,22 +83,21 @@ export default function PdfView({ url, zoom, onZoom, scaleRef, query, current, o
     // Read in ranges as the pages are wanted: the inline route answers Range,
     // so a long document's first page is on screen before its last is read.
     const task = getDocument({ url, enableXfa: false })
-    task.promise.then(
-      async (d) => {
+    task.promise
+      .then(async (d) => {
         const first = await d.getPage(1)
         if (dead) return
         const vp = first.getViewport({ scale: 1 })
         setSizes(Array.from({ length: d.numPages }, () => ({ w: vp.width, h: vp.height })))
         setDoc(d)
         pagesRef.current(d.numPages)
-      },
-      (e: unknown) => {
+      })
+      .catch((e: unknown) => {
         if (dead) return
         const name = e instanceof Error ? e.name : ''
         if (name === 'PasswordException') failRef.current({ kind: 'password' })
         else failRef.current({ kind: 'unreadable', reason: e instanceof Error ? e.message : String(e) })
-      },
-    )
+      })
     return () => {
       dead = true
       void task.destroy()

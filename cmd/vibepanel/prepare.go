@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -61,6 +62,7 @@ func servicePrepare(args []string) error {
 	fs := flag.NewFlagSet("vibepanel service prepare", flag.ContinueOnError)
 	as := fs.String("as", "", "the account the panel runs as")
 	startServer := fs.Bool("start-server", false, "internal: start the tmux server as the calling user")
+	serverPID := fs.Bool("server-pid", false, "internal: print the tmux server pid as the calling user")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -76,7 +78,24 @@ func servicePrepare(args []string) error {
 		if err := cfg.EnsureDirs(); err != nil {
 			return err
 		}
-		return tmux.New(cfg.TmuxSocket, cfg.TmuxDir()).EnsureServer(ctx)
+		return accountTmuxFor(cfg.TmuxSocket, cfg.TmuxDir()).EnsureServer(ctx)
+	}
+	if *serverPID {
+		// Also the child half, already running as the account: resolves tmux
+		// through the account's own PATH and config rather than root's PATH.
+		socket := os.Getenv("VIBEPANEL_TMUX_SOCKET")
+		if cfg, err := config.Load(nil, io.Discard); err == nil && cfg.TmuxSocket != "" {
+			socket = cfg.TmuxSocket
+		}
+		if socket == "" {
+			socket = config.Default().TmuxSocket
+		}
+		pid, err := accountTmuxFor(socket, "").ServerPID(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Println(pid)
+		return nil
 	}
 
 	if err := prepare(ctx, *as); err != nil {
@@ -144,12 +163,12 @@ func prepare(ctx context.Context, as string) error {
 	}
 	env := accountEnv(u, unitEnv)
 
-	server := serverPIDAs(ctx, u, uid, gid, env, socket)
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	server := serverPIDAs(ctx, self, u, uid, gid, env)
 	if server == 0 {
-		self, err := os.Executable()
-		if err != nil {
-			return err
-		}
 		cmd := exec.CommandContext(ctx, self, "service", "prepare", "--start-server")
 		cmd.Env, cmd.Dir = env, u.HomeDir
 		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
@@ -157,7 +176,7 @@ func prepare(ctx context.Context, as string) error {
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("starting tmux as %s: %w", as, err)
 		}
-		if server = serverPIDAs(ctx, u, uid, gid, env, socket); server == 0 {
+		if server = serverPIDAs(ctx, self, u, uid, gid, env); server == 0 {
 			return errors.New("tmux did not start")
 		}
 	}
@@ -237,12 +256,42 @@ func asAccount(u *user.User, uid, gid int) *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: groups}}
 }
 
+func accountTmuxFor(socket, tmuxDir string) *tmux.Client {
+	var tm *tmux.Client
+	if tmuxDir != "" {
+		tm = tmux.New(socket, tmuxDir)
+	} else {
+		tm = &tmux.Client{Socket: socket, Bin: "tmux"}
+	}
+	if bin := findAccountTmux(); bin != "" {
+		tm.Bin = bin
+	}
+	return tm
+}
+
+func findAccountTmux() string {
+	if p, err := exec.LookPath("tmux"); err == nil {
+		return p
+	}
+	for _, candidate := range []string{"/usr/local/bin/tmux", "/opt/homebrew/bin/tmux"} {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode().Perm()&0o111 != 0 {
+			return candidate
+		}
+	}
+	return ""
+}
+
 // serverPIDAs asks the account's tmux for its server pid; 0 when there is none.
-// As the account, because tmux finds its socket under /tmp/tmux-<uid>.
-func serverPIDAs(ctx context.Context, u *user.User, uid, gid int, env []string, socket string) int {
-	cmd := exec.CommandContext(ctx, "tmux", "-L", socket, "display-message", "-p", "#{pid}")
+// Re-execs `service prepare --server-pid` as the account so tmux is resolved
+// through the account's own PATH and config (including /usr/local/bin/tmux)
+// rather than root's locked-down parent PATH, and so tmux looks under
+// /tmp/tmux-<uid>.
+func serverPIDAs(ctx context.Context, self string, u *user.User, uid, gid int, env []string) int {
+	cmd := exec.CommandContext(ctx, self, "service", "prepare", "--server-pid")
 	cmd.Env, cmd.Dir = env, u.HomeDir
-	cmd.SysProcAttr = asAccount(u, uid, gid)
+	if os.Geteuid() == 0 {
+		cmd.SysProcAttr = asAccount(u, uid, gid)
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		return 0

@@ -216,6 +216,39 @@ original with its mode kept, and records `files.write` in the audit log with
 who, the project, the path and the size. Nothing here creates, renames or
 deletes a file.
 
+**The panel's data directory (`--data-dir` / `VIBEPANEL_DATA_DIR`) is never
+writable from the viewer's editor.** Reads remain open (and audited with
+`[credentials]` outside projects), because inspecting a log or a draft from a
+terminal link is harmless; `PUT /api/projects/{id}/file` and `PUT /api/fs/file`
+refuse every target whose symlink-resolved path falls inside the normalized
+`DataDir` (`403`, *"the panel's own data directory is not writable from here"*),
+where the live SQLite database, `secrets.key`, `hooks/`, `acme/` and installed
+plugin bundles live. Both `--data-dir` and target paths are resolved to
+canonical absolute paths first, so neither a relative `--data-dir ./data` flag
+nor a symlink planted inside a project can bypass the boundary. How that
+applies across the panel's own directories:
+
+- **Share pages (`pages.root`)**: Unset, new share pages are created under
+  `<data dir>/pages/page-<slug>` so a single backup of `DataDir` carries them.
+  Agents and shell editors inside a session edit those files directly on disk
+  without restriction, while saving from the browser's file viewer answers
+  `403`. Setting a custom pages directory outside `DataDir` (in `Sharing` or
+  `Settings → Storage`) places new pages in an ordinary directory where both
+  agents and the viewer's editor can save.
+- **Dev plugins (`New plugin` vs `vibepanel plugin init`)**: `New plugin` on
+  the Plugins page scaffolds into `<data dir>/plugins/dev/plugin-<id>/` and
+  hands the project to an agent session; files there are edited by the agent or
+  from a terminal, not saved through the viewer's editor. A plugin scaffolded
+  or checked out outside `DataDir` (`vibepanel plugin init <dir>` or added from
+  a repository directory) is editable in the viewer like any other project.
+- **Temporary sessions (`storage.temp`)**: Always live outside `DataDir`
+  (`config.Validate` and `storageConflict` refuse placing the temporary root
+  inside `DataDir`), so files in a temporary session are always savable in the
+  viewer's editor.
+- **Terminal links (`/api/fs/file`)**: Clicking a path printed in a terminal to
+  a file outside every project opens and saves with `If-Match` unless the
+  resolved file sits under `DataDir`, where the same `403` refusal applies.
+
 ## Outside a project, from a terminal link
 
 A path printed in a terminal (`src/a.go:12`, `~/.claude/plan.md`,
@@ -345,9 +378,18 @@ theme, the colour map between them, placeholders matched by index and then
 by type, text styles cascading through seven levels. Nothing new is a
 dependency.
 
-**Nothing is fetched for a deck but the deck.** A picture is drawn from its
-part in the zip as a `blob:` URL, revoked when the viewer closes. A picture
-the file only links to, a linked video, a hyperlink: none is followed. A
+**Nothing is fetched for a deck but the deck.** A raster picture is drawn from
+its part in the zip as a `blob:` URL, revoked when the viewer closes. An
+embedded SVG picture (`ppt/media/*.svg`) is sanitized in memory — stripping
+`<script>`, `<foreignObject>`, `<!DOCTYPE>`/`<!ENTITY>`, `on*` and SMIL timing
+event handlers (`onbegin`, `onend`, `onrepeat`), animated `href` mutations, and
+any external `http(s):` or `@import` URLs while keeping SMIL (`<animate>`,
+`<animateTransform>`, `<animateMotion>`, `<set>`) and CSS `@keyframes`
+animations plus local `#id` and inline raster `data:image/*` references — and
+drawn from a `data:image/svg+xml;base64,…` URI rather than a `blob:` URL, so
+animated vector graphics play on the slide while opening the image in a new tab
+lands in an opaque (`null`) origin instead of the panel's authenticated origin.
+A picture the file only links to, a linked video, a hyperlink: none is followed. A
 linked picture is a box that says so; a link outside is underlined with
 where it points as its title, and is not an `<a>`; a link to another slide
 is a jump. Text is drawn in the fonts the deck names when the machine has

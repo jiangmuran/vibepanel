@@ -6,7 +6,7 @@ import type { Lang } from '../../i18n'
 import { api } from '../../protocol/api'
 import type { NewPluginResult, PluginAccessToken, PluginDetail, PluginDownloadRow, PluginProcessStatus, PluginRow, PluginSourceRow, PluginTemplate, SharePageServerLogLine } from '../../protocol/wire'
 import { copyTextInGesture } from '../../clipboard'
-import { confirmThen } from '../ask'
+import { askConfirm, confirmThen } from '../ask'
 import { Chip, Empty, Field, INPUT, IconTile } from '../pages/bits'
 import { safeText } from '../text'
 import { InstallScreen } from './InstallScreen'
@@ -30,6 +30,7 @@ import { isEnter } from '../enter'
 const LIST_MS = 5000
 
 const DOCS_URL = 'https://github.com/jiangmuran/vibepanel/blob/main/docs/plugins.md'
+const UNSANDBOXED_DISABLE_CMD = ['vibepanel', 'plugin', 'disable', '--all'].join(' ')
 
 function docsURL(lang: Lang): string {
   return lang === 'zh' ? `${DOCS_URL}#1-the-shape` : DOCS_URL
@@ -38,7 +39,7 @@ function docsURL(lang: Lang): string {
 export function Plugins({ onOpenProject }: { onOpenProject?: (projectId: string) => void } = {}) {
   const lang = useLang()
   const [newOpen, setNewOpen] = useState(false)
-  const [plugins, setPlugins] = useState<PluginRow[]>([])
+  const [plugins, setPlugins] = useState<PluginRow[] | null>(null)
   const [details, setDetails] = useState<Record<string, PluginDetail>>({})
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
@@ -58,6 +59,7 @@ export function Plugins({ onOpenProject }: { onOpenProject?: (projectId: string)
       // per card on top of the list.
       const read = await api.listPluginDetails()
       setPlugins(read)
+      setError('')
       refreshPlugins()
       setDetails(Object.fromEntries(read.map((d) => [d.id, d])))
     } catch (e) {
@@ -147,6 +149,7 @@ export function Plugins({ onOpenProject }: { onOpenProject?: (projectId: string)
             type="file"
             accept=".zip,application/zip"
             hidden
+            aria-label={t('plg.installZip')}
             data-testid="plugin-zip-file"
             onChange={(e) => {
               const file = e.target.files?.[0]
@@ -218,6 +221,7 @@ export function Plugins({ onOpenProject }: { onOpenProject?: (projectId: string)
               if (isEnter(e)) void addDir()
             }}
             placeholder={t('plg.dirPath')}
+            aria-label={t('plg.dirPath')}
             data-testid="plugin-dir"
             className={`${INPUT} flex-1`}
           />
@@ -231,33 +235,48 @@ export function Plugins({ onOpenProject }: { onOpenProject?: (projectId: string)
           strip, the red sentence beside it, and the way back in words. Only
           drawn when some plugin has a module, or the switch is already on:
           a control for a thing nobody has is a question nobody asked. */}
-      {unsandboxed !== null && (unsandboxed || plugins.some((p) => p.rungs.unsandboxed)) && (
+      {unsandboxed !== null && (unsandboxed || (plugins ?? []).some((p) => p.rungs.unsandboxed)) && (
         <div className="mb-4 flex flex-col gap-2 rounded-vp border px-3 py-2 @3xl:flex-row @3xl:items-center @3xl:gap-4" style={{ borderColor: 'color-mix(in srgb, var(--vp-state-crashed) 50%, transparent)' }} data-testid="plugins-unsandboxed">
-          <label className="flex items-center gap-2 text-vp-base text-ink">
+          <label className="vp-choice flex items-center gap-2 text-vp-base text-ink">
             <input
               type="checkbox"
               data-testid="plugins-unsandboxed-switch"
               checked={unsandboxed}
               onChange={(e) => {
                 const next = e.target.checked
-                setUnsandboxed(next)
-                api.setUnsandboxed(next).then(
-                  (v) => {
-                    setUnsandboxed(v.enabled)
-                    void refresh()
-                  },
-                  (err: unknown) => {
-                    setUnsandboxed(!next)
-                    fail(err)
-                  },
-                )
+                const apply = () => {
+                  setUnsandboxed(next)
+                  api.setUnsandboxed(next).then(
+                    (v) => {
+                      setUnsandboxed(v.enabled)
+                      void refresh()
+                    },
+                    (err: unknown) => {
+                      setUnsandboxed(!next)
+                      fail(err)
+                    },
+                  )
+                }
+                if (!next) {
+                  apply()
+                  return
+                }
+                void askConfirm({
+                  title: t('plg.unsandboxed.askTitle'),
+                  body: t('plg.unsandboxed.askBody'),
+                  confirm: t('plg.enable'),
+                  cancel: t('ask.cancel'),
+                  destructive: true,
+                }).then((yes) => {
+                  if (yes) apply()
+                })
               }}
               className="accent-[var(--vp-state-crashed)]"
             />
             <span className="font-medium">{t('plg.unsandboxed.title')}</span>
           </label>
           <span className="text-vp-sm" style={{ color: 'var(--vp-state-crashed)' }}>{t('plg.unsandboxed.why')}</span>
-          <code className="font-mono text-vp-xs text-ink-3">{t('plg.unsandboxed.back')}</code>
+          <code className="font-mono text-vp-xs text-ink-3">{t('plg.unsandboxed.back', { cmd: UNSANDBOXED_DISABLE_CMD })}</code>
         </div>
       )}
 
@@ -272,7 +291,7 @@ export function Plugins({ onOpenProject }: { onOpenProject?: (projectId: string)
         </p>
       )}
 
-      {plugins.length === 0 ? (
+      {plugins === null ? null : plugins.length === 0 ? (
         <Empty icon={Puzzle} testid="plugins-empty">
           {t('plg.none')}
         </Empty>
@@ -479,7 +498,7 @@ function PluginCard({
             <Download size={12} />
             {t('plg.export')}
           </a>
-          <button type="button" data-testid="plugin-remove" disabled={busy} onClick={() => void remove()} title={t('plg.remove')} className="vp-control">
+          <button type="button" data-testid="plugin-remove" disabled={busy} onClick={() => void remove()} title={t('plg.remove')} aria-label={t('plg.remove')} className="vp-control">
             <Trash2 size={13} />
           </button>
         </div>
@@ -531,7 +550,11 @@ function ServiceBlock({ id, onError }: { id: string; onError: (e: unknown) => vo
   }, [id, onError])
   const ago = (unix: number) => {
     const d = Math.max(0, now - unix)
-    return d < 60 ? `${d}s` : d < 3600 ? `${Math.floor(d / 60)}m` : `${Math.floor(d / 3600)}h`
+    return d < 60
+      ? t('dur.sec', { n: d })
+      : d < 3600
+        ? t('dur.min', { n: Math.floor(d / 60) })
+        : t('dur.hour', { n: Math.floor(d / 3600) })
   }
   return (
     <div className="grid gap-3 border-t border-hairline p-3 @md:p-4" data-testid="plugin-service">
@@ -906,6 +929,7 @@ function DoorBlock({ id, st, onError }: { id: string; st: PluginProcessStatus; o
                 if (isEnter(e)) void mint()
               }}
               placeholder={t('plg.door.tokenName')}
+              aria-label={t('plg.door.tokenName')}
               maxLength={64}
               data-testid="plugin-door-token-name"
               className={`${INPUT} flex-1`}
@@ -942,6 +966,7 @@ function DoorBlock({ id, st, onError }: { id: string; st: PluginProcessStatus; o
             }}
             rows={2}
             placeholder={"https://glasses.example\nhttp://127.0.0.1:0"}
+            aria-label={t('plg.door.origins')}
             data-testid="plugin-door-origins"
             className={`${INPUT} w-full font-mono`}
           />

@@ -24,7 +24,7 @@ import { t, useLang } from '../i18n'
  */
 export function ClaudeAccounts() {
   useLang()
-  const [accounts, setAccounts] = useState<ClaudeAccount[]>([])
+  const [accounts, setAccounts] = useState<ClaudeAccount[] | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [creating, setCreating] = useState(false)
@@ -98,7 +98,7 @@ export function ClaudeAccounts() {
         </p>
       )}
 
-      {accounts.map((a) => (
+      {(accounts ?? []).map((a) => (
         <AccountRow
           key={a.id}
           account={a}
@@ -199,6 +199,7 @@ function AccountRow({
           onClick={check}
           disabled={checking}
           title={t('acct.refresh')}
+          aria-label={t('acct.refresh')}
           data-testid="claude-account-refresh"
           className="vp-control vp-press disabled:opacity-50"
         >
@@ -208,6 +209,7 @@ function AccountRow({
           type="button"
           onClick={() => setEditing(true)}
           title={t('acct.rename')}
+          aria-label={t('acct.rename')}
           className="vp-control vp-press"
         >
           <Pencil size={13} />
@@ -216,6 +218,7 @@ function AccountRow({
           type="button"
           onClick={onRemove}
           title={t('acct.remove')}
+          aria-label={t('acct.remove')}
           data-testid="claude-account-remove"
           className="vp-control vp-press"
         >
@@ -243,6 +246,7 @@ function AccountRow({
             type="button"
             onClick={() => copyTextInGesture(a.dir, setCopied)}
             title={t('acct.copyDir')}
+            aria-label={t('acct.copyDir')}
             className="vp-control shrink-0"
           >
             {copied ? <Check size={11} /> : <Copy size={11} />}
@@ -323,6 +327,7 @@ function NewAccount({
         value={name}
         onChange={(e) => setName(e.target.value)}
         placeholder={t('acct.name')}
+        aria-label={t('acct.name')}
         data-testid="claude-account-name"
         className="mb-2 w-full min-w-0 rounded-vp border border-hairline bg-surface-2 px-2 py-1.5 text-vp-md text-ink outline-none focus:border-accent"
       />

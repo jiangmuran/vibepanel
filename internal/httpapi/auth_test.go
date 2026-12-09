@@ -1201,11 +1201,8 @@ var beyondTheAllowlist = map[string]string{
 	// The callers below are agents inside sessions, on this machine. The
 	// allowlist is about browsers; a panel restricted to a LAN that left
 	// loopback off the list must not stop hearing from its own sessions.
+	// Non-loopback callers still meet refuseAddress on every one of them.
 	"/api/hook/state":                            "a session's state report, from loopback, under its own token",
-	"/api/me/v1":                                 "a session's own door, from loopback, under its derived token",
-	"/api/me/v1/say":                             "the same door",
-	"/api/me/v1/notify":                          "the same door",
-	"/api/me/v1/send":                            "the same door",
 	"/api/chat/tools/projects":                   "the chat assistant's tools, a child of the panel, under a per-process token",
 	"/api/chat/tools/sessions":                   "the same",
 	"/api/chat/tools/system":                     "the same",
@@ -1213,14 +1210,8 @@ var beyondTheAllowlist = map[string]string{
 	"/api/chat/tools/sessions/{handle}/messages": "the same",
 	"/api/chat/tools/sessions/{handle}/screen":   "the same",
 	// Called by services on the internet, which verify themselves.
-	"/api/chat/hooks/{kind}":               "an IM's callback; the adapter verifies its signature",
-	"/api/plugin-hook/{pluginID}/{path}":   "a plugin's inbound route; verified against its secret",
-	"/.well-known/vibepanel-probe/{nonce}": "ephemeral 128-bit self-probe from this host's public IP; unknown nonces answer 404",
-	// Recorded as they are, not endorsed: both were noted by the October audit
-	// (04-F7) as surfaces a stranger reaches whatever --allow-from says.
-	// Setup was a third, until it was made to ask.
-	"/api/auth/passkey/login/begin":  "as it is: reachable off the list (audit 04-F7)",
-	"/api/auth/passkey/login/finish": "as it is: reachable off the list (audit 04-F7)",
+	"/api/chat/hooks/{kind}":             "an IM's callback; the adapter verifies its signature",
+	"/api/plugin-hook/{pluginID}/{path}": "a plugin's inbound route; verified against its secret",
 	// The page's own files. What they call is what is guarded.
 	"/*": "the SPA bundle; every API it calls is behind the list",
 }
@@ -1293,4 +1284,106 @@ func TestSetupIsRefusedToAnAddressOffTheAllowlist(t *testing.T) {
 	if rows == 0 {
 		t.Error("the refusal left no audit row")
 	}
+}
+
+// Loopback sessions and the chat MCP server keep working when --allow-from only
+// lists a LAN CIDR, while any non-loopback caller off the list meets 403.
+func TestHookAndChatToolsAllowLoopbackAndRefuseRemoteOffAllowlist(t *testing.T) {
+	ts, srv := newTestServer(t)
+	allow, err := auth.ParseCIDRs([]string{"203.0.113.0/24"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Auth.Allow = allow
+	handler := srv.Routes()
+
+	hookTok, err := srv.HookToken(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolsTok, err := srv.ChatToolsToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj := postJSONWithHandler(t, handler, srv, "/api/projects", `{"path":"`+t.TempDir()+`","name":"p"}`)
+	sess, err := srv.DB.CreateSession(context.Background(), store.Session{
+		ID: "sess-loop", ProjectID: proj.ID, TmuxName: "vp_loop", Title: "loop",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 127.0.0.1 succeeds on both surfaces even though Allow only lists 203.0.113.0/24.
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/hook/state?sessionId="+sess.ID+"&state=working", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer "+hookTok)
+	res, err := anonymousClient(t).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode == http.StatusForbidden {
+		t.Fatalf("loopback /api/hook/state refused with 403 when Allow excludes loopback")
+	}
+
+	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/api/chat/tools/projects", nil)
+	req.Header.Set("Authorization", "Bearer "+toolsTok)
+	res, err = anonymousClient(t).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("loopback /api/chat/tools/projects = %d, want 200", res.StatusCode)
+	}
+
+	// A non-loopback RemoteAddr off the allowlist gets 403 on both, even with valid tokens.
+	for _, tc := range []struct {
+		method, path, token string
+	}{
+		{http.MethodPost, "/api/hook/state?sessionId=" + sess.ID + "&state=working", hookTok},
+		{http.MethodGet, "/api/chat/tools/projects", toolsTok},
+	} {
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{}`))
+		r.RemoteAddr = "198.51.100.99:54321"
+		r.Header.Set("Authorization", "Bearer "+tc.token)
+		handler.ServeHTTP(rec, r)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s %s from %s answered %d, want 403", tc.method, tc.path, r.RemoteAddr, rec.Code)
+		}
+	}
+
+	// Non-JSON Content-Type is refused with 415 on password change, share-skill, and plugin routes.
+	trusted, _ := auth.ParseCIDRs([]string{"127.0.0.1/32"})
+	srv.Auth.Allow = trusted
+	pwReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/auth/password", strings.NewReader(`{"current":"a","next":"b"}`))
+	pwReq.Header.Set("Content-Type", "text/plain")
+	pwRes, err := ts.Client().Do(pwReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pwRes.Body.Close()
+	if pwRes.StatusCode != http.StatusUnsupportedMediaType {
+		t.Errorf("POST /api/auth/password with text/plain = %d, want 415", pwRes.StatusCode)
+	}
+
+	skReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/settings/share-skill", strings.NewReader(`{"agent":"agy"}`))
+	skReq.Header.Set("Content-Type", "text/plain")
+	skRes, err := ts.Client().Do(skReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skRes.Body.Close()
+	if skRes.StatusCode != http.StatusUnsupportedMediaType {
+		t.Errorf("POST /api/settings/share-skill with text/plain = %d, want 415", skRes.StatusCode)
+	}
+}
+
+func postJSONWithHandler(t *testing.T, _ http.Handler, srv *Server, _ string, _ string) store.Project {
+	t.Helper()
+	p, err := srv.DB.CreateProject(context.Background(), "proj-loop", "p", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }

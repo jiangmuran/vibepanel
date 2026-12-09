@@ -1314,6 +1314,44 @@ as_root() {
   if [ "${#ROOT_CMD[@]}" -eq 0 ]; then "$@"; else "${ROOT_CMD[@]}" "$@"; fi
 }
 
+# When this script runs as root (sudo ./install.sh, sudo vibepanel service
+# upgrade) for a non-root account $WHO, every directory and file created inside
+# $WHO's $HOME -- ~/.config, ~/.config/vibepanel.env, ~/.local/share/vibepanel
+# and vibepanel.db from `account create` -- must belong to $WHO rather than
+# root:root, or the dropped-privilege service cannot open its own database.
+NEED_CHOWN_TARGET=no
+TARGET_OWNER=
+if [ "$(id -u)" = 0 ] && [ "$WHO" != root ] && id "$WHO" >/dev/null 2>&1; then
+  NEED_CHOWN_TARGET=yes
+  TARGET_OWNER="$(id -u "$WHO"):$(id -g "$WHO")"
+fi
+
+chown_target() {
+  if [ "$NEED_CHOWN_TARGET" = yes ]; then
+    chown -h "$TARGET_OWNER" "$@"
+  fi
+}
+
+mkdir_target() { # mkdir_target <dir> [leaf-mode]
+  local dir="$1" mode="${2:-}" cur="$1"
+  local missing=() i
+  while [ -n "$cur" ] && [ "$cur" != "/" ] && [ "$cur" != "." ] && [ ! -e "$cur" ] && [ ! -L "$cur" ]; do
+    missing=("$cur" ${missing[@]+"${missing[@]}"})
+    cur="$(dirname "$cur")"
+  done
+  if [ "${#missing[@]}" -eq 0 ]; then
+    mkdir -p "$dir"
+  else
+    for (( i=0; i<${#missing[@]}; i++ )); do
+      mkdir "${missing[$i]}"
+      chown_target "${missing[$i]}"
+    done
+  fi
+  if [ -n "$mode" ] && [ -d "$dir" ] && [ ! -L "$dir" ]; then
+    chmod "$mode" "$dir"
+  fi
+}
+
 # Did it actually come up?
 #
 # `systemctl enable --now` returns 0 when systemd has accepted the job, not
@@ -2081,15 +2119,16 @@ if [ "$INTERACTIVE" = yes ]; then
 fi
 
 # ── do it ─────────────────────────────────────────────────────────────────
-mkdir -p "$(dirname "$ENV_FILE")"
+mkdir_target "$(dirname "$ENV_FILE")"
 # Through as_root for the system directory, which is the whole reason the two
 # are separate calls: /usr/local/bin is root's and ~/.local/bin is not.
 if [ "$KIND" = system ]; then
   as_root mkdir -p "$BIN_DIR"
   as_root install -m 0755 "$BIN_SRC" "$BIN_DIR/vibepanel"
 else
-  mkdir -p "$BIN_DIR"
+  mkdir_target "$BIN_DIR"
   install -m 0755 "$BIN_SRC" "$BIN_DIR/vibepanel"
+  chown_target "$BIN_DIR/vibepanel"
 fi
 echo "installed $BIN_DIR/vibepanel"
 
@@ -2150,6 +2189,7 @@ if [ -e "$ENV_FILE" ]; then
   echo "kept      $ENV_FILE (already there, left alone)"
 else
   install -m 0600 "$SRC/vibepanel.env" "$ENV_FILE"
+  chown_target "$ENV_FILE"
   echo "installed $ENV_FILE — edit it before exposing the panel"
 fi
 
@@ -2187,11 +2227,25 @@ if [ -n "$ACCT_USER" ]; then
   # creates the account in one database and serves out of another -- and the
   # panel then greets its first visitor with a setup token, as if nothing had
   # happened.
-  if ( set -a
+  if ( if [ "$NEED_CHOWN_TARGET" = yes ]; then unset XDG_DATA_HOME; fi
+       set -a
        # shellcheck disable=SC1090
        if [ -f "$ENV_FILE" ]; then . "$ENV_FILE"; fi
        set +a
-       "$BIN_DIR/vibepanel" "${ACCT_ARGS[@]}" ); then
+       _dd="${VIBEPANEL_DATA_DIR:-}"
+       if [ -z "$_dd" ] && [ -n "${XDG_DATA_HOME:-}" ]; then _dd="$XDG_DATA_HOME/vibepanel"; fi
+       if [ -z "$_dd" ]; then _dd="$HOME/.local/share/vibepanel"; fi
+       case "$_dd" in
+         "~") _dd="$HOME" ;;
+         "~/"*) _dd="$HOME/${_dd#\~/}" ;;
+       esac
+       mkdir_target "$_dd" 0700
+       _rc=0
+       "$BIN_DIR/vibepanel" "${ACCT_ARGS[@]}" || _rc=$?
+       if [ "$NEED_CHOWN_TARGET" = yes ] && [ -d "$_dd" ] && [ ! -L "$_dd" ]; then
+         chown -Rh "$TARGET_OWNER" "$_dd"
+       fi
+       exit "$_rc" ); then
     ACCOUNT_MADE=yes
   else
     # Not fatal. The files are in place and the browser wizard still works, so
@@ -2207,13 +2261,15 @@ STARTED=no      # no | started | restarted | failed
 if [ "$KIND" = none ]; then
   : # nothing to install; the message was printed where the decision was made
 elif [ "$KIND" = agent ]; then
-  mkdir -p "$PLIST_DIR" "$(dirname "$MAC_LOG")"
+  mkdir_target "$PLIST_DIR"
+  mkdir_target "$(dirname "$MAC_LOG")"
   # Substituted into a temp file and installed, like the system unit, so a sed
   # that fails leaves no half-rewritten plist behind: launchd will happily load
   # a truncated one and then fail in a way that says nothing about why.
   TMP_PLIST="$(mktemp "${TMPDIR:-/tmp}/vibepanel-plist.XXXXXX")"
   sed -e "s#__HOME__#$HOME#g" "$PLIST_SRC" > "$TMP_PLIST"
   install -m 0644 "$TMP_PLIST" "$PLIST"
+  chown_target "$PLIST"
   rm -f "$TMP_PLIST"
   echo "installed $PLIST"
 
@@ -2238,8 +2294,9 @@ elif [ "$KIND" = agent ]; then
   # against the Linux user unit.
   m mac.note
 elif [ "$KIND" = user ]; then
-  mkdir -p "$USER_UNIT_DIR"
+  mkdir_target "$USER_UNIT_DIR"
   install -m 0644 "$SRC/vibepanel.service" "$USER_UNIT"
+  chown_target "$USER_UNIT"
   echo "installed $USER_UNIT"
 
   # Without lingering a user service stops when the last session for that user

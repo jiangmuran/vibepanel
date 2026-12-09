@@ -371,6 +371,7 @@ export class PanelSocket {
       this.setStatus('open')
       // Re-subscribe everything, visible terminals ahead of off-screen ones so
       // the pane on screen never waits behind multi-megabyte hidden replays.
+      this.byRef.clear()
       for (const hidden of [false, true]) {
         for (const stream of this.streams.values()) {
           if (stream.hidden !== hidden) continue
@@ -459,6 +460,9 @@ export class PanelSocket {
         if (stream.confirmed && !resumed) stream.handlers.onReset?.()
         stream.confirmed = true
         stream.ended = false
+        if (stream.ref !== null && stream.ref !== msg.ref && this.byRef.get(stream.ref) === stream) {
+          this.byRef.delete(stream.ref)
+        }
         stream.ref = msg.ref
         stream.position = msg.replayStream ? { stream: msg.replayStream, next: msg.replayOffset ?? 0 } : null
         this.byRef.set(msg.ref, stream)
@@ -495,6 +499,9 @@ export class PanelSocket {
         // silently going dead.
         const stream = msg.sessionId ? this.streams.get(msg.sessionId) : undefined
         if (!stream || this.stale(stream, msg.ref)) return
+        if (stream.ref !== null && this.byRef.get(stream.ref) === stream) {
+          this.byRef.delete(stream.ref)
+        }
         stream.ref = null
         this.sendSubscribe(stream)
         break
@@ -552,6 +559,10 @@ export class PanelSocket {
           if (!stream.ended) continue
           const row = st.sessions.find((x) => x.id === stream.sessionId)
           if (!row || row.exited) continue
+          if (stream.ref !== null && this.byRef.get(stream.ref) === stream) {
+            this.byRef.delete(stream.ref)
+          }
+          stream.ref = null
           stream.ended = false
           stream.position = null
           this.sendSubscribe(stream)
@@ -691,9 +702,15 @@ export class PanelSocket {
     }
   }
 
-  subscribe(sessionId: string, cols: number, rows: number, handlers: StreamHandlers, hidden = false) {
+  subscribe(sessionId: string, cols: number, rows: number, handlers: StreamHandlers, hidden = false): () => void {
     const prev = this.streams.get(sessionId)
-    if (prev) this.clearAckTimer(prev)
+    if (prev) {
+      this.clearAckTimer(prev)
+      if (prev.ref !== null && this.byRef.get(prev.ref) === prev) {
+        this.byRef.delete(prev.ref)
+      }
+      prev.ref = null
+    }
     const stream: Stream = {
       sessionId,
       handlers,
@@ -709,13 +726,18 @@ export class PanelSocket {
     }
     this.streams.set(sessionId, stream)
     this.sendSubscribe(stream)
+    return () => {
+      this.unsubscribe(sessionId, stream)
+    }
   }
 
   /** Retry subscribing an already-mounted terminal from scratch. */
   resubscribe(sessionId: string) {
     const stream = this.streams.get(sessionId)
     if (!stream) return
-    if (stream.ref !== null) this.byRef.delete(stream.ref)
+    if (stream.ref !== null && this.byRef.get(stream.ref) === stream) {
+      this.byRef.delete(stream.ref)
+    }
     stream.ref = null
     stream.ended = false
     stream.position = null
@@ -772,12 +794,16 @@ export class PanelSocket {
     })
   }
 
-  unsubscribe(sessionId: string) {
+  unsubscribe(sessionId: string, targetStream?: unknown) {
     const stream = this.streams.get(sessionId)
     if (!stream) return
+    if (targetStream !== undefined && stream !== targetStream) return
     this.clearAckTimer(stream)
     this.streams.delete(sessionId)
-    if (stream.ref !== null) this.byRef.delete(stream.ref)
+    if (stream.ref !== null && this.byRef.get(stream.ref) === stream) {
+      this.byRef.delete(stream.ref)
+    }
+    stream.ref = null
     this.send({ t: 'unsubscribe', sessionId })
   }
 

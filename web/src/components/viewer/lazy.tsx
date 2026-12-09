@@ -1,9 +1,10 @@
-import { lazy } from 'react'
+import { lazy, useRef } from 'react'
 import { RotateCw, X } from 'lucide-react'
 
 import { t, useLang } from '../../i18n'
 import type { FileViewer as Viewer } from './FileViewer'
 import { LeavingPortal } from '../Presence'
+import { useDialogFocus } from '../useDialogFocus'
 
 type Props = Parameters<typeof Viewer>[0]
 
@@ -28,6 +29,8 @@ export const LazyFileViewer = lazy(() =>
 
 function Unavailable({ onClose }: Props) {
   useLang()
+  const dialogRef = useRef<HTMLDivElement | null>(null)
+  useDialogFocus(dialogRef, onClose)
   return (
     <LeavingPortal>
     <div
@@ -35,8 +38,10 @@ function Unavailable({ onClose }: Props) {
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         role="alertdialog"
         aria-modal="true"
+        aria-label={t('preview.title')}
         onClick={(e) => e.stopPropagation()}
         data-testid="viewer-unavailable"
         className="flex max-w-sm flex-col items-center gap-3 rounded-vp border border-hairline bg-surface px-6 py-6 text-center shadow-xl"

@@ -135,7 +135,7 @@ export function Choices<T extends string | number>({
       <legend className="sr-only">{legend}</legend>
       <div className="flex flex-wrap gap-x-4 gap-y-1.5">
         {options.map((o) => (
-          <label key={String(o.value)} className="flex items-center gap-1.5 text-vp-base text-ink">
+          <label key={String(o.value)} className="vp-choice flex items-center gap-1.5 text-vp-base text-ink">
             <input
               type="radio"
               name={name}

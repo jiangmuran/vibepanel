@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -274,6 +273,27 @@ func (s *Server) refuseAddressQuietly(w http.ResponseWriter, r *http.Request) bo
 	}
 	writeErr(w, http.StatusForbidden, "not allowed from this address")
 	return true
+}
+
+func isLoopbackAddr(raw string) bool {
+	ip := net.ParseIP(raw)
+	if ip == nil {
+		if host, _, err := net.SplitHostPort(raw); err == nil {
+			ip = net.ParseIP(host)
+		}
+	}
+	return ip != nil && ip.IsLoopback()
+}
+
+// refuseRemoteOffAllowlist lets loopback callers through whatever --allow-from
+// lists -- so sessions and the chat MCP server on this host keep talking to
+// the panel when --allow-from only names a LAN CIDR -- and enforces
+// refuseAddress against every non-loopback caller.
+func (s *Server) refuseRemoteOffAllowlist(ctx context.Context, w http.ResponseWriter, r *http.Request) bool {
+	if isLoopbackAddr(s.clientIP(r)) {
+		return false
+	}
+	return s.refuseAddress(ctx, w, r)
 }
 
 // stillAuthorized re-runs the checks RequireAuth made, for a request whose
@@ -882,8 +902,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req changePasswordRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "malformed request")
+	if !decode(w, r, &req) {
 		return
 	}
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Archive, ArchiveRestore, Trash2, X } from 'lucide-react'
 
 import type { ArchivedProject } from '../protocol/wire'
@@ -6,7 +6,7 @@ import { safeText } from './text'
 import { StateDot } from './StateDot'
 import { formatAgo } from './panels/ago'
 import { t, useLang } from '../i18n'
-import { useLeaving, openModal } from './Presence'
+import { useDialogFocus } from './useDialogFocus'
 
 /**
  * The projects that are not in the sidebar.
@@ -36,22 +36,8 @@ export function ArchivedProjects({
   // When the dialog opened. Relative times that drift a minute while it is up
   // are not worth a timer.
   const [now] = useState(() => Math.floor(Date.now() / 1000))
-
-  const leaving = useLeaving()
-  useEffect(() => {
-    // Closed and playing its exit (Presence): a second Escape or Enter is
-    // not an answer to anything.
-    if (leaving) return
-    const onKey = (e: KeyboardEvent) => {
-      // Deleting asks first, in a dialog over this one, and that dialog
-      // answers Escape itself. Without this one Escape closed both, and the
-      // list somebody was working through went with the question.
-      if (openModal('confirm')) return
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, leaving])
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(dialogRef, onClose)
 
   const act = async (id: string, fn: () => Promise<void>) => {
     setBusy(id)
@@ -69,6 +55,7 @@ export function ArchivedProjects({
       data-testid="archived-backdrop"
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={t('archive.title')}
@@ -85,7 +72,8 @@ export function ArchivedProjects({
           <button
             type="button"
             onClick={onClose}
-            title={t('ask.cancel')}
+            title={t('settings.close')}
+            aria-label={t('settings.close')}
             className="vp-control vp-tap"
             data-testid="archived-close"
           >
@@ -146,6 +134,7 @@ export function ArchivedProjects({
                   onClick={() => void act(p.id, () => onRemove(p))}
                   data-testid="archived-remove"
                   title={t('project.remove')}
+                  aria-label={t('project.remove')}
                   className="vp-control vp-tap disabled:opacity-50"
                 >
                   <Trash2 size={13} />

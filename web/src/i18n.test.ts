@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { formatAgo } from './components/panels/ago'
 import { getLang, setLang, t } from './i18n'
 
 /**
@@ -43,5 +44,18 @@ describe('i18n', () => {
         expect(out, `${key} in ${lang}`).not.toMatch(/\{[a-z]+\}/i)
       }
     }
+  })
+
+  it('does not double relative-time suffixes in spend.scannedAgo', () => {
+    const now = Math.floor(Date.UTC(2026, 11, 9, 12, 0, 0) / 1000)
+    const threeMinEarlier = now - 3 * 60
+
+    setLang('zh')
+    const zh = t('spend.scannedAgo', { ago: formatAgo(threeMinEarlier, now) })
+    expect(zh).not.toContain('前前')
+
+    setLang('en')
+    const en = t('spend.scannedAgo', { ago: formatAgo(threeMinEarlier, now) })
+    expect(en).not.toMatch(/\bago\s+ago\b/i)
   })
 })

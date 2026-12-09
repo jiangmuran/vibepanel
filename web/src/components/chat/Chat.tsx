@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Bell, Bot, LayoutGrid, Gauge, ScrollText, Users, Waypoints } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
@@ -7,6 +7,7 @@ import type { ChatSettings } from '../../protocol/wire'
 import { t, useLang } from '../../i18n'
 import type { Key } from '../../i18n'
 import { safeText } from '../text'
+import { askConfirm } from '../ask'
 import { ChannelIcon } from './ChannelIcon'
 import './chat.css'
 import { errText } from './form'
@@ -93,6 +94,33 @@ export function Chat() {
   const [data, setData] = useState<ChatSettings | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState(tabFromHash)
+  const tabRef = useRef(tab)
+  useEffect(() => {
+    tabRef.current = tab
+  }, [tab])
+  const dirtyForms = useRef(new Set<string>())
+  const setFormDirty = useCallback((id: string, dirty: boolean) => {
+    if (dirty) dirtyForms.current.add(id)
+    else dirtyForms.current.delete(id)
+  }, [])
+  const reportRoutesDirty = useCallback((d: boolean) => setFormDirty('routes', d), [setFormDirty])
+  const reportAlertsDirty = useCallback((d: boolean) => setFormDirty('alerts', d), [setFormDirty])
+  const reportAssistantDirty = useCallback((d: boolean) => setFormDirty('assistant', d), [setFormDirty])
+  const reportKeysDirty = useCallback((d: boolean) => setFormDirty('keys', d), [setFormDirty])
+
+  const confirmLeaveIfDirty = useCallback(async () => {
+    if (dirtyForms.current.size === 0) return true
+    const yes = await askConfirm({
+      title: t('ask.discardTitle'),
+      body: t('ask.discardBody'),
+      confirm: t('ask.discard'),
+      cancel: t('ask.cancel'),
+      destructive: true,
+    })
+    if (yes) dirtyForms.current.clear()
+    return yes
+  }, [])
+
   // One fetch, used by the poll and by every section after a write. The
   // poll's copy is cancelled on unmount; a section's reload after the page
   // has gone is harmless and does not need to be.
@@ -109,17 +137,28 @@ export function Chat() {
   useEffect(() => {
     reload()
     const timer = window.setInterval(reload, POLL_MS)
-    const onHash = () => setTab(tabFromHash())
+    const onHash = () => {
+      const next = tabFromHash()
+      if (next === tabRef.current) return
+      void confirmLeaveIfDirty().then((ok) => {
+        if (ok) setTab(next)
+        else history.replaceState(null, '', `#${tabRef.current}`)
+      })
+    }
     window.addEventListener('hashchange', onHash)
     return () => {
       clearInterval(timer)
       window.removeEventListener('hashchange', onHash)
     }
-  }, [reload])
+  }, [reload, confirmLeaveIfDirty])
 
   const choose = (id: string) => {
-    setTab(id)
-    history.replaceState(null, '', `#${id}`)
+    if (id === tab) return
+    void confirmLeaveIfDirty().then((ok) => {
+      if (!ok) return
+      setTab(id)
+      history.replaceState(null, '', `#${id}`)
+    })
   }
 
   if (error && !data) {
@@ -189,9 +228,14 @@ export function Chat() {
           <Channels data={data} selected={factory?.kind} onSelect={(kind) => choose(`channels/${kind}`)} onChange={reload} />
         </div>
         {section === 'peers' && <Peers data={data} onChange={reload} />}
-        {section === 'routes' && <Routes data={data} onChange={reload} />}
-        {section === 'alerts' && <Alerts data={data} onChange={reload} />}
-        {section === 'assistant' && <><Assistant data={data} onChange={reload} /><Keys data={data} onChange={reload} /></>}
+        {section === 'routes' && <Routes data={data} onChange={reload} onDirtyChange={reportRoutesDirty} />}
+        {section === 'alerts' && <Alerts data={data} onChange={reload} onDirtyChange={reportAlertsDirty} />}
+        {section === 'assistant' && (
+          <>
+            <Assistant data={data} onChange={reload} onDirtyChange={reportAssistantDirty} />
+            <Keys data={data} onChange={reload} onDirtyChange={reportKeysDirty} />
+          </>
+        )}
         {section === 'log' && <Log />}
       </div>
     </div>

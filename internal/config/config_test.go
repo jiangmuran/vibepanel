@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -57,6 +59,8 @@ func TestValidate(t *testing.T) {
 	}{
 		{"defaults are valid", func(*Config) {}, ""},
 		{"empty data dir", func(c *Config) { c.DataDir = "" }, "data dir"},
+		{"relative data dir", func(c *Config) { c.DataDir = "./rel-data" }, "absolute path"},
+		{"relative ephemeral dir", func(c *Config) { c.EphemeralDir = "./rel-scratch" }, "absolute path"},
 		{"addr without port", func(c *Config) { c.Addr = "localhost" }, "invalid addr"},
 		{"files mode without cert", func(c *Config) { c.TLSMode = TLSFiles }, "tls-cert"},
 		{"acme without domain", func(c *Config) { c.TLSMode = TLSACME }, "needs --domain"},
@@ -391,4 +395,73 @@ func TestPlaintextOnANetworkIsNoticed(t *testing.T) {
 				tc.addr, tc.tls, got, tc.want)
 		}
 	}
+}
+
+func TestLoadNormalizesPathsAndDetectsMixedRelativeOverlap(t *testing.T) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	t.Run("flag relative and tilde paths normalize to absolute", func(t *testing.T) {
+		c, err := Load([]string{
+			"--data-dir", "./rel-data",
+			"--ephemeral-dir", "~/scratch",
+			"--tls", "files",
+			"--tls-cert", "./certs/server.crt",
+			"--tls-key", "~/certs/server.key",
+			"--static-dir", "./web/dist",
+		}, io.Discard)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if want := filepath.Join(cwd, "rel-data"); c.DataDir != want {
+			t.Errorf("DataDir = %q, want %q", c.DataDir, want)
+		}
+		if want := filepath.Join(home, "scratch"); c.EphemeralDir != want {
+			t.Errorf("EphemeralDir = %q, want %q", c.EphemeralDir, want)
+		}
+		if want := filepath.Join(cwd, "certs", "server.crt"); c.CertFile != want {
+			t.Errorf("CertFile = %q, want %q", c.CertFile, want)
+		}
+		if want := filepath.Join(home, "certs", "server.key"); c.KeyFile != want {
+			t.Errorf("KeyFile = %q, want %q", c.KeyFile, want)
+		}
+		if want := filepath.Join(cwd, "web", "dist"); c.StaticDir != want {
+			t.Errorf("StaticDir = %q, want %q", c.StaticDir, want)
+		}
+	})
+
+	t.Run("env relative VIBEPANEL_DATA_DIR normalizes to absolute", func(t *testing.T) {
+		t.Setenv("VIBEPANEL_DATA_DIR", "./from-env-rel")
+		c, err := Load(nil, io.Discard)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if want := filepath.Join(cwd, "from-env-rel"); c.DataDir != want {
+			t.Errorf("DataDir = %q, want %q", c.DataDir, want)
+		}
+	})
+
+	t.Run("overlap rejected when DataDir is relative and EphemeralDir is absolute", func(t *testing.T) {
+		_, err := Load([]string{
+			"--data-dir", "./rel-overlap",
+			"--ephemeral-dir", filepath.Join(cwd, "rel-overlap", "nested"),
+		}, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "ephemeral-dir must not be inside the data dir") {
+			t.Fatalf("expected overlap rejection, got %v", err)
+		}
+	})
+
+	t.Run("overlap rejected when DataDir is absolute and EphemeralDir is relative", func(t *testing.T) {
+		_, err := Load([]string{
+			"--data-dir", filepath.Join(cwd, "rel-overlap"),
+			"--ephemeral-dir", "./rel-overlap/nested",
+		}, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "ephemeral-dir must not be inside the data dir") {
+			t.Fatalf("expected overlap rejection, got %v", err)
+		}
+	})
 }

@@ -318,6 +318,9 @@ func EnsurePageShareLink(ctx context.Context, db *store.DB, cfg config.Config,
 			if l.PageID != page.ID || l.Purpose != "" || !l.Copyable || l.Locked {
 				continue
 			}
+			if l.Scope != string(store.ShareWhole) || l.PinVersion != 0 {
+				continue
+			}
 			if opts.ExpiresIn > 0 || l.ExpiresAt != 0 || customPW != "" {
 				continue
 			}

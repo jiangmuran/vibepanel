@@ -306,11 +306,41 @@ func terminalQueryReplies(chunk []byte, cols, rows int, dark bool) []byte {
 				add("\x1b]10;rgb:2222/2222/2222\x1b\\")
 			}
 		}},
+		{"\x1b]10;?\x07", func() {
+			if dark {
+				add("\x1b]10;rgb:cccc/cccc/cccc\x07")
+			} else {
+				add("\x1b]10;rgb:2222/2222/2222\x07")
+			}
+		}},
 		{"\x1b]11;?\x1b\\", func() {
 			if dark {
 				add("\x1b]11;rgb:0d0d/0d0d/1010\x1b\\")
 			} else {
 				add("\x1b]11;rgb:e8e8/eaea/eded\x1b\\")
+			}
+		}},
+		{"\x1b]11;?\x07", func() {
+			if dark {
+				add("\x1b]11;rgb:0d0d/0d0d/1010\x07")
+			} else {
+				add("\x1b]11;rgb:e8e8/eaea/eded\x07")
+			}
+		}},
+		// Cursor colour (OSC 12), matching what stripColourReplies filters on
+		// viewer input.
+		{"\x1b]12;?\x1b\\", func() {
+			if dark {
+				add("\x1b]12;rgb:cccc/cccc/cccc\x1b\\")
+			} else {
+				add("\x1b]12;rgb:2222/2222/2222\x1b\\")
+			}
+		}},
+		{"\x1b]12;?\x07", func() {
+			if dark {
+				add("\x1b]12;rgb:cccc/cccc/cccc\x07")
+			} else {
+				add("\x1b]12;rgb:2222/2222/2222\x07")
 			}
 		}},
 		// Colour-scheme report: 1 is dark, 2 is light.

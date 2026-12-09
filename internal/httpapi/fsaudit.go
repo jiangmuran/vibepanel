@@ -108,10 +108,17 @@ func (s *Server) isSensitivePath(abs string) bool {
 		if root == "" {
 			continue
 		}
-		if withinDir(filepath.Clean(root), abs) {
+		clean := filepath.Clean(root)
+		if rootAbs, err := filepath.Abs(clean); err == nil {
+			clean = rootAbs
+		}
+		if withinDir(clean, abs) {
 			return true
 		}
-		if real, err := filepath.EvalSymlinks(root); err == nil && withinDir(real, abs) {
+		if real, err := filepath.EvalSymlinks(clean); err == nil && withinDir(real, abs) {
+			return true
+		}
+		if real := resolveDeepest(clean); real != "" && withinDir(real, abs) {
 			return true
 		}
 	}

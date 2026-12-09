@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Loader2 } from 'lucide-react'
+import { Loader2, TriangleAlert } from 'lucide-react'
 import { Compartment, EditorState, type Extension, type Text } from '@codemirror/state'
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
@@ -9,7 +9,9 @@ import { tags } from '@lezer/highlight'
 
 import { getLang, t } from '../../i18n'
 import { api, FileChangedError } from '../../protocol/api'
+import { askConfirm } from '../ask'
 import { formatBytes } from '../panels/preview'
+import { safeText } from '../text'
 import { editLanguage, type EditLang } from './editlangs'
 
 /** What the viewer asks of the editor: Ctrl/⌘ S from outside it. */
@@ -174,6 +176,22 @@ export default function FileEditor({ projectId, path, name, text, bom, etag, sep
     }
   }, [name])
 
+  const reload = async () => {
+    const view = viewRef.current
+    const doc = base.current.doc
+    if (view && (doc === null || !view.state.doc.eq(doc))) {
+      const ok = await askConfirm({
+        title: t('edit.discardTitle'),
+        body: t('edit.discardBody', { name }),
+        confirm: t('edit.discard'),
+        cancel: t('ask.cancel'),
+        destructive: true,
+      })
+      if (!ok) return
+    }
+    onReload()
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="viewer-editor">
       <div ref={hostRef} className="min-h-0 flex-1 overflow-hidden" />
@@ -193,14 +211,22 @@ export default function FileEditor({ projectId, path, name, text, bom, etag, sep
         {status.kind === 'saved' && <span className="text-ink">{t('edit.saved', { size: formatBytes(status.size) })}</span>}
         {status.kind === 'changed' && (
           <>
-            <span className="text-ink">{t('edit.changed')}</span>
-            <button type="button" onClick={onReload} data-testid="edit-reload" className="vp-control text-vp-xs">
+            <span className="flex items-center gap-1.5 text-ink">
+              <TriangleAlert size={12} aria-hidden="true" className="shrink-0 text-warn-ink" />
+              {t('edit.changed')}
+            </span>
+            <button type="button" onClick={() => void reload()} data-testid="edit-reload" className="vp-control text-vp-xs">
               {t('edit.reload')}
             </button>
             <span>{t('edit.reloadDrops')}</span>
           </>
         )}
-        {status.kind === 'error' && <span className="text-ink">{status.message}</span>}
+        {status.kind === 'error' && (
+          <span className="flex items-center gap-1.5 text-ink">
+            <TriangleAlert size={12} aria-hidden="true" className="shrink-0 text-danger-ink" />
+            {safeText(status.message)}
+          </span>
+        )}
       </footer>
     </div>
   )

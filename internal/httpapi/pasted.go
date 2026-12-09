@@ -112,10 +112,11 @@ func (s *Server) prunePasted(ctx context.Context, dir string, cutoff time.Time, 
 		return 0
 	}
 	// Asked again here, not only when the location was chosen: a project
-	// can be added at that directory afterwards, and its files are not
+	// can be added at that directory afterwards (or a symlink above it moved
+	// onto DataDir, temp, pages or a project), and those files are not
 	// pasted files however old they are.
-	if p, ok := s.projectOverlapping(ctx, dir); ok {
-		s.Log.Warn("not pruning pasted files: the directory overlaps a project", "dir", dir, "project", p)
+	if msg := s.storageConflict(ctx, "pasted", dir); msg != "" {
+		s.Log.Warn("not pruning pasted files: "+msg, "dir", dir)
 		return 0
 	}
 	entries, err := os.ReadDir(dir)

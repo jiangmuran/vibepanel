@@ -4,6 +4,7 @@ import { t, useLang } from '../../i18n'
 import { api } from '../../protocol/api'
 import type { PluginDetail, PluginFieldSpec, PluginSettings } from '../../protocol/wire'
 import { Field, INPUT } from '../pages/bits'
+import { askConfirm } from '../ask'
 import { safeText } from '../text'
 import { listLines, textIn } from './screen'
 import { isEnter } from '../enter'
@@ -252,6 +253,14 @@ function SecretField({
     }
   }
   const forget = async () => {
+    const yes = await askConfirm({
+      title: t('plg.secret.forgetTitle', { name: safeText(name) }),
+      body: t('plg.secret.forgetBody'),
+      confirm: t('plg.secret.forget'),
+      cancel: t('ask.cancel'),
+      destructive: true,
+    })
+    if (!yes) return
     try {
       await api.deletePluginSecret(plugin, name)
       onChanged()

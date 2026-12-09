@@ -51,19 +51,35 @@ function emit() {
   for (const fn of listeners) fn()
 }
 
-function ask(request: AskRequest): Promise<string | null> {
+function cancelAsk(id: number) {
+  const item = queue.find((w) => w.id === id)
+  if (!item) return
+  queue = queue.filter((w) => w.id !== id)
+  emit()
+  item.resolve(null)
+}
+
+function ask(request: AskRequest, signal?: AbortSignal): Promise<string | null> {
+  if (signal?.aborted) return Promise.resolve(null)
   return new Promise((resolve) => {
+    const id = nextId++
+    const onAbort = () => cancelAsk(id)
+    signal?.addEventListener('abort', onAbort, { once: true })
+    const finish = (answer: string | null) => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve(answer)
+    }
     // Queued rather than replaced. Two questions at once is not a shape this
     // panel produces today, but a dropped one is a promise that never settles,
     // and the caller awaiting it is a click that silently did nothing.
-    queue = [...queue, { id: nextId++, request, resolve }]
+    queue = [...queue, { id, request, resolve: finish }]
     emit()
   })
 }
 
-/** Yes or no. */
-export async function askConfirm(request: AskRequest): Promise<boolean> {
-  return (await ask({ ...request, field: undefined })) !== null
+/** Yes or no. An optional `signal` dismisses this question if its caller unmounts. */
+export async function askConfirm(request: AskRequest, signal?: AbortSignal): Promise<boolean> {
+  return (await ask({ ...request, field: undefined }, signal)) !== null
 }
 
 /**

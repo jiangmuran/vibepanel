@@ -1,6 +1,19 @@
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
-import { alternateScrollKeys, cellAt, claimsVerticalDrag, selectionRun, dragRows, scrollAction, wheelReport, WHEEL_NOTCH_ROWS } from './touchSelect'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Terminal } from '@xterm/xterm'
+import {
+  alternateScrollKeys,
+  attachTouchSelection,
+  cellAt,
+  claimsVerticalDrag,
+  dragRows,
+  HOLD_MS,
+  mouseEncoding,
+  scrollAction,
+  selectionRun,
+  WHEEL_NOTCH_ROWS,
+  wheelReport,
+} from './touchSelect'
 
 describe('selectionRun', () => {
   it('reads left to right on one line', () => {
@@ -273,5 +286,104 @@ describe('a wheel notch is not a line', () => {
       total += step.rows
     }
     expect(total).toBe(1)
+  })
+})
+
+describe('pinch-zoom and SGR mouse encoding guards', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  function fakeRig(mouseTrackingMode = 'none', activeEncoding = 'SGR', baseY = 0) {
+    const listeners = new Map<string, (e: TouchEvent) => void>()
+    const selected: Array<[number, number, number]> = []
+    let scrolled = 0
+    const host = {
+      querySelector: () => ({
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 360 }),
+      }),
+      addEventListener: (type: string, fn: (e: TouchEvent) => void) => {
+        listeners.set(type, fn)
+      },
+      removeEventListener: (type: string) => {
+        listeners.delete(type)
+      },
+    } as unknown as HTMLElement
+    const term = {
+      cols: 80,
+      rows: 20,
+      modes: { mouseTrackingMode, applicationCursorKeysMode: false },
+      buffer: { active: { viewportY: 0, baseY } },
+      _core: { coreMouseService: { activeEncoding } },
+      hasSelection: () => selected.length > 0,
+      clearSelection: () => {
+        selected.length = 0
+      },
+      select: (c: number, r: number, len: number) => {
+        selected.push([c, r, len])
+      },
+      scrollLines: (n: number) => {
+        scrolled += n
+      },
+    } as unknown as Terminal
+    return {
+      host,
+      term,
+      selected,
+      scrolled: () => scrolled,
+      fire: (type: string, touches: Array<{ clientX: number; clientY: number }>) => {
+        listeners.get(type)?.({
+          touches,
+          preventDefault: () => {},
+        } as unknown as TouchEvent)
+      },
+    }
+  }
+
+  it('cancels the hold timer when a second finger touches down for pinch-zoom', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    vi.stubGlobal('navigator', {})
+    const rig = fakeRig()
+    const detach = attachTouchSelection(rig.host, rig.term)
+
+    // First finger presses down, then 50ms later a second finger joins to pinch.
+    rig.fire('touchstart', [{ clientX: 50, clientY: 50 }])
+    vi.advanceTimersByTime(50)
+    rig.fire('touchstart', [
+      { clientX: 50, clientY: 50 },
+      { clientX: 150, clientY: 150 },
+    ])
+    vi.advanceTimersByTime(HOLD_MS + 100)
+    expect(rig.selected).toEqual([])
+    detach()
+  })
+
+  it('only emits SGR wheel reports when the active mouse encoding is SGR', () => {
+    expect(scrollAction('any', true, 100, 'DEFAULT')).toBe('buffer')
+    expect(scrollAction('any', true, 0, 'DEFAULT')).toBe('none')
+    expect(scrollAction('any', true, 100, 'SGR')).toBe('wheel')
+
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    const sentLegacy: string[] = []
+    const legacy = fakeRig('any', 'DEFAULT', 20)
+    expect(mouseEncoding(legacy.term)).toBe('DEFAULT')
+    const detachLegacy = attachTouchSelection(legacy.host, legacy.term, (s) => sentLegacy.push(s), () => true)
+    legacy.fire('touchstart', [{ clientX: 100, clientY: 200 }])
+    legacy.fire('touchmove', [{ clientX: 100, clientY: 80 }])
+    expect(sentLegacy).toEqual([])
+    expect(legacy.scrolled()).not.toBe(0)
+    detachLegacy()
+
+    const sentSgr: string[] = []
+    const sgr = fakeRig('any', 'SGR', 20)
+    expect(mouseEncoding(sgr.term)).toBe('SGR')
+    const detachSgr = attachTouchSelection(sgr.host, sgr.term, (s) => sentSgr.push(s), () => true)
+    sgr.fire('touchstart', [{ clientX: 100, clientY: 200 }])
+    sgr.fire('touchmove', [{ clientX: 100, clientY: 80 }])
+    expect(sentSgr.length).toBeGreaterThan(0)
+    expect(sentSgr[0]?.startsWith('\x1b[<65;')).toBe(true)
+    detachSgr()
   })
 })

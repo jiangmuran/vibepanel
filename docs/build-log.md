@@ -30813,3 +30813,80 @@ back as `?revokeLinks=`, and `DeleteSharePage` checks inside its transaction
 that they are exactly the links drawing the page, so one an agent minted while
 the dialog was open refuses the whole delete rather than being revoked unseen.
 A card's errors are now said on the card.
+
+
+## 2026-12-09 — The December full-system audit batch
+
+Four parallel audit tracks (HTTP and sandbox security, backend subsystems and
+concurrency, frontend runtime and viewer logic, UI design and accessibility)
+audited the v1.48–v1.61 wave line by line and verified 48 findings across all
+four surfaces.
+
+**Security and isolation.** Embedded SVGs in `.pptx` decks (`slides/svg.ts`) no
+longer receive same-origin `blob:` URLs: XML and CSS are sanitized in memory
+(stripping `<script>`, `<foreignObject>`, `<!DOCTYPE>`/`<!ENTITY>`, event and
+SMIL timing handlers, animated `href` mutations, and outbound URLs while
+preserving SMIL `<animate*>` and CSS `@keyframes` animations) and rendered via
+`data:image/svg+xml;base64,…` URIs so vector animations play on the slide while
+opening an image in a new tab lands in an opaque origin. `config.Load`
+normalizes `--data-dir`, `--ephemeral-dir`, TLS files and `--static-dir` to
+absolute paths (`filepath.Abs`), closing relative-path bypasses of the viewer's
+`DataDir` write refusal, `[credentials]` audit markers and global hook paths
+(while keeping `DataDir` strictly read-only in the viewer's web editor,
+documented across share pages, dev plugins and terminal links in
+`docs/file-preview.md`). Storage and pages-root moves (`storage.go`,
+`pagesroot.go`, `pasted.go`, `ephemeral.go`) resolve symlinks through the
+deepest existing ancestor on disk so non-existent leaves under symlinked
+parents and projects registered via symlinks cannot overlap or be swept.
+`RotateShareLink` bumps `password_epoch` with `MAX(password_epoch+1, now()+1)`
+so shared-password unlock cookies expire immediately on link rotation. WeChat
+`scaned_but_redirect` hosts are checked against `trustedBase`; chat assistant
+`tools.token` and `mcp.json` move out of `WorkDir` into per-call `0600` temp
+files with `--` before `codex exec` prompts; Passkey login endpoints enforce
+`--allow-from` and IPv6 `/64` challenge bucketing; `/api/hook/state` and
+`/api/chat/tools/*` accept loopback unconditionally while enforcing
+`--allow-from` on remote addresses; archived-project sessions and ended
+temporary workspaces are isolated from plugin handles, chat MCP tools and share
+snapshots; `pluginhttp` hardens pre-HMAC body reads, `Content-Disposition:
+inline`, WebSocket `101` upgrades and configured `publicOrigins`; elevated
+`sudo` updates are serialized, throttled and audited; `pages.WriteMeta` stages
+via `os.CreateTemp` (`O_EXCL`); and `ctx.data.reset` checks `action.Writes`.
+
+**Backend, runtime and deployment bugs.** `browse.ListArchive` bounds both the
+gzip header probe and compressed stream reads so an unterminated multi-GB
+`FNAME` header cannot exhaust panel memory. `report.sh` streams hook JSON
+through `--data-binary @-` instead of `argv`, preventing silent `E2BIG` state
+drops on 128–256 KiB payloads. `deploy/install.sh` under `sudo` creates user
+config paths and the initial SQLite account database owned by `$SUDO_USER`, and
+`vibepanel service prepare` resolves `tmux` through the target account's
+environment (`/usr/local/bin/tmux`). Un-hiding an overflowed background
+terminal rebuilds from `tmux capture-pane` asynchronously; control handoffs on
+visibility changes adopt the viewer's stored colour scheme and answer
+BEL-terminated OSC 10/11/12 queries; chat `To: []` silence rules and tool
+filters apply to notices and attachments; `socket.subscribe` returns
+instance-bound cleanups so `<Presence>` exit animations across breakpoints do
+not unsubscribe newly mounted terminals; Service Worker notification clicks
+focus the target session; `Notes` saves statefully on `visibilitychange`
+without triggering self-inflicted `409` conflicts; `useSidebarDrag` cleans up
+global pointer listeners on window blur, `Escape` and rail collapse; narrow
+pane layouts read the width-only storage key on reload; `ScreenKeeper` releases
+in-flight wake locks after `pause()`; and `PluginFrame` clears cached grants on
+sign-out while bounding concurrent `confirm` prompts to one per frame.
+
+**UI, contrast, responsiveness, accessibility and copy.** Dark-theme checkboxes,
+radios and `.vp-switch` checkmarks plus `<Mark />`'s accent triangle now clear
+WCAG contrast against coral `--ui-accent-fill`; `/chat` uses `bg-bg` with
+elevated `bg-surface` channel cards; `InstallScreen` uses `fixed` positioning,
+`ManageDialog` wraps its tab bar cleanly on phones, and `Settings` /
+`MonitorView` separate outer `@container` wrappers from `@xl:*` rules while
+scrolling active mobile rail tabs into view. Coarse-pointer `.vp-control`
+buttons, segmented tabs and settings choice rows meet the 44px touch floor;
+nine modal dialogs gain `useDialogFocus` and `Escape` handling; multi-control
+`<label>` wrappers in `EnvSettings` and `AuthGate` no longer hijack clicks;
+dirty forms and destructive actions prompt via `askConfirm`; async lists seed
+as `null` without flashing false empty states and clear recovered poll errors;
+`MonitorView`'s overall posture badge checks `fullest(sample)` across all
+disks; `SlideShow` deduplicates touch swipes from synthetic clicks and wakes
+its exit bar on tap; and `spend.scannedAgo` (`"前前"` / `"ago ago"`),
+`plg.unsandboxed.back` (`vibepanel plugin disable --all`) and remaining
+untranslated badges and audit labels are localized in both languages.

@@ -84,7 +84,7 @@ function detailFor(event: string, detail: string): string {
 }
 
 export function Log() {
-  const [rows, setRows] = useState<AuditEntry[]>([])
+  const [rows, setRows] = useState<AuditEntry[] | null>(null)
   useEffect(() => {
     let cancelled = false
     const load = () => api.chatLog(100).then((r) => !cancelled && setRows(r), () => {})
@@ -98,7 +98,7 @@ export function Log() {
   return (
     <Section id="log" title={t('chat.log')} lead={t('chat.logLead')}>
       <Card testid="chat-log">
-        {rows.length === 0 ? (
+        {rows === null ? null : rows.length === 0 ? (
           <p className="text-vp-sm text-ink-3">{t('chat.logEmpty')}</p>
         ) : (
           <ul className="max-h-80 divide-y divide-hairline overflow-auto">

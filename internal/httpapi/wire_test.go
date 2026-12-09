@@ -503,9 +503,10 @@ func TestEveryAuditEventIsAccountedFor(t *testing.T) {
 		// does not own. The same prefix as update.installed on purpose: "what
 		// has this panel replaced itself with, and who said so" is one
 		// question and one GROUP BY.
-		"update.elevated":  true,
-		"webhooks.changed": true,
-		"setup.rejected":   true,
+		"update.elevated":        true,
+		"update.elevate_refused": true,
+		"webhooks.changed":       true,
+		"setup.rejected":         true,
 		// Written when somebody finishing setup ratifies the name their
 		// browser is on. `origin.` rather than `setup.`, even though it can
 		// only happen during setup: the question an operator brings to this

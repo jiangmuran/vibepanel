@@ -166,6 +166,9 @@ func Default() Config {
 
 func defaultDataDir() string {
 	if d := os.Getenv("XDG_DATA_HOME"); d != "" {
+		if abs, err := normalizePath(d); err == nil {
+			d = abs
+		}
 		return filepath.Join(d, "vibepanel")
 	}
 	home, err := os.UserHomeDir()
@@ -175,6 +178,29 @@ func defaultDataDir() string {
 		return "/var/lib/vibepanel"
 	}
 	return filepath.Join(home, ".local", "share", "vibepanel")
+}
+
+// normalizePath expands a leading ~/ against the user's home directory and
+// resolves a non-empty path to an absolute one, so callers and overlap checks
+// never compare a relative path against an absolute one or break after chdir.
+func normalizePath(p string) (string, error) {
+	if p == "" {
+		return "", nil
+	}
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if p == "~" {
+				p = home
+			} else {
+				p = filepath.Join(home, p[2:])
+			}
+		}
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", fmt.Errorf("config: resolve path %q: %w", p, err)
+	}
+	return abs, nil
 }
 
 const envPrefix = "VIBEPANEL_"
@@ -365,6 +391,12 @@ func (c Config) EphemeralRoot() string {
 func (c Config) Validate() error {
 	if c.DataDir == "" {
 		return errors.New("config: data dir must not be empty")
+	}
+	if !filepath.IsAbs(c.DataDir) {
+		return fmt.Errorf("config: data dir %q must be an absolute path", c.DataDir)
+	}
+	if c.EphemeralDir != "" && !filepath.IsAbs(c.EphemeralDir) {
+		return fmt.Errorf("config: ephemeral-dir %q must be an absolute path", c.EphemeralDir)
 	}
 	// The ephemeral root must not sit inside the data dir: the file viewer
 	// refuses writes there (the live database, secrets.key), so an ephemeral

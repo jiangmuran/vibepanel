@@ -388,12 +388,16 @@ func (s *Server) handleDeletePage(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.DB.DeleteSharePage(ctx, page.ID, revoke); err != nil {
 		if errors.Is(err, store.ErrPageLinksChanged) {
+			if current, lerr := s.DB.ShareLinksForPage(ctx, page.ID); lerr == nil {
+				links = current
+			}
 			refuse()
 			return
 		}
 		s.writeStoreErr(w, err)
 		return
 	}
+	s.forgetSources(page.ID)
 	for _, l := range links {
 		s.viewers.forget(l.ID)
 	}

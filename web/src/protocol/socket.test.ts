@@ -846,3 +846,75 @@ describe('background browser tabs', () => {
     expect(b.closedWith()).toBeUndefined()
   })
 })
+
+describe('overlapping subscribers and stale refs', () => {
+  function openSocket() {
+    const sock = newSocket()
+    ;(sock as unknown as { dark: () => boolean }).dark = () => false
+    const sent: ClientMessage[] = []
+    ;(sock as unknown as { ws: unknown }).ws = {
+      readyState: WebSocket.OPEN,
+      send: (s: string) => sent.push(JSON.parse(s) as ClientMessage),
+    }
+    return { sock, sent }
+  }
+
+  function receive(sock: PanelSocket, ref: number, text: string) {
+    const f = encodeData(ref, new TextEncoder().encode(text))
+    const buf = f.buffer.slice(f.byteOffset, f.byteOffset + f.byteLength) as ArrayBuffer
+    ;(sock as unknown as { handleFrame(b: ArrayBuffer): void }).handleFrame(buf)
+  }
+
+  it('keeps Component 2 subscribed when Component 1 unmounts late and invokes its unsubscribe closure', () => {
+    const { sock, sent } = openSocket()
+    const seen1: string[] = []
+    const seen2: string[] = []
+    const dec = new TextDecoder()
+
+    const unsub1 = sock.subscribe('S', 80, 24, {
+      onData: (b) => seen1.push(dec.decode(b)),
+      onSize: () => {},
+    })
+    deliver(sock, { t: 'subscribed', sessionId: 'S', ref: 10 })
+    receive(sock, 10, 'one')
+    expect(seen1).toEqual(['one'])
+
+    // Component 2 mounts and subscribes to S before Component 1 unmounts.
+    const unsub2 = sock.subscribe('S', 100, 30, {
+      onData: (b) => seen2.push(dec.decode(b)),
+      onSize: () => {},
+    })
+    deliver(sock, { t: 'subscribed', sessionId: 'S', ref: 11 })
+    sent.length = 0
+
+    // Component 1's delayed cleanup runs; it must not tear down Component 2.
+    unsub1()
+    expect(sent.filter((m) => m.t === 'unsubscribe')).toEqual([])
+
+    // Old ref 10 was deleted when Component 2 replaced Component 1; ref 11 still delivers.
+    receive(sock, 10, 'stale')
+    receive(sock, 11, 'two')
+    expect(seen1).toEqual(['one'])
+    expect(seen2).toEqual(['two'])
+
+    // Component 2's own cleanup still unsubscribes cleanly.
+    unsub2()
+    expect(sent.filter((m) => m.t === 'unsubscribe')).toEqual([{ t: 'unsubscribe', sessionId: 'S' }])
+  })
+
+  it('evicts old refs from byRef when a stream is re-confirmed under a new ref', () => {
+    const { sock } = openSocket()
+    const seen: string[] = []
+    const dec = new TextDecoder()
+    sock.subscribe('s1', 80, 24, {
+      onData: (b) => seen.push(dec.decode(b)),
+      onSize: () => {},
+    })
+    deliver(sock, { t: 'subscribed', sessionId: 's1', ref: 1 })
+    deliver(sock, { t: 'subscribed', sessionId: 's1', ref: 2 })
+
+    receive(sock, 1, 'old-ref')
+    receive(sock, 2, 'new-ref')
+    expect(seen).toEqual(['new-ref'])
+  })
+})

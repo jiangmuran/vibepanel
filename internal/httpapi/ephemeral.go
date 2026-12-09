@@ -145,7 +145,7 @@ func (s *Server) disposeEphemeral(ctx context.Context, projectID, who, ip, reaso
 // makes temporary workspaces in: the configured default, or one it took over
 // and marked.
 func (s *Server) ownedTempRoot(dir string) bool {
-	if def, err := filepath.EvalSymlinks(s.Cfg.EphemeralRoot()); err == nil && def == dir {
+	if def := resolveDeepest(s.Cfg.EphemeralRoot()); def != "" && def == dir {
 		return true
 	}
 	return hasMarker(dir)
@@ -177,7 +177,7 @@ func (s *Server) disposeEphemeralLocked(ctx context.Context, projectID, who, ip,
 	switch {
 	case derr != nil && !os.IsNotExist(derr):
 		return derr
-	case derr == nil && !s.ownedTempRoot(filepath.Dir(dir)):
+	case derr == nil && (!s.ownedTempRoot(filepath.Dir(dir)) || (s.Cfg.DataDir != "" && pathsOverlap(dir, s.Cfg.DataDir))):
 		return errEphemeralOutsideRoot
 	case derr == nil:
 		removeDir = true
@@ -194,6 +194,26 @@ func (s *Server) disposeEphemeralLocked(ctx context.Context, projectID, who, ip,
 				return err
 			}
 			shared = append(shared, more...)
+		}
+		// ProjectsSharingPath compares SQL strings only; a project registered
+		// through a symlink pointing at, inside or around this workspace would
+		// miss both queries above and lose its files to os.RemoveAll(dir).
+		all, err := s.DB.ListAllProjects(ctx)
+		if err != nil {
+			return err
+		}
+		seen := map[string]bool{p.ID: true}
+		for _, sp := range shared {
+			seen[sp.ID] = true
+		}
+		for _, other := range all {
+			if seen[other.ID] || other.Path == "" {
+				continue
+			}
+			if pathsOverlap(other.Path, dir) || pathsOverlap(other.Path, p.Path) {
+				shared = append(shared, other)
+				seen[other.ID] = true
+			}
 		}
 	}
 

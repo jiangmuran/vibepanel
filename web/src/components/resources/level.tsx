@@ -42,8 +42,8 @@ export function HeldBar({
     <div className={`vp-bar relative ${height}`}>
       <span className="absolute inset-y-0 left-0" style={{ width: `${heldPct}%`, background: tone }} />
       <span
-        className="absolute inset-y-0 bg-ink-3"
-        style={{ left: `${heldPct}%`, width: `${cachePct}%`, opacity: 0.35 }}
+        className="absolute inset-y-0"
+        style={{ left: `${heldPct}%`, width: `${cachePct}%`, background: 'var(--mon-cache)' }}
       />
       {children}
     </div>

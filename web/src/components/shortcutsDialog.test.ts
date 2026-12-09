@@ -36,6 +36,8 @@ describe('the list of keys', () => {
     expect(whats(false, 'terminal')).toContain('keys.viewerFind')
     // Zoom joined the list with the image body that answers it (batch 5).
     expect(whats(false, 'panel')).toContain('keys.viewerZoom')
+    expect(whats(false, 'panel')).toContain('keys.viewerSlides')
+    expect(whats(false, 'panel')).toContain('keys.viewerPresent')
   })
 
   it('lists the Files tab\'s keys', () => {

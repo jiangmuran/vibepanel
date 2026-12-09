@@ -4,6 +4,8 @@ import { Plus, Send, Trash2 } from 'lucide-react'
 import { api } from '../protocol/api'
 import type { Webhook } from '../protocol/wire'
 import { t, useLang } from '../i18n'
+import { askConfirm } from './ask'
+import { useSettingsDirty } from './settings/dirty'
 import { showToast } from './toasts'
 import { safeText } from './text'
 
@@ -64,13 +66,18 @@ const PRESETS: Array<{ key: string; make: () => Omit<Webhook, 'id'> }> = [
 export function Webhooks() {
   useLang()
   const [list, setList] = useState<Webhook[]>([])
+  const [savedList, setSavedList] = useState<Webhook[]>([])
   const [busy, setBusy] = useState(false)
+  useSettingsDirty('webhooks', JSON.stringify(list) !== JSON.stringify(savedList))
 
   useEffect(() => {
     let cancelled = false
     api.webhooks().then(
       (l) => {
-        if (!cancelled) setList(l)
+        if (!cancelled) {
+          setList(l)
+          setSavedList(l)
+        }
       },
       () => {},
     )
@@ -100,7 +107,45 @@ export function Webhooks() {
     }
     setBusy(true)
     try {
-      setList(await api.saveWebhooks(next))
+      const saved = await api.saveWebhooks(next)
+      setList(saved)
+      setSavedList(saved)
+    } catch (e) {
+      showToast({ kind: 'error', key: 'wh.saveFailed', detail: msg(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async (index: number) => {
+    const target = list[index]
+    if (!target) return
+    const label = target.name.trim() || target.url.trim() || `#${index + 1}`
+    // A completely untouched blank draft row has nothing to lose; anything else
+    // asks before throwing away a URL or deleting a live destination.
+    const isEmptyDraft =
+      !target.id && target.name.trim() === '' && target.url.trim() === '' && (target.body ?? '').trim() === ''
+    if (!isEmptyDraft) {
+      const yes = await askConfirm({
+        title: t('wh.removeTitle', { name: safeText(label) }),
+        body: t('wh.removeBody'),
+        confirm: t('wh.remove'),
+        cancel: t('ask.cancel'),
+        destructive: true,
+      })
+      if (!yes) return
+    }
+    if (!target.id) {
+      setList((cur) => cur.filter((_, j) => j !== index))
+      return
+    }
+    // Delete against `savedList` rather than `list`, so an unrelated blank
+    // draft row at the bottom neither blocks deletion nor gets silently saved.
+    setBusy(true)
+    try {
+      const saved = await api.saveWebhooks(savedList.filter((w) => w.id !== target.id))
+      setSavedList(saved)
+      setList((cur) => cur.filter((_, j) => j !== index))
     } catch (e) {
       showToast({ kind: 'error', key: 'wh.saveFailed', detail: msg(e) })
     } finally {
@@ -142,6 +187,7 @@ export function Webhooks() {
               value={w.name}
               onChange={(e) => patch(i, { name: e.target.value })}
               placeholder={t('wh.name')}
+              aria-label={t('wh.name')}
               data-testid="webhook-name"
               className="min-w-0 flex-1 rounded-vp border border-hairline bg-surface px-2 py-1 text-vp-base text-ink outline-none focus:border-accent"
             />
@@ -159,6 +205,7 @@ export function Webhooks() {
               onClick={() => void test(w)}
               disabled={busy}
               title={t('wh.test')}
+              aria-label={t('wh.test')}
               data-testid="webhook-test"
               className="vp-control disabled:opacity-50"
             >
@@ -166,9 +213,10 @@ export function Webhooks() {
             </button>
             <button
               type="button"
-              onClick={() => void save(list.filter((_, j) => j !== i))}
+              onClick={() => void remove(i)}
               disabled={busy}
               title={t('wh.remove')}
+              aria-label={t('wh.remove')}
               data-testid="webhook-remove"
               className="vp-control disabled:opacity-50"
             >
@@ -179,6 +227,7 @@ export function Webhooks() {
             <select
               value={w.method || 'POST'}
               onChange={(e) => patch(i, { method: e.target.value })}
+              aria-label={t('wh.method')}
               data-testid="webhook-method"
               className="shrink-0 rounded-vp border border-hairline bg-surface px-1.5 py-1 text-vp-sm text-ink outline-none"
             >
@@ -190,6 +239,7 @@ export function Webhooks() {
               value={w.url}
               onChange={(e) => patch(i, { url: e.target.value })}
               placeholder="https://…"
+              aria-label={t('wh.url')}
               data-testid="webhook-url"
               className="min-w-0 flex-1 rounded-vp border border-hairline bg-surface px-2 py-1 font-mono text-vp-sm text-ink outline-none focus:border-accent"
             />
@@ -198,6 +248,7 @@ export function Webhooks() {
             value={w.body ?? ''}
             onChange={(e) => patch(i, { body: e.target.value })}
             placeholder={t('wh.body')}
+            aria-label={t('wh.body')}
             rows={2}
             data-testid="webhook-body"
             className="w-full resize-y rounded-vp border border-hairline bg-surface px-2 py-1 font-mono text-vp-sm text-ink outline-none focus:border-accent"

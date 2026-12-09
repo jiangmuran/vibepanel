@@ -38,6 +38,9 @@ const (
 	dbMaxColumns = 200
 	// dbMaxText is how many characters of one text value are sent.
 	dbMaxText = 1000
+	// dbMaxCellBytes bounds column name and declared type strings across the
+	// table list so 1,000 tables × 200 columns cannot carry unbounded metadata.
+	dbMaxCellBytes = 256
 	// dbMaxBytes bounds the rows' text in one answer, so 200 rows of 200
 	// columns of long text is not 160 MB.
 	dbMaxBytes = 4 << 20
@@ -116,6 +119,18 @@ func cutSchema(s string) string {
 	return string(r[:dbMaxText])
 }
 
+func cutCellBytes(s string) string {
+	s = strings.ToValidUTF8(s, "")
+	if len(s) <= dbMaxCellBytes {
+		return s
+	}
+	cut := dbMaxCellBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
 // ReadDatabase lists the database at path and reads the first rows of table,
 // or of the first table when table is empty.
 func ReadDatabase(ctx context.Context, path, table string) (*DBListing, error) {
@@ -159,20 +174,59 @@ func ReadDatabase(ctx context.Context, path, table string) (*DBListing, error) {
 		return nil, dbFailure(err)
 	}
 
-	countUntil := time.Now().Add(dbCountBudget)
-	for i := range l.Tables {
-		t := &l.Tables[i]
+	targetName := table
+	if targetName == "" && len(l.Tables) > 0 {
+		targetName = l.Tables[0].Name
+	}
+
+	var chosen *DBTable
+	var chosenRawNames []string
+	var chosenTotalCols int
+	var chosenLoaded bool
+
+	loadCols := func(t *DBTable) ([]string, int) {
+		var rawNames []string
+		total := 0
 		_ = query(ctx, db, func(rows *sql.Rows) error {
 			for rows.Next() {
-				var c DBColumn
-				if err := rows.Scan(&c.Name, &c.Type); err != nil {
+				var name, typ string
+				if err := rows.Scan(&name, &typ); err != nil {
 					return err
 				}
-				t.Columns = append(t.Columns, c)
+				total++
+				if len(t.Columns) < dbMaxColumns {
+					rawNames = append(rawNames, name)
+					t.Columns = append(t.Columns, DBColumn{
+						Name: cutCellBytes(name),
+						Type: cutCellBytes(typ),
+					})
+				}
 			}
 			return nil
 		}, `SELECT name, type FROM pragma_table_info(?)`, t.Name)
-		if t.Kind != "table" || time.Now().After(countUntil) {
+		return rawNames, total
+	}
+
+	countUntil := time.Now().Add(dbCountBudget)
+	for i := range l.Tables {
+		if err := ctx.Err(); err != nil {
+			return nil, dbFailure(timedOut(ctx, err))
+		}
+		t := &l.Tables[i]
+		isChosen := t.Name == targetName
+		if isChosen {
+			chosen = t
+		}
+		overBudget := time.Now().After(countUntil)
+		if !overBudget || isChosen {
+			raw, total := loadCols(t)
+			if isChosen {
+				chosenRawNames = raw
+				chosenTotalCols = total
+				chosenLoaded = true
+			}
+		}
+		if t.Kind != "table" || overBudget {
 			continue
 		}
 		_ = query(ctx, db, func(rows *sql.Rows) error {
@@ -183,17 +237,8 @@ func ReadDatabase(ctx context.Context, path, table string) (*DBListing, error) {
 		}, `SELECT count(*) FROM `+quoteIdent(t.Name))
 	}
 
-	if table == "" {
-		if len(l.Tables) == 0 {
-			return l, nil
-		}
-		table = l.Tables[0].Name
-	}
-	var chosen *DBTable
-	for i := range l.Tables {
-		if l.Tables[i].Name == table {
-			chosen = &l.Tables[i]
-		}
+	if table == "" && len(l.Tables) == 0 {
+		return l, nil
 	}
 	// The name is one the database listed, or nothing runs. It is quoted
 	// below as well; the two are separate guards, and a name with a quote in
@@ -201,11 +246,16 @@ func ReadDatabase(ctx context.Context, path, table string) (*DBListing, error) {
 	if chosen == nil {
 		return nil, &DBError{Reason: fmt.Sprintf("there is no table or view called %q in this database", table), BadRequest: true}
 	}
+	if !chosenLoaded {
+		if err := ctx.Err(); err != nil {
+			return nil, dbFailure(timedOut(ctx, err))
+		}
+		chosenRawNames, chosenTotalCols = loadCols(chosen)
+	}
 	l.Table = chosen.Name
 	l.Columns = chosen.Columns
-	if len(l.Columns) > dbMaxColumns {
-		l.Columns = l.Columns[:dbMaxColumns]
-		l.Note = fmt.Sprintf("Only the first %d of %d columns are shown.", dbMaxColumns, len(chosen.Columns))
+	if chosenTotalCols > dbMaxColumns {
+		l.Note = fmt.Sprintf("Only the first %d of %d columns are shown.", dbMaxColumns, chosenTotalCols)
 	}
 	if len(l.Columns) == 0 {
 		return l, nil
@@ -214,8 +264,8 @@ func ReadDatabase(ctx context.Context, path, table string) (*DBListing, error) {
 	// by its length and a text cut short, so what crosses from the driver is
 	// bounded by this statement and not by the file.
 	cells := make([]string, 0, 2*len(l.Columns))
-	for _, c := range l.Columns {
-		q := quoteIdent(c.Name)
+	for i := range l.Columns {
+		q := quoteIdent(chosenRawNames[i])
 		cells = append(cells, "typeof("+q+")",
 			fmt.Sprintf("CASE typeof(%[1]s) WHEN 'blob' THEN length(%[1]s) WHEN 'text' THEN substr(%[1]s, 1, %[2]d) ELSE %[1]s END", q, dbMaxText+1))
 	}

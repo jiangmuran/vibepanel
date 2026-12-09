@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"sort"
@@ -550,21 +551,32 @@ func (s *Server) runPluginHook(ctx context.Context, c pluginCred, hook string, a
 		return nil, err
 	}
 	if len(*ops) > 0 {
-		rows, err := s.DB.PluginData(ctx, c.plugin.ID, c.ns)
-		if err != nil {
-			return nil, err
-		}
-		pm := pages.Manifest{Data: c.manifest.Data}
-		_, batch, err := applyDataOps(pm, rows, *ops, false, true)
-		if err != nil {
-			s.pluginLog(c.plugin.ID, "error", what+": "+err.Error())
-			return nil, err
-		}
-		if len(batch) > 0 {
+		wrote, err := func() (bool, error) {
+			s.prt.dataMu.Lock()
+			defer s.prt.dataMu.Unlock()
+			rows, err := s.DB.PluginData(ctx, c.plugin.ID, c.ns)
+			if err != nil {
+				return false, err
+			}
+			pm := pages.Manifest{Data: c.manifest.Data}
+			_, batch, err := applyDataOps(pm, rows, *ops, false, true)
+			if err != nil {
+				s.pluginLog(c.plugin.ID, "error", what+": "+err.Error())
+				return false, err
+			}
+			if len(batch) == 0 {
+				return false, nil
+			}
 			if err := s.DB.WritePluginData(ctx, c.plugin.ID, c.ns, batch, "server.js", pages.MaxDataBytes, pages.MaxDataKeys); err != nil {
 				s.pluginLog(c.plugin.ID, "error", what+": "+err.Error())
-				return nil, err
+				return false, err
 			}
+			return true, nil
+		}()
+		if err != nil {
+			return nil, err
+		}
+		if wrote {
 			s.bumpPluginWatchers()
 		}
 	}
@@ -834,7 +846,11 @@ func (s *Server) callPluginRoute(w http.ResponseWriter, r *http.Request, c plugi
 			writeErr(w, http.StatusRequestEntityTooLarge, "a route's body is at most 64 KiB")
 			return
 		}
-		if len(raw) > 0 {
+		if len(strings.TrimSpace(string(raw))) > 0 {
+			if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+				writeErr(w, http.StatusUnsupportedMediaType, "a route's body is JSON, sent as Content-Type: application/json")
+				return
+			}
 			if err := json.Unmarshal(raw, &body); err != nil {
 				writeErr(w, http.StatusBadRequest, "a route's body is JSON")
 				return

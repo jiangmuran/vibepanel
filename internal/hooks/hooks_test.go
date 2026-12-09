@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -639,5 +642,107 @@ func TestTheEventListIsAnArrayEvenWhenNothingIsInstalled(t *testing.T) {
 	}
 	if !bytes.Contains(blob, []byte(`"events":[]`)) {
 		t.Errorf("the settings page is sent %s; it maps over that field", blob)
+	}
+}
+
+func TestReportScriptStreams200KiBPayloadWithoutE2BIG(t *testing.T) {
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("curl not installed")
+	}
+	script, err := InstallScript(t.TempDir())
+	if err != nil {
+		t.Fatalf("InstallScript: %v", err)
+	}
+
+	type received struct {
+		state   string
+		session string
+		source  string
+		auth    string
+		body    []byte
+	}
+	gotCh := make(chan received, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		gotCh <- received{
+			state:   r.URL.Query().Get("state"),
+			session: r.URL.Query().Get("sessionId"),
+			source:  r.URL.Query().Get("source"),
+			auth:    r.Header.Get("Authorization"),
+			body:    b,
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	// Build a 200 KiB JSON payload (> Linux's 128 KiB MAX_ARG_STRLEN, < 256 KiB cap).
+	const targetSize = 200 << 10
+	prefix := `{"hook_event_name":"Stop","last_assistant_message":"`
+	suffix := `"}`
+	payload := []byte(prefix + strings.Repeat("x", targetSize-len(prefix)-len(suffix)) + suffix)
+	if len(payload) != targetSize {
+		t.Fatalf("payload len = %d, want %d", len(payload), targetSize)
+	}
+
+	cmd := exec.Command(script, "done")
+	cmd.Stdin = bytes.NewReader(payload)
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"VIBEPANEL_SESSION_ID=sess-200k",
+		"VIBEPANEL_TOKEN=tok-200k",
+		"VIBEPANEL_URL=" + srv.URL,
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("report.sh failed: %v\n%s", err, out)
+	}
+
+	select {
+	case got := <-gotCh:
+		if got.state != "done" || got.session != "sess-200k" || got.auth != "Bearer tok-200k" {
+			t.Fatalf("unexpected query/headers: state=%q session=%q auth=%q", got.state, got.session, got.auth)
+		}
+		if !bytes.Equal(got.body, payload) {
+			t.Fatalf("received body len=%d (equal=%v), want exact %d-byte payload", len(got.body), bytes.Equal(got.body, payload), len(payload))
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("report.sh never delivered the 200 KiB report (likely failed execve with E2BIG)")
+	}
+
+	// codex-notify must not block on an open stdin pipe and must send an empty body.
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+	defer pw.Close()
+
+	notifyCmd := exec.Command(script, "waiting", "codex-notify")
+	notifyCmd.Stdin = pr
+	notifyCmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"VIBEPANEL_SESSION_ID=sess-notify",
+		"VIBEPANEL_TOKEN=tok-200k",
+		"VIBEPANEL_URL=" + srv.URL,
+	}
+	doneNotify := make(chan error, 1)
+	go func() {
+		_, err := notifyCmd.CombinedOutput()
+		doneNotify <- err
+	}()
+	select {
+	case err := <-doneNotify:
+		if err != nil {
+			t.Fatalf("codex-notify failed: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("codex-notify blocked on open stdin pipe")
+	}
+	select {
+	case got := <-gotCh:
+		if got.state != "waiting" || got.source != "codex-notify" || len(got.body) != 0 {
+			t.Fatalf("codex-notify got state=%q source=%q len(body)=%d", got.state, got.source, len(got.body))
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("codex-notify never posted")
 	}
 }

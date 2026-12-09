@@ -27,22 +27,27 @@ export function ArchiveSettings() {
   }, [])
 
   const save = (next: number) => {
+    const prev = days
     setDays(next)
     setSaved(false)
     setErr('')
     api
       .saveArchiveIdle(next)
       .then(() => setSaved(true))
-      .catch((e: unknown) => setErr(String(e)))
+      .catch((e: unknown) => {
+        setDays(prev)
+        setErr(String(e))
+      })
   }
 
   return (
     <Section id="archive" title={t('archive.idleTitle')}>
       <p className="mb-2 text-vp-base leading-relaxed text-ink-2">{t('archive.idleHint')}</p>
       <fieldset>
+        <legend className="sr-only">{t('archive.idleTitle')}</legend>
         <div className="flex flex-wrap gap-x-4 gap-y-1">
           {CHOICES.map((n) => (
-            <label key={n} className="flex items-center gap-1.5 text-vp-base text-ink">
+            <label key={n} className="vp-choice flex items-center gap-1.5 text-vp-base text-ink">
               <input
                 type="radio"
                 name="archive-idle"

@@ -923,6 +923,9 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 	// handler sat on would read as newer than an Escape that followed it.
 	received := time.Now()
 	ctx := r.Context()
+	if s.refuseRemoteOffAllowlist(ctx, w, r) {
+		return
+	}
 	root, err := s.HookToken(ctx)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "hook token unavailable")

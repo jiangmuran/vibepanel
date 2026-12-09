@@ -57,6 +57,12 @@ export function PeekPage({ linkId }: { linkId: string }) {
   }, [linkId, mint])
 
   useEffect(() => {
+    if (copied === null) return
+    const timer = window.setTimeout(() => setCopied(null), 2000)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+
+  useEffect(() => {
     document.title = `${t('peek.title')} · vibepanel`
   })
 
@@ -70,7 +76,13 @@ export function PeekPage({ linkId }: { linkId: string }) {
         className="vp-safe-pad-top flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b-2 bg-surface px-3 py-2 text-vp-sm"
         style={{ borderBottomColor: 'var(--vp-state-waiting)' }}
       >
-        <a href={SHARING_PATH} data-testid="peek-back" title={t('peek.back')} className="vp-control vp-press">
+        <a
+          href={SHARING_PATH}
+          data-testid="peek-back"
+          title={t('peek.back')}
+          aria-label={t('peek.back')}
+          className="vp-control vp-press vp-tap"
+        >
           <ArrowLeft size={15} />
         </a>
         {/* The clock is the part that survives a screen without colour (red
@@ -82,10 +94,22 @@ export function PeekPage({ linkId }: { linkId: string }) {
         <span className="flex min-w-0 flex-[1_1_16rem] items-start gap-1.5 text-ink">
           <Clock size={14} className="mt-0.5 shrink-0" style={{ color: 'var(--vp-state-waiting)' }} />
           <span data-testid="peek-notice" className="min-w-0">
-            {peek ? t('peek.notice', { time: until }) : t('peek.loading')}
-            {/* Chinese sentences run on; English ones want the space. */}
-            {getLang() === 'zh' ? '' : ' '}
-            <strong>{t('peek.noForward')}</strong>
+            {peek ? (
+              <>
+                {t('peek.notice', { time: until })}
+                {getLang() === 'zh' ? '' : ' '}
+                <strong>{t('peek.noForward')}</strong>
+              </>
+            ) : error ? (
+              <strong>{t('peek.noForward')}</strong>
+            ) : (
+              <>
+                {t('peek.loading')}
+                {/* Chinese sentences run on; English ones want the space. */}
+                {getLang() === 'zh' ? '' : ' '}
+                <strong>{t('peek.noForward')}</strong>
+              </>
+            )}
           </span>
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-1.5">

@@ -60,7 +60,9 @@ func TestShareLinkAccessAndAnalytics(t *testing.T) {
 		t.Fatalf("password enc = %q %v", enc, err)
 	}
 
-	// Rotate bumps password_epoch.
+	// Rotate advances password_epoch past unix now + 1 so shared-password
+	// unlock cookies minted earlier in the same second are invalidated too.
+	beforeRotate := time.Now().Unix()
 	if err := db.RotateShareLink(ctx, "l2", []byte("h2-new"), []byte("tok-enc"), "p2n"); err != nil {
 		t.Fatal(err)
 	}
@@ -68,8 +70,19 @@ func TestShareLinkAccessAndAnalytics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if afterRotate.PasswordEpoch != 2 {
-		t.Fatalf("rotate did not bump password_epoch: got %d, want 2", afterRotate.PasswordEpoch)
+	if afterRotate.PasswordEpoch < beforeRotate+1 {
+		t.Fatalf("rotate did not advance password_epoch past now+1: got %d, want >= %d", afterRotate.PasswordEpoch, beforeRotate+1)
+	}
+	// A second same-second rotation still strictly increments password_epoch.
+	if err := db.RotateShareLink(ctx, "l2", []byte("h2-new-2"), []byte("tok-enc-2"), "p2m"); err != nil {
+		t.Fatal(err)
+	}
+	afterRotate2, err := db.ShareLinkByID(ctx, "l2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterRotate2.PasswordEpoch < afterRotate.PasswordEpoch+1 {
+		t.Fatalf("second rotate did not increment password_epoch: got %d, prev %d", afterRotate2.PasswordEpoch, afterRotate.PasswordEpoch)
 	}
 
 	// Apply shared password to all public links: touches l1, leaves l2 alone.

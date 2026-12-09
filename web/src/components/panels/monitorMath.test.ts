@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { setLang } from '../../i18n'
 import type { ResourcesView, SystemSample } from '../../protocol/wire'
 import {
   clampPct,
@@ -64,6 +65,27 @@ describe('monitorMath', () => {
     expect(overallPosture(baseSample({ cpuPercent: 85 }))).toBe('warn')
     expect(overallPosture(baseSample({ memAvailable: 2 * 1024 ** 3 }))).toBe('critical')
     expect(overallPosture(baseSample(), 'critical')).toBe('critical')
+    // Secondary monitored disk full while root `/` has plenty of room:
+    expect(
+      overallPosture(
+        baseSample({
+          disks: [
+            { mount: '/', device: 'sda1', fsType: 'ext4', total: 500, free: 400, readRate: null, writeRate: null, roles: ['data'], projects: 0 },
+            { mount: '/work', device: 'sdb1', fsType: 'ext4', total: 100, free: 10, readRate: null, writeRate: null, roles: ['projects'], projects: 3 },
+          ],
+        }),
+      ),
+    ).toBe('warn')
+    expect(
+      overallPosture(
+        baseSample({
+          disks: [
+            { mount: '/', device: 'sda1', fsType: 'ext4', total: 500, free: 400, readRate: null, writeRate: null, roles: ['data'], projects: 0 },
+            { mount: '/work', device: 'sdb1', fsType: 'ext4', total: 100, free: 4, readRate: null, writeRate: null, roles: ['projects'], projects: 3 },
+          ],
+        }),
+      ),
+    ).toBe('critical')
   })
 
   it('keeps memory composition segments bounded inside 100%', () => {
@@ -93,8 +115,14 @@ describe('monitorMath', () => {
   it('clamps percentages and formats sub-minute uptimes honestly', () => {
     expect(clampPct(-5)).toBe(0)
     expect(clampPct(145)).toBe(100)
+    setLang('en')
     expect(formatUptime(14)).toBe('14s')
     expect(formatUptime(3665)).toBe('1h 1m')
     expect(formatUptime(90000)).toBe('1d 1h')
+    setLang('zh')
+    expect(formatUptime(14)).toBe('14 秒')
+    expect(formatUptime(3665)).toBe('1 小时 1 分钟')
+    expect(formatUptime(90000)).toBe('1 天 1 小时')
+    setLang('en')
   })
 })

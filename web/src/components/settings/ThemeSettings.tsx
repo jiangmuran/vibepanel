@@ -1,6 +1,9 @@
 import { useRef } from 'react'
+import { Palette } from 'lucide-react'
 
 import { t, useLang } from '../../i18n'
+import { usePluginThemes } from '../pluginThemes'
+import { safeText } from '../text'
 import { useSlidingMarker } from '../useSlidingMarker'
 import type { ThemeChoice } from '../theme'
 import { BUILT_IN_THEMES } from '../theme'
@@ -31,18 +34,33 @@ export function ThemeSettings({
   onThemeChange: (next: ThemeChoice) => void
 }) {
   const lang = useLang()
-  const choices = ['system', ...BUILT_IN_THEMES] as const
+  const pluginThemes = usePluginThemes()
+  const builtIn = ['system', ...BUILT_IN_THEMES] as const
+  const allChoices: ThemeChoice[] = [
+    ...builtIn,
+    ...pluginThemes.map((pt) => pt.attr as ThemeChoice),
+  ]
   const themeRef = useRef<HTMLDivElement>(null)
-  const marker = useSlidingMarker(themeRef, `${theme}:${lang}`)
+  const marker = useSlidingMarker(themeRef, `${theme}:${lang}:${pluginThemes.length}`)
   return (
     <Section id="theme" title={t('set.theme')}>
       <div
         ref={themeRef}
-        className="vp-segmented w-fit max-w-full"
+        className="vp-segmented vp-scroll-x w-fit max-w-full"
         role="radiogroup"
         aria-label={t('app.theme')}
         data-testid="settings-theme-picker"
         data-marker={marker ? 'on' : 'off'}
+        onKeyDown={(e) => {
+          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+          const at = allChoices.indexOf(theme)
+          if (at < 0) return
+          e.preventDefault()
+          const to = (at + (e.key === 'ArrowRight' ? 1 : -1) + allChoices.length) % allChoices.length
+          const next = allChoices[to]
+          onThemeChange(next)
+          e.currentTarget.querySelector<HTMLElement>(`[data-testid="settings-theme-${next}"]`)?.focus()
+        }}
       >
         {marker && (
           <span
@@ -55,11 +73,12 @@ export function ThemeSettings({
             }}
           />
         )}
-        {choices.map((c) => (
+        {builtIn.map((c) => (
           <button
             key={c}
             type="button"
             role="radio"
+            tabIndex={theme === c ? 0 : -1}
             aria-checked={theme === c}
             data-active={theme === c ? 'true' : 'false'}
             data-testid={`settings-theme-${c}`}
@@ -74,6 +93,26 @@ export function ThemeSettings({
             {t(`theme.${c}`)}
           </button>
         ))}
+        {pluginThemes.map((pt) => {
+          const choice = pt.attr as ThemeChoice
+          const label = lang === 'zh' ? (pt.name['zh-CN'] ?? pt.name.en) : pt.name.en
+          return (
+            <button
+              key={pt.attr}
+              type="button"
+              role="radio"
+              tabIndex={theme === choice ? 0 : -1}
+              aria-checked={theme === choice}
+              data-active={theme === choice ? 'true' : 'false'}
+              data-testid={`settings-theme-${pt.attr}`}
+              onClick={() => onThemeChange(choice)}
+              className="vp-tab shrink-0 gap-1.5 px-2.5 text-vp-sm whitespace-nowrap"
+            >
+              <Palette size={12} aria-hidden="true" className="shrink-0 text-ink-2" />
+              {safeText(label)}
+            </button>
+          )
+        })}
       </div>
     </Section>
   )

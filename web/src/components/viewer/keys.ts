@@ -38,6 +38,7 @@ export type ViewerAction =
   | 'prevTable'
   | 'nextTable'
   | 'present'
+  | 'toggleNotes'
 
 export interface KeyLike {
   key: string
@@ -145,6 +146,8 @@ export function viewerAction(e: KeyLike, ctx: KeyContext): ViewerAction | null {
         return 'lastPage'
       case 'p':
         return 'present'
+      case 'n':
+        return 'toggleNotes'
     }
   }
   if (ctx.tables && !e.shiftKey) {

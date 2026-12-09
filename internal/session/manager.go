@@ -100,6 +100,18 @@ type Subscriber struct {
 
 	sentUntil int64
 
+	// catchingUp is true while an asynchronous captureForReplay() is rebuilding
+	// EventCatchUp after SetVisibility unhid a viewer whose sentUntil fell out
+	// of the wrapped ring. While true, broadcastLocked withholds live
+	// EventOutput so no live chunk arrives ahead of EventCatchUp; the capture's
+	// tail slice covers everything written up to the moment EventCatchUp is
+	// queued. Guarded by Live.mu.
+	catchingUp bool
+	// visSeq increments on every hidden<->visible transition so an in-flight
+	// catchUpFromCapture started by an earlier unhide discards its result if
+	// the viewer hid again before tmux answered. Guarded by Live.mu.
+	visSeq uint64
+
 	dropped atomic.Bool
 
 	// queued is how many bytes of output are sitting in Events. The pump adds
@@ -1088,16 +1100,18 @@ func (l *Live) subscribe(clientID string, hidden, background bool, from Resume) 
 		replay.Offset = from.Since
 		replay.Continued = true
 		sub.sentUntil = from.Since
-		l.finishSubscribeLocked(sub)
+		report, ptmx := l.finishSubscribeLocked(sub)
 		l.mu.Unlock()
+		writeSchemeReport(ptmx, report)
 		return sub, replay
 	}
 	if sameStream {
 		if data, off, ok := l.ring.SnapshotFrom(from.Since); ok {
 			replay.Data, replay.Offset, replay.Continued = data, off, true
 			sub.sentUntil = l.ring.Total()
-			l.finishSubscribeLocked(sub)
+			report, ptmx := l.finishSubscribeLocked(sub)
 			l.mu.Unlock()
+			writeSchemeReport(ptmx, report)
 			return sub, replay
 		}
 	}
@@ -1118,27 +1132,11 @@ func (l *Live) subscribe(clientID string, hidden, background bool, from Resume) 
 		}
 		if cerr == nil {
 			if tail, _, ok := l.ring.SnapshotFrom(before); ok {
-				autowrap := true
-				if on, seen := l.modes.state[7]; seen {
-					autowrap = on
-				}
-				rows := l.rows
-				if rows <= 0 {
-					rows = snap.PaneHeight
-				}
-				if rows <= 0 {
-					rows = 24
-				}
-				rendered := formatSnapshot(snap, rows, autowrap)
-				prefix := l.modes.prefix()
-				replay.Data = make([]byte, 0, len(prefix)+len(rendered)+len(tail))
-				replay.Data = append(replay.Data, prefix...)
-				replay.Data = append(replay.Data, rendered...)
-				replay.Data = append(replay.Data, tail...)
-				replay.Offset = l.ring.Total() - int64(len(replay.Data))
+				replay = l.renderCaptureLocked(snap, tail)
 				sub.sentUntil = l.ring.Total()
-				l.finishSubscribeLocked(sub)
+				report, ptmx := l.finishSubscribeLocked(sub)
 				l.mu.Unlock()
+				writeSchemeReport(ptmx, report)
 				return sub, replay
 			}
 		}
@@ -1147,6 +1145,43 @@ func (l *Live) subscribe(clientID string, hidden, background bool, from Resume) 
 		// correct stream, only a short one.
 	}
 
+	replay = l.ringFallbackReplayLocked()
+	sub.sentUntil = l.ring.Total()
+	report, ptmx := l.finishSubscribeLocked(sub)
+	l.mu.Unlock()
+	writeSchemeReport(ptmx, report)
+	return sub, replay
+}
+
+func (l *Live) renderCaptureLocked(snap tmux.Snapshot, tail []byte) Replay {
+	autowrap := true
+	if on, seen := l.modes.state[7]; seen {
+		autowrap = on
+	}
+	rows := l.rows
+	if rows <= 0 {
+		rows = snap.PaneHeight
+	}
+	if rows <= 0 {
+		rows = 24
+	}
+	rendered := formatSnapshot(snap, rows, autowrap)
+	prefix := l.modes.prefix()
+	data := make([]byte, 0, len(prefix)+len(rendered)+len(tail))
+	data = append(data, prefix...)
+	data = append(data, rendered...)
+	data = append(data, tail...)
+	return Replay{
+		Stream: l.stream,
+		Data:   data,
+		Offset: l.ring.Total() - int64(len(data)),
+	}
+}
+
+// ringFallbackReplayLocked builds a full-ring non-continuing Replay with the
+// pane's current private modes prepended and Offset shifted to match.
+func (l *Live) ringFallbackReplayLocked() Replay {
+	replay := Replay{Stream: l.stream}
 	replay.Data, replay.Offset, _ = l.ring.SnapshotFrom(-1)
 	// The modes first, then the screen. Offset moves back by the same
 	// amount: the viewer counts every byte it receives from Offset to find
@@ -1156,10 +1191,7 @@ func (l *Live) subscribe(clientID string, hidden, background bool, from Resume) 
 		replay.Data = append(prefix, replay.Data...)
 		replay.Offset -= int64(len(prefix))
 	}
-	sub.sentUntil = l.ring.Total()
-	l.finishSubscribeLocked(sub)
-	l.mu.Unlock()
-	return sub, replay
+	return replay
 }
 
 // replayCapture is one capture of the pane and the ring offset taken just
@@ -1244,7 +1276,7 @@ func formatSnapshot(snap tmux.Snapshot, rows int, autowrap bool) []byte {
 	return b.Bytes()
 }
 
-func (l *Live) finishSubscribeLocked(sub *Subscriber) {
+func (l *Live) finishSubscribeLocked(sub *Subscriber) ([]byte, *os.File) {
 	l.subs[sub] = struct{}{}
 
 	// A session nobody has ever driven goes to whoever opened it. Without this
@@ -1268,8 +1300,10 @@ func (l *Live) finishSubscribeLocked(sub *Subscriber) {
 	// only viewer, and takes a 147-column agent view down to 46. Nobody was
 	// there to protect, and the harm happened anyway. Recency is the property
 	// that separates "reloading" from "gone".
+	var report []byte
+	var ptmx *os.File
 	if sub.mayClaim() {
-		l.claimControlLocked(sub)
+		report, ptmx = l.claimControlLocked(sub)
 	}
 	cols, rows := l.cols, l.rows
 
@@ -1280,18 +1314,26 @@ func (l *Live) finishSubscribeLocked(sub *Subscriber) {
 	case sub.Events <- Event{Kind: EventSize, Cols: cols, Rows: rows}:
 	default:
 	}
+	return report, ptmx
 }
 
 // claimControlLocked gives an unowned grid to a viewer that has just arrived,
 // under the rule described in subscribe: nobody has driven it, or it was this
 // viewer who did, or whoever did has been gone longer than controllerGrace.
-func (l *Live) claimControlLocked(sub *Subscriber) {
+// When control moves to a viewer whose colour scheme is already recorded, its
+// palette is adopted along with the grid; the caller writes any returned report
+// after releasing l.mu.
+func (l *Live) claimControlLocked(sub *Subscriber) ([]byte, *os.File) {
 	stale := !l.lastControllerAt.IsZero() && l.now().Sub(l.lastControllerAt) >= controllerGrace
 	if l.controller == "" && (stale || l.lastController == "" || l.lastController == sub.ClientID) {
 		l.controller = sub.ClientID
 		l.lastController = ""
 		l.lastControllerAt = time.Time{}
+		if dark, ok := l.schemes[sub.ClientID]; ok {
+			return l.adoptSchemeLocked(dark)
+		}
 	}
+	return nil, nil
 }
 
 // Unsubscribe removes a viewer.
@@ -1381,8 +1423,9 @@ func (l *Live) releaseControlLocked(sub *Subscriber) {
 // See SetVisibility.
 func (l *Live) SetHidden(sub *Subscriber, hidden bool) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.setVisibilityLocked(sub, hidden, sub.background)
+	report, ptmx := l.setVisibilityLocked(sub, hidden, sub.background)
+	l.mu.Unlock()
+	writeSchemeReport(ptmx, report)
 }
 
 // SetVisibility records both in-app visibility (hidden: mounted display:none
@@ -1417,44 +1460,86 @@ func (l *Live) SetHidden(sub *Subscriber, hidden bool) {
 // arriving, and a subscriber that has already gone cannot claim anything.
 func (l *Live) SetVisibility(sub *Subscriber, hidden, background bool) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.setVisibilityLocked(sub, hidden, background)
+	report, ptmx := l.setVisibilityLocked(sub, hidden, background)
+	l.mu.Unlock()
+	writeSchemeReport(ptmx, report)
 }
 
-func (l *Live) setVisibilityLocked(sub *Subscriber, hidden, background bool) {
+func (l *Live) setVisibilityLocked(sub *Subscriber, hidden, background bool) ([]byte, *os.File) {
 	if _, ok := l.subs[sub]; !ok || (sub.hidden == hidden && sub.background == background) {
-		return
+		return nil, nil
 	}
 	wasHidden := sub.hidden
 	couldClaim := sub.mayClaim()
 	sub.hidden = hidden
 	sub.background = background
+	if wasHidden != hidden {
+		sub.visSeq++
+	}
 
 	// Hiding is leaving. Going to the background is not: see background.
 	if hidden {
+		sub.catchingUp = false
 		if !wasHidden {
 			l.releaseControlLocked(sub)
 		}
-		return
+		return nil, nil
 	}
+	var report []byte
+	var ptmx *os.File
 	if !couldClaim && sub.mayClaim() {
-		l.claimControlLocked(sub)
+		report, ptmx = l.claimControlLocked(sub)
 	}
 	if !wasHidden {
-		return
+		return report, ptmx
 	}
 	if l.closed || sub.sentUntil >= l.ring.Total() {
-		return
+		return report, ptmx
 	}
 	var replay Replay
 	replay.Stream = l.stream
 	replay.Data, replay.Offset, replay.Continued = l.ring.SnapshotFrom(sub.sentUntil)
 	if !replay.Continued {
-		if prefix := l.modes.prefix(); len(prefix) > 0 {
-			replay.Data = append(prefix, replay.Data...)
-			replay.Offset -= int64(len(prefix))
+		// Once the viewer's resume offset has fallen out of a wrapped ring,
+		// sending the raw ring alone with Continued: false clears xterm's
+		// scrollback and dumps mid-stream cursor redraws on a blank screen.
+		// Rebuild from tmux asynchronously off l.mu (and off the caller's WS
+		// readLoop) while withholding live EventOutput until EventCatchUp
+		// lands with the stitched tail.
+		if l.ring.Overflowed() && l.captureSnapshot != nil {
+			sub.catchingUp = true
+			seq := sub.visSeq
+			go l.catchUpFromCapture(sub, seq)
+			return report, ptmx
 		}
+		replay = l.ringFallbackReplayLocked()
 	}
+	l.queueCatchUpLocked(sub, replay)
+	return report, ptmx
+}
+
+func (l *Live) catchUpFromCapture(sub *Subscriber, seq uint64) {
+	snap, before, cerr := l.captureForReplay()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, ok := l.subs[sub]; !ok || l.closed || sub.hidden || !sub.catchingUp || sub.visSeq != seq {
+		return
+	}
+	sub.catchingUp = false
+	var replay Replay
+	if cerr == nil {
+		if tail, _, ok := l.ring.SnapshotFrom(before); ok {
+			replay = l.renderCaptureLocked(snap, tail)
+		} else {
+			replay = l.ringFallbackReplayLocked()
+		}
+	} else {
+		replay = l.ringFallbackReplayLocked()
+	}
+	l.queueCatchUpLocked(sub, replay)
+}
+
+func (l *Live) queueCatchUpLocked(sub *Subscriber, replay Replay) {
 	ev := Event{
 		Kind:   EventCatchUp,
 		Replay: replay,
@@ -1507,7 +1592,7 @@ func (l *Live) broadcast(ev Event) {
 // which has to write the ring and deliver in one critical section.
 func (l *Live) broadcastLocked(ev Event) {
 	for sub := range l.subs {
-		if sub.hidden && ev.Kind == EventOutput {
+		if (sub.hidden || sub.catchingUp) && ev.Kind == EventOutput {
 			continue
 		}
 		// The byte bound, checked before the queue is offered the event: a

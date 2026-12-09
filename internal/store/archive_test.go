@@ -294,3 +294,43 @@ func TestTheIdleRuleLooksAgainBeforeArchiving(t *testing.T) {
 		t.Error("a project touched after it was listed as idle was archived anyway")
 	}
 }
+
+func TestArchiveProjectRefusesEphemeralWorkspaces(t *testing.T) {
+	ctx := context.Background()
+	db := openTest(t)
+	ep, err := db.CreateEphemeralProject(ctx, "ep1", "temp-1", "/tmp/vp-scratch/temp-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ArchiveProject(ctx, ep.ID, false); !errors.Is(err, ErrEphemeralProject) {
+		t.Fatalf("ArchiveProject(ephemeral) = %v, want ErrEphemeralProject", err)
+	}
+	got, err := db.GetProject(ctx, ep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ArchivedAt != nil {
+		t.Fatalf("ephemeral project was archived: %+v", got)
+	}
+
+	// Defense-in-depth: an archived ephemeral row in the database is never
+	// swept as an expired temporary workspace.
+	if _, err := db.sql.Exec(`UPDATE projects SET last_active_at = 10, created_at = 10 WHERE id = ?`, ep.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.sql.Exec(`UPDATE notes SET updated_at = 10 WHERE project_id = ?`, ep.ID); err != nil {
+		t.Fatal(err)
+	}
+	if exp, err := db.ExpiredEphemeralProjects(ctx, 1000); err != nil || len(exp) != 1 {
+		t.Fatalf("expected unarchived ephemeral workspace to be expired: %+v %v", exp, err)
+	}
+	if _, err := db.sql.Exec(`UPDATE projects SET archived_at = 500 WHERE id = ?`, ep.ID); err != nil {
+		t.Fatal(err)
+	}
+	if exp, err := db.ExpiredEphemeralProjects(ctx, 1000); err != nil || len(exp) != 0 {
+		t.Fatalf("archived ephemeral workspace returned by ExpiredEphemeralProjects: %+v %v", exp, err)
+	}
+	if still, err := db.EphemeralStillExpired(ctx, ep.ID, 1000); err != nil || still {
+		t.Fatalf("archived ephemeral workspace reported as EphemeralStillExpired: %v %v", still, err)
+	}
+}

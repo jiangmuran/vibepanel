@@ -1,12 +1,28 @@
 package main
 
 import (
+	"context"
 	"io"
 	"os"
+	"os/exec"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jiangmuran/vibepanel/internal/config"
 )
+
+func TestMain(m *testing.M) {
+	if len(os.Args) >= 4 && os.Args[1] == "service" && os.Args[2] == "prepare" {
+		if err := servicePrepare(os.Args[3:]); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
 
 // The management command is a mapping and nothing else, which is why plan() is
 // pure: the interesting failures are "it ran the user command against a system
@@ -415,5 +431,248 @@ func TestTheBinaryComesFromTheUnitsExecStart(t *testing.T) {
 		if got := detectService("linux", "/h", dest, "1000").Bin; got != want {
 			t.Errorf("with ExecStart %q: Bin = %q, want the default %q", body, got, want)
 		}
+	}
+}
+
+func TestServerPIDAsResolvesTmuxThroughAccountEnvWhenParentPathOmitsIt(t *testing.T) {
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+
+	// Fake tmux in a directory absent from the parent's locked-down PATH, as
+	// /usr/local/bin/tmux is when prepare() sets root's PATH to
+	// /usr/sbin:/usr/bin:/sbin:/bin.
+	accountBin := t.TempDir()
+	fakeTmux := filepath.Join(accountBin, "tmux")
+	script := "#!/bin/sh\ncase \"$*\" in\n  *\"-L vp-test-sock\"*\"display-message\"*)\n    echo 42424\n    exit 0\n    ;;\nesac\nexit 1\n"
+	if err := os.WriteFile(fakeTmux, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	parentBin := t.TempDir() // contains NO tmux executable
+	t.Setenv("PATH", parentBin)
+
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	env := []string{
+		"HOME=" + home,
+		"USER=" + u.Username,
+		"LOGNAME=" + u.Username,
+		"PATH=" + accountBin,
+		"VIBEPANEL_DATA_DIR=" + filepath.Join(home, "data"),
+		"VIBEPANEL_TMUX_SOCKET=vp-test-sock",
+	}
+	uCopy := *u
+	uCopy.HomeDir = home
+
+	pid := serverPIDAs(context.Background(), self, &uCopy, uid, gid, env)
+	if pid != 42424 {
+		t.Fatalf("serverPIDAs = %d, want 42424 resolved via account's PATH", pid)
+	}
+}
+
+func TestPageShotBaseURLPrefersRunningPanelAddressBeforeLoopbackDefault(t *testing.T) {
+	t.Setenv("VIBEPANEL_URL", "")
+	dataDir := t.TempDir()
+	cfg := config.Default()
+	cfg.DataDir = dataDir
+	cfg.Addr = ":18443"
+
+	// Stale panel.url without data-dir lock falls back to cfg.LoopbackURL().
+	if err := os.WriteFile(panelURLPath(dataDir), []byte("http://127.0.0.1:29999\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := pageShotBaseURL(cfg); got != "http://127.0.0.1:18443" {
+		t.Fatalf("unlocked panel.url: pageShotBaseURL = %q, want %q", got, "http://127.0.0.1:18443")
+	}
+
+	// With the data-dir lock held by a running panel on :29999, panelAddress wins.
+	release, err := config.LockDataDir(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if got := pageShotBaseURL(cfg); got != "http://127.0.0.1:29999" {
+		t.Fatalf("locked panel.url: pageShotBaseURL = %q, want %q", got, "http://127.0.0.1:29999")
+	}
+
+	// Explicit VIBEPANEL_URL still overrides both.
+	t.Setenv("VIBEPANEL_URL", "http://127.0.0.1:31111")
+	if got := pageShotBaseURL(cfg); got != "http://127.0.0.1:31111" {
+		t.Fatalf("explicit VIBEPANEL_URL: pageShotBaseURL = %q, want %q", got, "http://127.0.0.1:31111")
+	}
+}
+
+func TestInstallerAsRootChownsUserPathsAndAccountDatabase(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash not available")
+	}
+	deploySrc, err := filepath.Abs(filepath.Join("..", "..", "deploy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	work := t.TempDir()
+	rel := filepath.Join(work, "rel")
+	relDeploy := filepath.Join(rel, "deploy")
+	if err := os.MkdirAll(relDeploy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{
+		"install.sh",
+		"vibepanel.service",
+		"vibepanel-system.service",
+		"vibepanel.env",
+		"io.github.jiangmuran.vibepanel.plist",
+	} {
+		raw, err := os.ReadFile(filepath.Join(deploySrc, name))
+		if err != nil {
+			t.Fatalf("read deploy/%s: %v", name, err)
+		}
+		mode := os.FileMode(0o644)
+		if name == "install.sh" {
+			mode = 0o755
+		}
+		if err := os.WriteFile(filepath.Join(relDeploy, name), raw, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	stubBin := filepath.Join(rel, "vibepanel")
+	stubScript := `#!/bin/sh
+if [ "$1" = "version" ]; then
+  echo "vibepanel v1.0.0"
+  exit 0
+fi
+if [ "$1" = "account" ] && [ "$2" = "create" ]; then
+  printf 'XDG=%s\n' "${XDG_DATA_HOME:-}" > "$ACCT_LOG"
+  dd="${VIBEPANEL_DATA_DIR:-$HOME/.local/share/vibepanel}"
+  mkdir -p "$dd/tmux"
+  printf 'sqlite' > "$dd/vibepanel.db"
+  exit 0
+fi
+exit 0
+`
+	if err := os.WriteFile(stubBin, []byte(stubScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeBin := filepath.Join(work, "fakebin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	putFake := func(name, body string) string {
+		p := filepath.Join(fakeBin, name)
+		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	putFake("id", `#!/bin/sh
+case "$*" in
+  "-u") echo 0 ;;
+  "-un") echo root ;;
+  "-u alice") echo 1001 ;;
+  "-g alice") echo 1002 ;;
+  "alice") exit 0 ;;
+  *) exit 1 ;;
+esac
+`)
+	putFake("chown", `#!/bin/sh
+printf '%s\n' "$*" >> "$CHOWN_LOG"
+exit 0
+`)
+	fakeSctl := putFake("systemctl", "#!/bin/sh\nexit 0\n")
+	fakeTmux := putFake("tmux", "#!/bin/sh\necho 'tmux 3.6'\n")
+
+	rootHome := filepath.Join(work, "root-home")
+	aliceHome := filepath.Join(work, "alice-home")
+	dest := filepath.Join(work, "dest")
+	fakeInit := filepath.Join(work, "systemd-init")
+	for _, d := range []string{rootHome, aliceHome, dest, fakeInit} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chownLog := filepath.Join(work, "chown.log")
+	acctLog := filepath.Join(work, "acct.log")
+
+	cmd := exec.Command(
+		bash,
+		filepath.Join(relDeploy, "install.sh"),
+		"--yes", "--no-enable", "--no-share-skill", "--no-tune-claude",
+		"--username", "admin", "--password-env", "TEST_VP_PW",
+	)
+	cmd.Env = []string{
+		"PATH=" + fakeBin + ":" + os.Getenv("PATH"),
+		"USER=root",
+		"HOME=" + rootHome,
+		"XDG_DATA_HOME=" + filepath.Join(rootHome, ".local", "share"),
+		"SUDO_USER=alice",
+		"VIBEPANEL_HOME_OF=" + aliceHome,
+		"VIBEPANEL_DESTDIR=" + dest,
+		"VIBEPANEL_INIT_DIR=" + fakeInit,
+		"VIBEPANEL_SYSTEMCTL=" + fakeSctl,
+		"VIBEPANEL_TMUX_BIN=" + fakeTmux,
+		"VIBEPANEL_ROOT_CMD=",
+		"VIBEPANEL_CLAUDE_BIN=none",
+		"LC_ALL=en_US.UTF-8",
+		"TEST_VP_PW=correct-horse-battery-staple",
+		"CHOWN_LOG=" + chownLog,
+		"ACCT_LOG=" + acctLog,
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("install.sh failed: %v\n%s", err, out)
+	}
+
+	envInfo, err := os.Stat(filepath.Join(aliceHome, ".config", "vibepanel.env"))
+	if err != nil {
+		t.Fatalf("env file missing under aliceHome: %v", err)
+	}
+	if envInfo.Mode().Perm() != 0o600 {
+		t.Errorf("env file perm = %o, want 0600", envInfo.Mode().Perm())
+	}
+	if _, err := os.Stat(filepath.Join(aliceHome, ".local", "share", "vibepanel", "vibepanel.db")); err != nil {
+		t.Fatalf("account database missing under aliceHome: %v", err)
+	}
+	acctBytes, err := os.ReadFile(acctLog)
+	if err != nil {
+		t.Fatalf("read acct.log: %v", err)
+	}
+	if strings.TrimSpace(string(acctBytes)) != "XDG=" {
+		t.Errorf("root XDG_DATA_HOME leaked into account create: %q", string(acctBytes))
+	}
+
+	chownBytes, err := os.ReadFile(chownLog)
+	if err != nil {
+		t.Fatalf("read chown.log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(chownBytes)), "\n")
+	have := map[string]bool{}
+	for _, l := range lines {
+		have[l] = true
+	}
+	for _, want := range []string{
+		"-h 1001:1002 " + filepath.Join(aliceHome, ".config"),
+		"-h 1001:1002 " + filepath.Join(aliceHome, ".config", "vibepanel.env"),
+		"-h 1001:1002 " + filepath.Join(aliceHome, ".local"),
+		"-h 1001:1002 " + filepath.Join(aliceHome, ".local", "share"),
+		"-h 1001:1002 " + filepath.Join(aliceHome, ".local", "share", "vibepanel"),
+		"-Rh 1001:1002 " + filepath.Join(aliceHome, ".local", "share", "vibepanel"),
+	} {
+		if !have[want] {
+			t.Errorf("missing expected chown %q; got:\n%s", want, string(chownBytes))
+		}
+	}
+	if have["-h 1001:1002 "+aliceHome] {
+		t.Errorf("pre-existing home %s should not have been chowned", aliceHome)
 	}
 }

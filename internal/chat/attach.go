@@ -30,7 +30,13 @@ func (b *Bridge) SendAttachment(ctx context.Context, row store.Session, name str
 		return 0
 	}
 	raw, _ := b.d.DB.GetSetting(ctx, RoutesKey, "")
-	d := ParseRoutes(raw).Decide(Change{SessionID: row.ID, ProjectID: row.ProjectID, State: string(row.State), Kind: store.MessageNotice}, b.d.Now().In(b.d.Zone()))
+	d := ParseRoutes(raw).Decide(Change{
+		SessionID: row.ID, ProjectID: row.ProjectID,
+		Tool: AgentFor(row.LaunchCommand, row.Command), State: string(row.State), Kind: store.MessageNotice,
+	}, b.d.Now().In(b.d.Zone()))
+	if d.Silenced {
+		return 0
+	}
 	if d.Hold {
 		b.d.Audit(ctx, "chat.held", fmt.Sprintf("attachment from %s held by quiet hours", row.Title))
 		return 0

@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -1022,19 +1024,19 @@ func (s *Server) buildShareReading(ctx context.Context, link store.ShareLink,
 	out.Counts.Projects = len(out.Projects)
 
 	if needs.Spend {
-		spend := s.shareSpendFor(ctx, projects, sc.secret, named, needs, scope)
+		spend := s.shareSpendFor(ctx, allProjects, sc.secret, named, needs, scope)
 		out.Spend = &spend
 	}
 	if needs.Todos {
-		todos := s.shareTodosFor(ctx, projects, sc.secret, named, scope, dayStart)
+		todos := s.shareTodosFor(ctx, projects, sessions, sc.secret, named, scope, dayStart)
 		out.Todos = &todos
 	}
 	if needs.Flow {
-		flow := s.shareFlowFor(ctx, scope, needs, time.Now(), dayStart)
+		flow := s.shareFlowFor(ctx, scope, needs, allProjects, allSessions, time.Now(), dayStart)
 		out.Flow = &flow
 	}
 	if needs.Feed {
-		feed := s.shareFeedFor(ctx, sessions, sc.secret, named, scope, dayStart)
+		feed := s.shareFeedFor(ctx, sessions, allProjects, allSessions, sc.secret, named, scope, dayStart)
 		out.Feed = &feed
 	}
 	if needs.Repo {
@@ -1207,10 +1209,17 @@ func resolveScope(link store.ShareLink, projects []store.Project,
 		out.projectID = link.ScopeID
 		for _, p := range projects {
 			if p.ID == link.ScopeID {
-				out.cwd, out.name = p.Path, p.Name
+				out.name = p.Name
+				if p.ArchivedAt != nil {
+					out.projectID = ""
+					out.missing = true
+					return out
+				}
+				out.cwd = p.Path
 				return out
 			}
 		}
+		out.projectID = ""
 		out.missing = true
 	case store.ShareSession:
 		out.sessionID = link.ScopeID
@@ -1218,14 +1227,29 @@ func resolveScope(link store.ShareLink, projects []store.Project,
 			if row.ID != link.ScopeID {
 				continue
 			}
-			out.name, out.sessionProjectID = row.Title, row.ProjectID
+			out.name = row.Title
+			if row.ArchivedAt != nil {
+				out.sessionID = ""
+				out.missing = true
+				return out
+			}
 			for _, p := range projects {
 				if p.ID == row.ProjectID {
+					if p.ArchivedAt != nil {
+						out.sessionID = ""
+						out.missing = true
+						return out
+					}
+					out.sessionProjectID = row.ProjectID
 					out.cwd = p.Path
+					return out
 				}
 			}
+			out.sessionID = ""
+			out.missing = true
 			return out
 		}
+		out.sessionID = ""
 		out.missing = true
 	}
 	return out
@@ -1279,10 +1303,10 @@ func startOfLocalDay(now time.Time) int64 {
 // bug, a date -- and it is the one piece of user text that neither detail mode
 // offers, because a wall wants the fraction and the fraction gives nothing
 // away.
-func (s *Server) shareTodosFor(ctx context.Context, projects []store.Project, secret []byte,
+func (s *Server) shareTodosFor(ctx context.Context, projects []store.Project, sessions []store.Session, secret []byte,
 	named bool, scope scopeOf, dayStart int64) shareTodos {
 	out := shareTodos{Projects: []shareTodosProject{}}
-	if scope.kind != store.ShareWhole && scope.projectID == "" && scope.sessionID == "" {
+	if scope.kind != store.ShareWhole && (scope.missing || (scope.projectID == "" && scope.sessionID == "")) {
 		return out
 	}
 	rows, err := s.DB.TodoProgressByProject(ctx, dayStart)
@@ -1292,7 +1316,16 @@ func (s *Server) shareTodosFor(ctx context.Context, projects []store.Project, se
 		s.Log.Debug("share todo progress", "err", err)
 		return out
 	}
+	hasSession := map[string]bool{}
+	for _, row := range sessions {
+		if !row.Scratch {
+			hasSession[row.ProjectID] = true
+		}
+	}
 	for _, p := range projects {
+		if p.Ephemeral && !hasSession[p.ID] {
+			continue
+		}
 		if !scope.coversProject(p.ID) {
 			continue
 		}
@@ -1411,13 +1444,51 @@ type cachedSpend struct {
 // Failure is an empty snapshot rather than an error, the same way the CPU
 // sampler's is: a chart that cannot be drawn leaves a gap, and everything else
 // on the screen is still true.
+func archivedSpendRoots(projects []store.Project) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, a := range projects {
+		if a.ArchivedAt == nil || a.Path == "" {
+			continue
+		}
+		cleanA := filepath.Clean(a.Path)
+		wrapsActive := false
+		for _, u := range projects {
+			if u.ArchivedAt != nil || u.Path == "" {
+				continue
+			}
+			cleanU := filepath.Clean(u.Path)
+			if cleanU != cleanA && under(cleanU, cleanA) {
+				wrapsActive = true
+				break
+			}
+		}
+		if !wrapsActive && !seen[cleanA] {
+			seen[cleanA] = true
+			out = append(out, cleanA)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 func (s *Server) spendNow(ctx context.Context, projects []store.Project,
 	cwdPrefix string) spendSnapshot {
 	// The projects nested inside the scope belong to themselves, as they do in
-	// the project table below; see store.UsageFilter.Exclude. They are part of
-	// the cache key because a project created inside the scope changes the
-	// answer without changing the scope.
+	// the project table below; see store.UsageFilter.Exclude. On a whole-panel
+	// link, archived projects' directories are excluded too so hiding a project
+	// stops counting its spend and never attributes an archived child directory
+	// to an unarchived parent project.
 	exclude := nestedProjects(cwdPrefix, projects)
+	if cwdPrefix == "" {
+		exclude = archivedSpendRoots(projects)
+	}
+	archivedID := map[string]bool{}
+	for _, p := range projects {
+		if p.ArchivedAt != nil {
+			archivedID[p.ID] = true
+		}
+	}
 	key := strings.Join(append([]string{cwdPrefix}, exclude...), "\x00")
 
 	s.spendMu.Lock()
@@ -1524,6 +1595,9 @@ func (s *Server) spendNow(ctx context.Context, projects []store.Project,
 		// own row type carries the project's path, which is the first thing on
 		// the list of what a share link never sends.
 		for _, p := range groupByProject(dirs, projects) {
+			if p.ID != "" && archivedID[p.ID] {
+				continue
+			}
 			snap.projects = append(snap.projects, spendProjectRow{
 				id: p.ID, name: p.Name, total: p.Total(), requests: p.Requests})
 		}

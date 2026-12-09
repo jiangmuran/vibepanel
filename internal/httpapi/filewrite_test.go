@@ -348,3 +348,41 @@ func TestADecodedFileCannotBeSavedOver(t *testing.T) {
 		}
 	}
 }
+
+// Even when Server.Cfg.DataDir is constructed as a relative path (in a test or
+// embedder), DataDir remains strictly non-writable and tagged as sensitive.
+func TestRelativeDataDirRemainsNonWritableAndSensitive(t *testing.T) {
+	ts, srv := newTestServer(t)
+	absData := srv.Cfg.DataDir
+	secretFile := filepath.Join(absData, "notes.txt")
+	if err := os.WriteFile(secretFile, []byte("original\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relData, err := filepath.Rel(wd, absData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Cfg.DataDir = relData
+
+	project := postJSON[store.Project](t, ts, "/api/projects", `{"path":`+`"`+absData+`","name":"datadir"}`)
+	fileURL := ts.URL + "/api/projects/" + project.ID + "/file?path=notes.txt"
+	etag := contentETag([]byte("original\n"))
+	code, body, _ := putFile(t, ts, fileURL, etag, []byte("overwritten\n"))
+	if code != http.StatusForbidden {
+		t.Fatalf("PUT into relative DataDir (%q) answered %d %s, want 403", relData, code, body)
+	}
+	if got := readFile(t, secretFile); got != "original\n" {
+		t.Fatalf("DataDir file changed to %q", got)
+	}
+	resolved, err := filepath.EvalSymlinks(secretFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !srv.isSensitivePath(resolved) {
+		t.Errorf("isSensitivePath(%q) = false with relative DataDir %q", resolved, relData)
+	}
+}

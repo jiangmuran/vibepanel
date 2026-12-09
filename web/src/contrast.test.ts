@@ -158,6 +158,15 @@ describe('text contrast', () => {
         expect(ratio(token(block, '--ui-accent-fill-ink').rgb, token(block, '--ui-accent-fill').rgb)).toBeGreaterThanOrEqual(4.5)
       })
 
+      it('checkbox, radio and switch marks contrast in every state', () => {
+        // Checked checkbox and radio marks sit on --ui-switch-on.
+        expect(ratio(token(block, '--ui-accent-fill-ink').rgb, token(block, '--ui-switch-on').rgb)).toBeGreaterThanOrEqual(6.5)
+        // Checked switch checkmark (--ui-switch-on) sits on --ui-switch-thumb.
+        expect(ratio(token(block, '--ui-switch-on').rgb, token(block, '--ui-switch-thumb').rgb)).toBeGreaterThanOrEqual(6.5)
+        // Unchecked switch thumb (--vp-ink-2) sits on --vp-surface-2.
+        expect(ratio(token(block, '--vp-ink-2').rgb, token(block, '--vp-surface-2').rgb)).toBeGreaterThanOrEqual(3.0)
+      })
+
       for (const [name, bg] of surfaces) {
         it(`--ui-warn-ink on ${name} is at least 4.5:1`, () => {
           expect(ratio(token(block, '--ui-warn-ink').rgb, bg)).toBeGreaterThanOrEqual(4.5)
@@ -173,6 +182,25 @@ describe('text contrast', () => {
         })
         it(`--vp-state-crashed on ${name} is at least 4.5:1`, () => {
           expect(ratio(token(block, '--vp-state-crashed').rgb, bg)).toBeGreaterThanOrEqual(4.5)
+        })
+        it(`--vp-state-dead on ${name} is at least 3.0:1`, () => {
+          const fg = over(token(block, '--vp-state-dead'), bg)
+          expect(ratio(fg, bg)).toBeGreaterThanOrEqual(3.0)
+        })
+      }
+
+      it('armed ConfirmPress countdown text clears 4.5:1 over its 12% wash', () => {
+        const crashed = token(block, '--vp-state-crashed').rgb
+        const wash = over({ rgb: crashed, a: 0.12 }, token(block, '--vp-surface').rgb)
+        expect(ratio(crashed, wash)).toBeGreaterThanOrEqual(4.5)
+      })
+
+      for (const [name, bg] of surfaces) {
+        it(`sharing Chip accent and warn tones clear 4.5:1 over ${name}`, () => {
+          const accent = token(block, '--vp-accent').rgb
+          expect(ratio(accent, over({ rgb: accent, a: 0.14 }, bg))).toBeGreaterThanOrEqual(4.5)
+          const waiting = token(block, '--vp-state-waiting').rgb
+          expect(ratio(waiting, over({ rgb: waiting, a: 0.12 }, bg))).toBeGreaterThanOrEqual(4.5)
         })
       }
 

@@ -169,7 +169,7 @@ export function disambiguatedLabels(sessions: Session[]): Map<string, string> {
 /** The name of the directory containing `path`, or '' if there is not one. */
 function parentName(path: string): string {
   const parts = path.split('/').filter(Boolean)
-  return parts.length >= 2 ? parts[parts.length - 2] : ''
+  return parts.length >= 2 ? safeText(parts[parts.length - 2]) : ''
 }
 
 /**

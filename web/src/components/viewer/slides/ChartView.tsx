@@ -1,3 +1,4 @@
+import { safeText } from '../../text'
 import { niceScale } from './chartmath'
 import type { Chart } from './model'
 
@@ -22,11 +23,12 @@ function label(v: number, percent: boolean): string {
 }
 
 export function ChartView({ chart, w, h }: { chart: Chart; w: number; h: number }) {
-  const { series, categories, ink } = chart
+  const { series, ink } = chart
+  const categories = chart.categories.map(safeText)
   // Not Math.max(...series): past about 120,000 arguments that throws.
   const n = series.reduce((m, s) => Math.max(m, s.values.length), categories.length)
   const titleH = chart.title ? FONT * 2 : 0
-  const legendItems = chart.type === 'pie' || chart.type === 'doughnut' ? categories.slice(0, 24) : series.map((s) => s.name)
+  const legendItems = chart.type === 'pie' || chart.type === 'doughnut' ? categories.slice(0, 24) : series.map((s) => safeText(s.name))
   const legendSide = chart.legend === 'l' || chart.legend === 'r'
   const legendW = chart.legend && legendSide ? Math.min(w * 0.3, 160) : 0
   const legendH = chart.legend && !legendSide ? FONT * 2 : 0
@@ -327,7 +329,7 @@ export function ChartView({ chart, w, h }: { chart: Chart; w: number; h: number 
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} data-testid="slide-chart" data-chart={chart.type} style={{ overflow: 'visible', display: 'block' }}>
       {chart.title && (
         <text x={w / 2} y={FONT * 1.2} fontSize={FONT * 1.25} fontWeight={600} fill={ink} textAnchor="middle">
-          {chart.title}
+          {safeText(chart.title)}
         </text>
       )}
       {plot}

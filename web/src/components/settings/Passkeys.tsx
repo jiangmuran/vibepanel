@@ -16,7 +16,7 @@ import { blockerKey } from './passkeyReason'
 import { Section } from './parts'
 
 export function PasskeysSection({ blocker, rpID }: { blocker: string; rpID: string }) {
-  const [keys, setKeys] = useState<Passkey[]>([])
+  const [keys, setKeys] = useState<Passkey[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -130,8 +130,8 @@ export function PasskeysSection({ blocker, rpID }: { blocker: string; rpID: stri
           {error}
         </p>
       )}
-      {keys.length === 0 && <p className="mb-2 text-vp-base text-ink-2">{t('set.noPasskeys')}</p>}
-      {keys.map((k) => (
+      {keys !== null && keys.length === 0 && <p className="mb-2 text-vp-base text-ink-2">{t('set.noPasskeys')}</p>}
+      {(keys ?? []).map((k) => (
         <div
           key={k.id}
           data-testid="passkey-row"
@@ -167,6 +167,7 @@ export function PasskeysSection({ blocker, rpID }: { blocker: string; rpID: stri
               })()
             }}
             title={t('set.remove')}
+            aria-label={t('set.remove')}
             className="vp-control vp-reveal"
           >
             <X size={12} />

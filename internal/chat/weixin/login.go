@@ -181,9 +181,11 @@ func (a *Adapter) LoginStatus(ctx context.Context, id string) (chat.Login, error
 			if !strings.Contains(host, "://") {
 				host = "https://" + host
 			}
-			a.loginMu.Lock()
-			l.host = host
-			a.loginMu.Unlock()
+			if trustedBase(host, a.qrBase) {
+				a.loginMu.Lock()
+				l.host = host
+				a.loginMu.Unlock()
+			}
 		}
 		return chat.Login{ID: id, Status: "scanned"}, nil
 	case "binded_redirect":

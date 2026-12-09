@@ -104,3 +104,37 @@ describe('doing it only when the answer was yes', () => {
   })
 })
 
+describe('cancelling a question whose caller unmounted', () => {
+  it('dismisses the active question and resolves false when its signal aborts', async () => {
+    const ac = new AbortController()
+    const pending = askConfirm({ ...question, title: 'from plugin' }, ac.signal)
+    expect(currentAsk()?.request.title).toBe('from plugin')
+    ac.abort()
+    expect(currentAsk()).toBe(null)
+    expect(await pending).toBe(false)
+  })
+
+  it('removes a queued question without disturbing the one currently on screen', async () => {
+    const first = askConfirm({ ...question, title: 'panel question' })
+    const headBefore = currentAsk()
+    const ac = new AbortController()
+    const second = askConfirm({ ...question, title: 'plugin question' }, ac.signal)
+
+    ac.abort()
+    expect(await second).toBe(false)
+    expect(currentAsk()).toBe(headBefore)
+
+    answerAsk('')
+    expect(await first).toBe(true)
+    expect(currentAsk()).toBe(null)
+  })
+
+  it('resolves false immediately without queueing when given an already-aborted signal', async () => {
+    const ac = new AbortController()
+    ac.abort()
+    const res = askConfirm(question, ac.signal)
+    expect(currentAsk()).toBe(null)
+    expect(await res).toBe(false)
+  })
+})
+

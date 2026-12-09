@@ -88,7 +88,7 @@ describe('readPptx on the fixture deck', async () => {
     // Linked: nothing is fetched, and the box says so.
     expect(named<PictureEl>(els, 'Linked picture')).toMatchObject({ media: null, format: 'linked' })
     expect([...deck.media.keys()]).toEqual(['ppt/media/image1.png'])
-    expect(deck.media.get('ppt/media/image1.png')!.type).toBe('image/png')
+    expect((deck.media.get('ppt/media/image1.png') as Blob).type).toBe('image/png')
     expect(deck.skipped).toEqual({ emf: 1, linked: 1 })
   })
 

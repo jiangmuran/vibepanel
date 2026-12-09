@@ -30,7 +30,7 @@ const wash = (token: string, pct: number) => `color-mix(in srgb, var(${token}) $
 const TONE: Record<Tone, { background: string; color: string }> = {
   plain: { background: 'var(--vp-surface-2)', color: 'var(--vp-ink-2)' },
   accent: { background: wash('--vp-accent', 14), color: 'var(--vp-accent)' },
-  warn: { background: wash('--vp-state-waiting', 16), color: 'var(--vp-state-waiting)' },
+  warn: { background: wash('--vp-state-waiting', 12), color: 'var(--vp-state-waiting)' },
 }
 
 export function Chip({

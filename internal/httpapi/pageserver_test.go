@@ -293,3 +293,78 @@ func TestAPreviewRunsTheDraftServerJS(t *testing.T) {
 		t.Errorf("the live link ran %+v, want the published code", out)
 	}
 }
+
+func TestVisitorActionCannotResetUnauthorizedKeys(t *testing.T) {
+	ts, _ := newTestServer(t)
+	files := map[string]string{
+		"admin/index.html": `<!doctype html><p>admin</p>`,
+		"server.js": `function onVisitorAction(name, payload, ctx) {
+			if (name === 'tally') {
+				ctx.data.set('announcement', 'allowed')
+				ctx.data.reset('announcement')
+				return ctx.data.get('announcement')
+			}
+			if (name === 'sneak') {
+				ctx.data.reset('votes')
+				return 0
+			}
+		}`,
+	}
+	p := newPublishedPage(t, ts, serverManifest, files)
+	kiosk := pageLink(t, ts, p.page.ID, `,"interactive":true`)
+	dataURL := ts.URL + "/api/settings/pages/" + p.page.ID + "/data"
+
+	// Seed votes=5 via admin data route.
+	if code, out := dataOp(t, ts, dataURL+"/votes/increment", http.MethodPost, `{"by":5}`); code != http.StatusOK {
+		t.Fatalf("seed votes = %d %v", code, out)
+	}
+
+	// Resetting a key NOT in writes ("votes" is not in sneak's writes:["announcement"]) throws and leaves votes=5.
+	code, out, _ := visitorAction(t, ts, kiosk.Token, "sneak", "")
+	if code != http.StatusBadRequest || out.OK || !strings.Contains(out.Error, "writes") {
+		t.Fatalf("sneak reset = %d %+v, want 400 mentioning writes", code, out)
+	}
+	if v := pageValues(t, ts, dataURL); v["votes"] != float64(5) {
+		t.Fatalf("unauthorized reset wiped votes: %v", v)
+	}
+
+	// Resetting a key that IS in writes ("announcement") succeeds.
+	code, out, _ = visitorAction(t, ts, kiosk.Token, "tally", "")
+	if code != http.StatusOK || !out.OK || out.Result != "" {
+		t.Fatalf("authorized reset = %d %+v, want 200 empty text", code, out)
+	}
+}
+
+func TestDeletePageForgetsSourcesAndReportsCurrentLinks(t *testing.T) {
+	ts, srv := newTestServer(t)
+	p := newPublishedPage(t, ts, serverManifest, serverFiles)
+	link1 := pageLink(t, ts, p.page.ID, ``)
+	link2 := postJSON[freshShare](t, ts, "/api/settings/shares", `{"name":"second-wall","detail":"counts","pageId":"`+p.page.ID+`"}`)
+
+	// Trying to delete while only acknowledging link1 hits ErrPageLinksChanged and names BOTH current links.
+	status, raw := doJSON(t, ts, http.MethodDelete, "/api/settings/pages/"+p.page.ID+"?revokeLinks="+link1.ID, "")
+	if status != http.StatusConflict || !strings.Contains(string(raw), "second-wall") {
+		t.Fatalf("delete with stale revokeLinks = %d %s, want 409 naming second-wall", status, raw)
+	}
+
+	// Seed cached source state for this page and verify delete clears it.
+	srv.pb.sources.mu.Lock()
+	if srv.pb.sources.lastRun == nil {
+		srv.pb.sources.lastRun = map[string]time.Time{}
+		srv.pb.sources.results = map[string]*sourceResult{}
+	}
+	srv.pb.sources.lastRun[p.page.ID+"|live|k"] = time.Now()
+	srv.pb.sources.results[p.page.ID+"|live|k"] = &sourceResult{OK: true}
+	srv.pb.sources.mu.Unlock()
+
+	status, raw = doJSON(t, ts, http.MethodDelete, "/api/settings/pages/"+p.page.ID+"?revokeLinks="+link1.ID+","+link2.ID, "")
+	if status != http.StatusNoContent {
+		t.Fatalf("delete page = %d %s, want 204", status, raw)
+	}
+	srv.pb.sources.mu.Lock()
+	_, still := srv.pb.sources.results[p.page.ID+"|live|k"]
+	srv.pb.sources.mu.Unlock()
+	if still {
+		t.Errorf("DeletePage left cached source results behind")
+	}
+}

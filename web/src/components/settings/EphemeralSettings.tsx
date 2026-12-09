@@ -31,22 +31,27 @@ export function EphemeralSettings() {
   }, [])
 
   const save = (next: number) => {
+    const prev = hours
     setHours(next)
     setSaved(false)
     setErr('')
     api
       .saveEphemeralIdle(next)
       .then(() => setSaved(true))
-      .catch((e: unknown) => setErr(String(e)))
+      .catch((e: unknown) => {
+        setHours(prev)
+        setErr(String(e))
+      })
   }
 
   return (
     <Section id="ephemeral" title={t('ephemeral.idleTitle')}>
       <p className="mb-2 text-vp-base leading-relaxed text-ink-2">{t('ephemeral.idleHint')}</p>
       <fieldset>
+        <legend className="sr-only">{t('ephemeral.idleTitle')}</legend>
         <div className="flex flex-wrap gap-x-4 gap-y-1">
           {(hours !== null && !(CHOICES as readonly number[]).includes(hours) ? [hours, ...CHOICES] : CHOICES).map((n) => (
-            <label key={n} className="flex items-center gap-1.5 text-vp-base text-ink">
+            <label key={n} className="vp-choice flex items-center gap-1.5 text-vp-base text-ink">
               <input
                 type="radio"
                 name="ephemeral-idle"

@@ -5,6 +5,7 @@ import { FlaskConical, Trash2, X } from 'lucide-react'
 import type { Project } from '../protocol/wire'
 import { t, useLang } from '../i18n'
 import { Presence } from './Presence'
+import { safeText } from './text'
 import { keptSpan } from './tempTime'
 
 /**
@@ -105,22 +106,32 @@ export function TempChip({
     return () => cancelAnimationFrame(frame)
   }, [place])
 
-  // Follows the chip while open: the header reflows as the title changes and
-  // the panel on the right opens and closes. The same loop Menu runs.
+  // Follows the chip while open without a continuous 60fps animation loop:
+  // ResizeObserver + window resize/scroll catch header reflows and side-panel
+  // toggles while letting the main thread sleep when nothing moves.
   useLayoutEffect(() => {
     if (!open) return
-    let frame = 0
-    const step = () => {
+    const sync = () => {
       const next = place()
-      if (next) {
-        setAt((now) =>
-          now && now.top === next.top && now.left === next.left && now.width === next.width ? now : next,
-        )
-      }
-      frame = requestAnimationFrame(step)
+      if (!next) return
+      setAt((now) =>
+        now && now.top === next.top && now.left === next.left && now.width === next.width ? now : next,
+      )
     }
-    frame = requestAnimationFrame(step)
-    return () => cancelAnimationFrame(frame)
+    sync()
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(sync) : null
+    if (ro) {
+      if (trigger.current) ro.observe(trigger.current)
+      if (trigger.current?.parentElement) ro.observe(trigger.current.parentElement)
+      ro.observe(document.documentElement)
+    }
+    window.addEventListener('resize', sync)
+    window.addEventListener('scroll', sync, true)
+    return () => {
+      ro?.disconnect()
+      window.removeEventListener('resize', sync)
+      window.removeEventListener('scroll', sync, true)
+    }
   }, [open, place])
 
   useEffect(() => {
@@ -209,7 +220,7 @@ export function TempChip({
                   onClick={() => close(true)}
                   title={t('temp.close')}
                   aria-label={t('temp.close')}
-                  className={`vp-control -my-1 -mr-1.5 ${narrow ? 'size-10' : ''}`}
+                  className={`vp-control vp-tap -my-1 -mr-1.5 ${narrow ? 'size-10' : ''}`}
                 >
                   <X size={14} />
                 </button>
@@ -221,10 +232,10 @@ export function TempChip({
               )}
               <p
                 data-testid="temp-path"
-                title={project.path}
+                title={safeText(project.path)}
                 className="mt-2 rounded-md bg-surface-2 px-2 py-1 font-mono text-vp-xs break-all text-ink-2 select-text"
               >
-                {project.path}
+                {safeText(project.path)}
               </p>
               <div className="mt-3 flex items-center gap-2">
                 <button

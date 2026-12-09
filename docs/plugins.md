@@ -658,7 +658,11 @@ workflow with the panel itself as the preview:
   `README.md`, the SDK and its types, fixtures and a `.gitignore`, registered
   as a project called `plugin-<name>`, and handed to the launch picker with a
   first line typed at the agent's prompt. `vibepanel plugin init` from a
-  shell.
+  shell. Because `<data dir>/plugins/dev/` lives inside `--data-dir`, files
+  there are edited by the agent or in a terminal rather than through the file
+  viewer's web editor (which refuses writes under `DataDir`; `docs/file-preview.md`
+  §Editing); a plugin scaffolded outside `DataDir` with `vibepanel plugin init`
+  is editable in the viewer as well.
 - **Dev mode** mounts the draft directory's panels and compiles its
   `server.js` live, under the grants the owner has already given *that id*.
   A draft whose manifest asks for more shows an amber line on the card and in

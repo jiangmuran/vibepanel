@@ -93,7 +93,8 @@ export function AccessStatsPanel({
           <button
             type="button"
             onClick={onClose}
-            aria-label={t('share.editDone')}
+            title={t('settings.close')}
+            aria-label={t('settings.close')}
             data-testid="share-stats-close"
             className="vp-control vp-tap"
           >
@@ -142,10 +143,29 @@ export function AccessStatsPanel({
             </p>
           )}
 
-          <div className="vp-segmented w-fit" role="tablist" aria-label={t('share.statsTitle')}>
+          <div
+            className="vp-segmented w-fit"
+            role="tablist"
+            aria-label={t('share.statsTitle')}
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return
+              e.preventDefault()
+              const next =
+                e.key === 'Home'
+                  ? 'ips'
+                  : e.key === 'End'
+                    ? 'events'
+                    : tab === 'ips'
+                      ? 'events'
+                      : 'ips'
+              setTab(next)
+              e.currentTarget.querySelector<HTMLElement>(`[data-testid="share-stats-tab-${next}"]`)?.focus()
+            }}
+          >
             <button
               type="button"
               role="tab"
+              tabIndex={tab === 'ips' ? 0 : -1}
               aria-selected={tab === 'ips'}
               data-active={tab === 'ips'}
               data-testid="share-stats-tab-ips"
@@ -157,6 +177,7 @@ export function AccessStatsPanel({
             <button
               type="button"
               role="tab"
+              tabIndex={tab === 'events' ? 0 : -1}
               aria-selected={tab === 'events'}
               data-active={tab === 'events'}
               data-testid="share-stats-tab-events"

@@ -20,7 +20,7 @@ import { isEnter } from './enter'
  */
 export function ApiTokens() {
   useLang()
-  const [tokens, setTokens] = useState<ApiToken[]>([])
+  const [tokens, setTokens] = useState<ApiToken[] | null>(null)
   const [name, setName] = useState('')
   const [fresh, setFresh] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -130,6 +130,7 @@ export function ApiTokens() {
               if (isEnter(e)) void create()
             }}
             placeholder={t('tok.name')}
+            aria-label={t('tok.name')}
             data-testid="token-name"
             className="h-7 min-w-0 flex-1 rounded-md border border-hairline-strong bg-bg px-2 text-vp-base text-ink outline-none focus:border-accent"
           />
@@ -144,7 +145,7 @@ export function ApiTokens() {
         </div>
       )}
 
-      {tokens.length === 0 ? (
+      {tokens === null ? null : tokens.length === 0 ? (
         <p className="text-vp-base text-ink-3">{t('tok.none')}</p>
       ) : (
         tokens.map((tok) => (
@@ -165,6 +166,7 @@ export function ApiTokens() {
               type="button"
               onClick={() => void revoke(tok)}
               title={t('tok.revoke')}
+              aria-label={t('tok.revoke')}
               data-testid="token-revoke"
               className="vp-control"
             >

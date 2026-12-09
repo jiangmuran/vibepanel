@@ -55,8 +55,19 @@ type entry struct {
 //
 // Anything that does not parse as an address is passed through, so a caller
 // keying on something other than an IP still gets a throttle.
+// SourceKey buckets an address so that one attacker counts as one source: an
+// IPv4 address as itself, and an IPv6 address masked to its /64 prefix.
+func SourceKey(addr string) string {
+	return sourceKey(addr)
+}
+
 func sourceKey(key string) string {
 	ip := net.ParseIP(key)
+	if ip == nil {
+		if host, _, err := net.SplitHostPort(key); err == nil {
+			ip = net.ParseIP(host)
+		}
+	}
 	if ip == nil {
 		return key
 	}

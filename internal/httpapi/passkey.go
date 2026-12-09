@@ -14,6 +14,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/jiangmuran/vibepanel/internal/auth"
 	"github.com/jiangmuran/vibepanel/internal/id"
 	"github.com/jiangmuran/vibepanel/internal/store"
 )
@@ -119,6 +120,7 @@ func (c *challengeStore) putFrom(session webauthn.SessionData, userID, addr stri
 	c.sweep()
 	// After the sweep, so that a burst that has aged out costs nothing.
 	if addr != "" {
+		addr = auth.SourceKey(addr)
 		n := 0
 		for _, e := range c.items {
 			if e.addr == addr {
@@ -382,6 +384,9 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 // ─── sign-in ──────────────────────────────────────────────────────────────
 
 func (s *Server) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request) {
+	if s.refuseAddressQuietly(w, r) {
+		return
+	}
 	wa, err := s.webAuthn(r)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -405,6 +410,9 @@ func (s *Server) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
+	if s.refuseAddressQuietly(w, r) {
+		return
+	}
 	ctx := r.Context()
 	ip := s.clientIP(r)
 

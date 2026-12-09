@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 
@@ -83,8 +84,7 @@ func parseShareSkillAgents(w http.ResponseWriter, r *http.Request) ([]shareskill
 			Agents []string `json:"agents"`
 		}
 		// Allow an empty body when ?agent= was already given on the query string.
-		if err := decodeOptionalJSON(r, &body); err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
+		if !decodeOptionalJSON(w, r, &body) {
 			return nil, false
 		}
 		if strings.TrimSpace(body.Agent) != "" {
@@ -132,24 +132,33 @@ func parseShareSkillAgents(w http.ResponseWriter, r *http.Request) ([]shareskill
 	return out, true
 }
 
-func decodeOptionalJSON(r *http.Request, dst any) error {
-	b, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<16))
 	if err != nil {
-		return err
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return false
 	}
 	if len(strings.TrimSpace(string(b))) == 0 {
-		return nil
+		return true
+	}
+	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+		writeErr(w, http.StatusUnsupportedMediaType, "a body here is JSON, sent as Content-Type: application/json")
+		return false
 	}
 	if err := decodeStrictJSON(b, dst); err != nil {
-		return err
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return false
 	}
-	return nil
+	return true
 }
 
 func decodeStrictJSON(b []byte, dst any) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
+		return errors.New("invalid JSON body")
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return errors.New("invalid JSON body")
 	}
 	return nil

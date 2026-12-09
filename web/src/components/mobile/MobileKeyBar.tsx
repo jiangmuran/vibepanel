@@ -172,6 +172,7 @@ function Key({
       type="button"
       data-testid={`key-${label}`}
       data-active={active ? 'true' : 'false'}
+      aria-pressed={active}
       title={title ?? label}
       // pointerdown, not click: a thumb that slides a pixel between press and
       // release still counts, and the key fires without the browser first
@@ -180,7 +181,7 @@ function Key({
         e.preventDefault()
         onPress()
       }}
-      className={`vp-keycap flex h-8 shrink-0 items-center justify-center font-mono text-vp-sm font-medium ${
+      className={`vp-keycap relative flex h-8 shrink-0 items-center justify-center font-mono text-vp-sm font-medium ${
         wide ? 'min-w-11 px-2' : 'w-8'
       } ${active ? '' : label === '^C' ? 'text-danger-ink' : 'text-ink'}`}
       style={
@@ -190,6 +191,12 @@ function Key({
       }
     >
       {children ?? label}
+      {active && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-1 h-0.5 w-4 rounded-full bg-current"
+        />
+      )}
     </button>
   )
 }

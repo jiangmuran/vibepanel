@@ -5861,6 +5861,8 @@ browser = await chromium.launch({ headless: true })
       }
     }
     await page.locator('[data-testid="settings-group-agents"]').click()
+    const discardWebhook = page.locator('[data-testid="confirm-yes"]')
+    if (await discardWebhook.waitFor({ state: 'visible', timeout: 1000 }).then(() => true, () => false)) await discardWebhook.click()
     await sleep(600)
 
     const installBtn = page.locator('[data-testid="hooks-install"]')

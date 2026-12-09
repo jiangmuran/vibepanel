@@ -66,6 +66,7 @@ export function BottomTerminals(props: Props) {
   useLang()
   const { socket, near, terminals, themeKey, height } = props
   const [activeId, setActiveId] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const dragFrom = useRef<{ y: number; height: number } | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -167,45 +168,60 @@ export function BottomTerminals(props: Props) {
               // xterm from a text field.
               focusTerminal(term.id)
             }
+            const isEditing = editingId === term.id
             return (
             <div
               key={term.id}
               data-testid="bottom-tab"
               data-session-id={term.id}
               data-active={active?.id === term.id}
-              // role and tabIndex, because the strip was unreachable from the
-              // keyboard: tab past the terminal and there was nothing there at
-              // all — no way to choose a tab, rename one or close one.
-              //
-              // A div carrying the role rather than a real <button>, because
-              // renaming replaces the label with an <input>, and interactive
-              // content inside a <button> is not something the parser will
-              // build: it closes the button first and the tab stops being one.
-              role="button"
-              tabIndex={0}
-              onClick={choose}
-              onKeyDown={(e) => {
-                if (e.key !== 'Enter' && e.key !== ' ') return
-                e.preventDefault()
-                choose()
-              }}
-              className="vp-tab group max-w-44 shrink-0 cursor-pointer text-vp-base"
+              // Wrapper rather than role="button", so neither the rename <input>
+              // nor the close <button> sits inside an interactive button role.
+              className="vp-tab group max-w-44 shrink-0 text-vp-base"
             >
-              {/* Only when it has exited.
-                  A bottom terminal that is running needs no decoration — the
-                  strip would be a row of identical dots — but one whose process
-                  is gone gave no sign at all, so a build that died down here
-                  looked exactly like a build still going. The glyph carries the
-                  difference between a clean exit and a crash by shape, as
-                  everywhere else. */}
-              {term.exited && (
-                <StateDot state={term.state} exited exitStatus={term.exitStatus} size={8} />
+              {isEditing ? (
+                <>
+                  {term.exited && (
+                    <StateDot state={term.state} exited exitStatus={term.exitStatus} size={8} />
+                  )}
+                  <InlineName
+                    value={terminalLabel(term, i)}
+                    editing={true}
+                    onEditingChange={(next) => setEditingId(next ? term.id : null)}
+                    onCommit={(next) => props.onRename(term, next)}
+                    className="max-w-32"
+                  />
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={choose}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'F2') return
+                    e.preventDefault()
+                    setEditingId(term.id)
+                  }}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+                >
+                  {/* Only when it has exited.
+                      A bottom terminal that is running needs no decoration — the
+                      strip would be a row of identical dots — but one whose process
+                      is gone gave no sign at all, so a build that died down here
+                      looked exactly like a build still going. The glyph carries the
+                      difference between a clean exit and a crash by shape, as
+                      everywhere else. */}
+                  {term.exited && (
+                    <StateDot state={term.state} exited exitStatus={term.exitStatus} size={8} />
+                  )}
+                  <InlineName
+                    value={terminalLabel(term, i)}
+                    editing={false}
+                    onEditingChange={(next) => setEditingId(next ? term.id : null)}
+                    onCommit={(next) => props.onRename(term, next)}
+                    className="max-w-32"
+                  />
+                </button>
               )}
-              <InlineName
-                value={terminalLabel(term, i)}
-                onCommit={(next) => props.onRename(term, next)}
-                className="max-w-32"
-              />
               <button
                 type="button"
                 onClick={(e) => {
@@ -213,6 +229,7 @@ export function BottomTerminals(props: Props) {
                   props.onClose(term)
                 }}
                 title={tr('bottom.close')}
+                aria-label={tr('bottom.close')}
                 // Not `.vp-control`. This one lives *inside* a `.vp-tab`, and
                 // both are `--vp-control-h` tall: a control the height of its
                 // own container bursts the tab it sits in. What it shares with

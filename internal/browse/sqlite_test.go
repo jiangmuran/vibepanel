@@ -324,3 +324,65 @@ func TestASchemaStatementIsBoundedLikeAnyOtherCell(t *testing.T) {
 		}
 	}
 }
+
+func TestReadDatabaseCapsTableColumnsMetadataBudgetAndHonorsContext(t *testing.T) {
+	dir := t.TempDir()
+	cols := make([]string, dbMaxColumns+25)
+	longName := "col_" + strings.Repeat("n", dbMaxCellBytes+80)
+	longType := "VARCHAR_" + strings.Repeat("T", dbMaxCellBytes+80)
+	cols[0] = fmt.Sprintf(`"%s" %s`, longName, longType)
+	for i := 1; i < len(cols); i++ {
+		cols[i] = fmt.Sprintf("c%d TEXT", i)
+	}
+	path := makeDB(t, dir, "meta.db",
+		`CREATE TABLE a_other (`+strings.Join(cols, ", ")+`)`,
+		`CREATE TABLE z_chosen (`+strings.Join(cols, ", ")+`)`,
+		`INSERT INTO z_chosen ("`+longName+`") VALUES ('ok')`,
+	)
+
+	// Normal budget: every table's Columns slice is capped to dbMaxColumns and
+	// each column Name/Type is bounded to dbMaxCellBytes, while z_chosen still
+	// queries its rows using the real identifier.
+	l, err := ReadDatabase(context.Background(), path, "z_chosen")
+	if err != nil {
+		t.Fatalf("ReadDatabase: %v", err)
+	}
+	for _, tb := range l.Tables {
+		if len(tb.Columns) != dbMaxColumns {
+			t.Errorf("table %s len(Columns) = %d, want %d", tb.Name, len(tb.Columns), dbMaxColumns)
+		}
+		for _, c := range tb.Columns {
+			if len(c.Name) > dbMaxCellBytes || len(c.Type) > dbMaxCellBytes {
+				t.Errorf("table %s column metadata exceeds %d bytes: len(Name)=%d len(Type)=%d",
+					tb.Name, dbMaxCellBytes, len(c.Name), len(c.Type))
+			}
+		}
+	}
+	if len(l.Rows) != 1 || l.Rows[0][0] != "ok" {
+		t.Errorf("chosen rows = %+v, want [['ok', ...]]", l.Rows)
+	}
+
+	// Exhausted budget: non-selected tables skip pragma_table_info work, while
+	// the selected table still loads its columns and rows.
+	oldBudget := dbCountBudget
+	dbCountBudget = -time.Second
+	t.Cleanup(func() { dbCountBudget = oldBudget })
+
+	l2, err := ReadDatabase(context.Background(), path, "z_chosen")
+	if err != nil {
+		t.Fatalf("ReadDatabase under zero budget: %v", err)
+	}
+	if len(l2.Tables[0].Columns) != 0 {
+		t.Errorf("non-selected table loaded %d columns after countUntil expired, want 0", len(l2.Tables[0].Columns))
+	}
+	if len(l2.Columns) != dbMaxColumns || len(l2.Rows) != 1 || l2.Rows[0][0] != "ok" {
+		t.Errorf("selected table under exhausted budget: cols=%d rows=%+v", len(l2.Columns), l2.Rows)
+	}
+
+	// Cancelled context aborts the table loop immediately.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := ReadDatabase(ctx, path, "z_chosen"); err == nil {
+		t.Fatal("expected error for cancelled context, got nil")
+	}
+}

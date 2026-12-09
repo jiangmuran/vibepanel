@@ -12,10 +12,11 @@ import type {
 } from '../../protocol/wire'
 import { t, useLang, type Key } from '../../i18n'
 import { safeText } from '../text'
+import { askConfirm } from '../ask'
+import { useDialogFocus } from '../useDialogFocus'
 import { useSlidingMarker } from '../useSlidingMarker'
 import { DataForm } from './DataForm'
 import { BlockTitle } from './bits'
-import { openModal } from '../Presence'
 
 /**
  * Managing one page: its admin page, its data, its sources and secrets, and
@@ -80,20 +81,10 @@ export function ManageDialog({
     const to = tabs.indexOf(tab)
     setSlide({ tab, dir: to >= from ? 'right' : 'left' })
   }
+  const dialogRef = useRef<HTMLDivElement>(null)
   const tabsRef = useRef<HTMLDivElement>(null)
   const marker = useSlidingMarker(tabsRef, `${tab}:${lang}`)
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      // A confirmation asked from inside this dialog answers Escape itself.
-      if (openModal('confirm')) return
-      e.stopPropagation()
-      onClose()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [onClose])
+  useDialogFocus(dialogRef, onClose)
 
   return createPortal(
     <div
@@ -103,26 +94,22 @@ export function ManageDialog({
       }}
     >
       <div
+        ref={dialogRef}
         data-vp-modal="page-manage"
         data-testid="page-manage"
         role="dialog"
         aria-modal="true"
         aria-label={t('manage.title', { name: safeText(page.name) })}
-        className="vp-panel-in flex w-full max-w-5xl flex-col overflow-hidden rounded-vp-lg border border-hairline bg-surface shadow-xl"
+        className="vp-panel-in @container flex w-full max-w-5xl flex-col overflow-hidden rounded-vp-lg border border-hairline bg-surface shadow-xl"
       >
-        {/* One row, and the name is what gives way. It was one row before and
-            a long page name pushed the tabs into the close button, so this
-            spent a second row on the tabs -- which took 46px off a body whose
-            own Save button then sat half under the bottom edge. `min-w-0` and
-            a truncate on the name is the fix that costs nothing. */}
-        <header className="flex items-center gap-2 border-b border-hairline px-4 py-2.5">
+        <header className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-hairline px-4 py-2.5">
           <SlidersHorizontal size={14} className="shrink-0 text-ink-3" />
           <h2 className="min-w-0 flex-1 truncate text-vp-md font-medium text-ink">
             {t('manage.title', { name: safeText(page.name) })}
           </h2>
           <div
             ref={tabsRef}
-            className="vp-segmented shrink-0"
+            className="vp-segmented order-last w-full shrink-0 @xl:order-none @xl:w-auto"
             role="tablist"
             aria-label={t('manage.tabs')}
             data-marker={marker ? 'on' : 'off'}
@@ -148,7 +135,22 @@ export function ManageDialog({
                 aria-selected={tab === id}
                 aria-controls="page-manage-panel"
                 data-active={tab === id}
+                tabIndex={tab === id ? 0 : -1}
                 onClick={() => setTab(id)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return
+                  e.preventDefault()
+                  const at = tabs.indexOf(id)
+                  const next =
+                    e.key === 'Home'
+                      ? tabs[0]
+                      : e.key === 'End'
+                        ? tabs[tabs.length - 1]
+                        : tabs[(at + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length]
+                  if (!next) return
+                  setTab(next)
+                  tabsRef.current?.querySelector<HTMLElement>(`#page-manage-tab-${next}`)?.focus()
+                }}
                 className="vp-tab px-3 text-vp-sm whitespace-nowrap"
               >
                 {t(TAB_LABEL[id])}
@@ -161,7 +163,7 @@ export function ManageDialog({
             onClick={onClose}
             title={t('manage.close')}
             aria-label={t('manage.close')}
-            className="vp-control"
+            className="vp-control vp-tap"
           >
             <X size={14} />
           </button>
@@ -374,7 +376,17 @@ function SecretRow({
         <button
           type="button"
           data-testid="page-secret-delete"
-          onClick={() => void onDelete()}
+          onClick={() => {
+            void askConfirm({
+              title: t('secrets.deleteTitle', { name: safeText(name) }),
+              body: t('secrets.deleteBody'),
+              confirm: t('secrets.delete'),
+              cancel: t('ask.cancel'),
+              destructive: true,
+            }).then((yes) => {
+              if (yes) void onDelete()
+            })
+          }}
           className="vp-outline text-vp-sm"
         >
           {t('secrets.delete')}

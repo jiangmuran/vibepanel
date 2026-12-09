@@ -325,10 +325,7 @@ func pageShot(args []string) error {
 		_ = db.DeleteShareLink(context.Background(), link.ID)
 	}()
 
-	base := os.Getenv("VIBEPANEL_URL")
-	if base == "" {
-		base = cfg.LoopbackURL()
-	}
+	base := pageShotBaseURL(cfg)
 	shots := filepath.Join(dir, pages.MetaDir, "shots")
 	if err := os.MkdirAll(shots, 0o755); err != nil {
 		return err
@@ -372,6 +369,17 @@ func pageShot(args []string) error {
 		return errSilentFailure
 	}
 	return nil
+}
+
+func pageShotBaseURL(cfg config.Config) string {
+	base := os.Getenv("VIBEPANEL_URL")
+	if base == "" {
+		base = panelAddress(cfg.DataDir)
+	}
+	if base == "" {
+		base = cfg.LoopbackURL()
+	}
+	return base
 }
 
 // describeReport prints what went wrong in one shot, and says whether anything did.

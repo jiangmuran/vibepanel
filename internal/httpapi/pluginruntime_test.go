@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -601,5 +602,60 @@ func TestAnOpenEventStreamDoesNotHoldShutdownOpen(t *testing.T) {
 	}
 	if took := time.Since(start); took > 2*time.Second {
 		t.Errorf("Shutdown took %v with an event stream open", took)
+	}
+}
+
+func TestArchivedProjectSessionsAreHiddenFromPlugins(t *testing.T) {
+	ts, srv := newTestServer(t)
+	dir := t.TempDir()
+	project := postJSON[store.Project](t, ts, "/api/projects", `{"path":"`+dir+`","name":"shelved"}`)
+	sess := postJSON[store.Session](t, ts, "/api/sessions", `{"projectId":"`+project.ID+`","command":["sleep","60"]}`)
+	g := installPane(t, ts, []string{"read:panel", "read:terminal", "sessions:input", "write:state", "read:usage"})
+	sh := srv.pluginHandle(t.Context(), "pane", sess.ID)
+
+	// Before archiving, the session handle resolves.
+	if status, _ := anonJSON(t, ts, http.MethodGet, g.API+"sessions/"+sh+"/screen", ""); status != http.StatusOK {
+		t.Fatalf("screen before archive: %d", status)
+	}
+
+	postJSON[store.Project](t, ts, "/api/projects/"+project.ID+"/archive", `{}`)
+
+	if status, body := anonJSON(t, ts, http.MethodGet, g.API+"view", ""); status != http.StatusOK || strings.Contains(string(body), sh) {
+		t.Errorf("view after archive: %d %s", status, body)
+	}
+	if status, body := anonJSON(t, ts, http.MethodGet, g.API+"usage", ""); status != http.StatusOK || strings.Contains(string(body), sh) {
+		t.Errorf("usage after archive leaked handle %s: %d %s", sh, status, body)
+	}
+	for _, tc := range []struct {
+		method, path, body string
+	}{
+		{http.MethodGet, g.API + "sessions/" + sh + "/screen", ""},
+		{http.MethodPost, g.API + "sessions/" + sh + "/input", `{"text":"ls\n"}`},
+		{http.MethodPatch, g.API + "sessions/" + sh + "/state", `{"state":"done"}`},
+	} {
+		if status, body := anonJSON(t, ts, tc.method, tc.path, tc.body); status != http.StatusNotFound {
+			t.Errorf("%s %s on archived project session = %d %s, want 404", tc.method, tc.path, status, body)
+		}
+	}
+}
+
+func TestConcurrentPluginDataIncrementsAreSerialized(t *testing.T) {
+	ts, _ := newTestServer(t)
+	g := installPane(t, ts, nil)
+	const n = 32
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if status, body := anonJSON(t, ts, http.MethodPost, g.API+"data/votes/increment", `{"by":1}`); status != http.StatusOK {
+				t.Errorf("increment: %d %s", status, body)
+			}
+		}()
+	}
+	wg.Wait()
+	status, body := anonJSON(t, ts, http.MethodGet, g.API+"data", "")
+	if status != http.StatusOK || !strings.Contains(string(body), `"votes":32`) {
+		t.Fatalf("after %d concurrent increments: %d %s, want votes=32", n, status, body)
 	}
 }

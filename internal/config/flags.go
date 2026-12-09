@@ -101,6 +101,13 @@ func Load(args []string, out io.Writer) (Config, error) {
 	if typed["allow-from"] {
 		c.AllowFrom = splitAndTrim(*allowFrom)
 	}
+	for _, dst := range []*string{&c.DataDir, &c.EphemeralDir, &c.CertFile, &c.KeyFile, &c.StaticDir} {
+		abs, err := normalizePath(*dst)
+		if err != nil {
+			return Config{}, err
+		}
+		*dst = abs
+	}
 	if err := c.Validate(); err != nil {
 		return Config{}, err
 	}

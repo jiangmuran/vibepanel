@@ -13,9 +13,9 @@ function duration(seconds: number): string {
   const d = Math.floor(seconds / 86400)
   const h = Math.floor((seconds % 86400) / 3600)
   const m = Math.floor((seconds % 3600) / 60)
-  if (d > 0) return `${d}d ${h}h`
-  if (h > 0) return `${h}h ${m}m`
-  return `${m}m ${seconds % 60}s`
+  if (d > 0) return t('dur.dayHour', { d, h })
+  if (h > 0) return t('dur.hourMin', { h, m })
+  return t('dur.minSec', { m, s: seconds % 60 })
 }
 
 /** Two weeks, matching the window the server logs a warning in. */
@@ -93,7 +93,7 @@ export function PanelGroup({ info }: { info: SettingsInfo | null }) {
             <Row label={t('set.listening')} value={`${info.addr} → ${info.url}`} />
             <Row
               label={t('set.tls')}
-              value={info.tlsMode === 'off' ? 'off' : `${info.tlsMode} · ${info.domain}`}
+              value={info.tlsMode === 'off' ? t('env.tlsOff') : `${info.tlsMode} · ${info.domain}`}
             />
             {/* A certificate nobody renewed does not announce itself; it simply
                 stops working one morning. The panel warns in its log as the date

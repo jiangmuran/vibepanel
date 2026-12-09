@@ -2,11 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jiangmuran/vibepanel/internal/git"
 	"github.com/jiangmuran/vibepanel/internal/pages"
+	"github.com/jiangmuran/vibepanel/internal/session"
 	"github.com/jiangmuran/vibepanel/internal/store"
 )
 
@@ -76,8 +79,37 @@ type cachedFlow struct {
 	flow shareFlow
 }
 
+func archivedEventIDs(allProjects []store.Project, allSessions []store.Session) (projIDs, sessIDs []string, projSet, sessSet map[string]bool) {
+	projSet = map[string]bool{}
+	for _, p := range allProjects {
+		if p.ArchivedAt != nil {
+			projSet[p.ID] = true
+			projIDs = append(projIDs, p.ID)
+		}
+	}
+	sort.Strings(projIDs)
+	sessSet = map[string]bool{}
+	for _, row := range allSessions {
+		if row.ArchivedAt != nil && !projSet[row.ProjectID] {
+			sessSet[row.ID] = true
+			sessIDs = append(sessIDs, row.ID)
+		}
+	}
+	sort.Strings(sessIDs)
+	return projIDs, sessIDs, projSet, sessSet
+}
+
+func subFlowTotals(into *shareFlowTotals, sub store.EventBucket) {
+	into.Started = max(0, into.Started-sub.Started)
+	into.Waited = max(0, into.Waited-sub.Waited)
+	into.Finished = max(0, into.Finished-sub.Finished)
+	into.WaitSeconds = max(0, into.WaitSeconds-sub.WaitSeconds)
+	into.WaitEnded = max(0, into.WaitEnded-sub.WaitEnded)
+}
+
 // shareFlowFor buckets the session-event log for one link.
 func (s *Server) shareFlowFor(ctx context.Context, scope scopeOf, needs pages.Needs,
+	allProjects []store.Project, allSessions []store.Session,
 	now time.Time, dayStart int64) shareFlow {
 	es := store.EventScope{ProjectID: scope.projectID, SessionID: scope.sessionID}
 	// A scope that names a row which is gone must show nothing rather than
@@ -97,12 +129,16 @@ func (s *Server) shareFlowFor(ctx context.Context, scope scopeOf, needs pages.Ne
 
 	days := daysOr(needs.FlowDays, shareFlowDays)
 	byHour := needs.FlowHours
+	archProjs, archSess, _, _ := archivedEventIDs(allProjects, allSessions)
 
 	// Keyed by scope and window, before the per-link renaming: the ids here
 	// are the panel's own, and a cache on the far side of the renaming would
 	// be keyed by a credential.
 	key := es.ProjectID + "|" + es.SessionID + "|" +
 		strconv.Itoa(days) + "|" + strconv.FormatBool(byHour)
+	if scope.kind == store.ShareWhole && (len(archProjs) > 0 || len(archSess) > 0) {
+		key += "|" + strings.Join(archProjs, ",") + "|" + strings.Join(archSess, ",")
+	}
 	s.flowMu.Lock()
 	hit, ok := s.flowCache[key]
 	s.flowMu.Unlock()
@@ -127,6 +163,24 @@ func (s *Server) shareFlowFor(ctx context.Context, scope scopeOf, needs pages.Ne
 		s.Log.Debug("share flow window", "err", err)
 	}
 
+	var subScopes []store.EventScope
+	if scope.kind == store.ShareWhole {
+		for _, pid := range archProjs {
+			subScopes = append(subScopes, store.EventScope{ProjectID: pid})
+		}
+		for _, sid := range archSess {
+			subScopes = append(subScopes, store.EventScope{SessionID: sid})
+		}
+		for _, sub := range subScopes {
+			if subToday, err := s.DB.CountSessionEvents(ctx, dayStart, sub); err == nil {
+				subFlowTotals(&out.Today, subToday)
+			}
+			if subWin, err := s.DB.CountSessionEvents(ctx, windowStart, sub); err == nil {
+				subFlowTotals(&out.Window, subWin)
+			}
+		}
+	}
+
 	since, bucket := windowStart, 24*3600
 	if byHour {
 		since, bucket = dayStart, shareFlowBucketSeconds
@@ -142,6 +196,17 @@ func (s *Server) shareFlowFor(ctx context.Context, scope scopeOf, needs pages.Ne
 		s.putFlow(key, out)
 		return out
 	}
+	for _, sub := range subScopes {
+		if subRows, serr := s.DB.SessionEventSeries(ctx, since, until, bucket, sub); serr == nil {
+			for i := 0; i < len(rows) && i < len(subRows); i++ {
+				rows[i].Started = max(0, rows[i].Started-subRows[i].Started)
+				rows[i].Waited = max(0, rows[i].Waited-subRows[i].Waited)
+				rows[i].Finished = max(0, rows[i].Finished-subRows[i].Finished)
+				rows[i].WaitSeconds = max(0, rows[i].WaitSeconds-subRows[i].WaitSeconds)
+				rows[i].WaitEnded = max(0, rows[i].WaitEnded-subRows[i].WaitEnded)
+			}
+		}
+	}
 	for _, r := range rows {
 		out.Buckets = append(out.Buckets, bucketOfFlow(r.At, flowTotals(r)))
 	}
@@ -154,6 +219,8 @@ func (s *Server) shareFlowFor(ctx context.Context, scope scopeOf, needs pages.Ne
 // caching only successes would make a database blip the one thing that runs
 // the queries at full rate.
 func (s *Server) putFlow(key string, flow shareFlow) {
+	s.flowMu.Lock()
+	defer s.flowMu.Unlock()
 	if s.flowCache == nil || len(s.flowCache) >= shareFlowCacheMax {
 		s.flowCache = map[string]cachedFlow{}
 	}
@@ -172,7 +239,8 @@ func flowTotals(b store.EventBucket) shareFlowTotals {
 // The window is the same day the counts are on rather than "the last N events",
 // so a feed on a quiet morning is short instead of showing yesterday evening as
 // though it had just happened.
-func (s *Server) shareFeedFor(ctx context.Context, sessions []store.Session, secret []byte,
+func (s *Server) shareFeedFor(ctx context.Context, sessions []store.Session,
+	allProjects []store.Project, allSessions []store.Session, secret []byte,
 	named bool, scope scopeOf, dayStart int64) shareFeed {
 	out := shareFeed{Entries: []shareFeedEntry{}}
 	es := store.EventScope{ProjectID: scope.projectID, SessionID: scope.sessionID}
@@ -187,10 +255,26 @@ func (s *Server) shareFeedFor(ctx context.Context, sessions []store.Session, sec
 		(scope.missing || (es.ProjectID == "" && es.SessionID == "")) {
 		return out
 	}
+	archProjs, archSess, archProjSet, archSessSet := archivedEventIDs(allProjects, allSessions)
 	rows, err := s.DB.RecentSessionEvents(ctx, dayStart, store.MaxEventFeed, es)
 	if err != nil {
 		s.Log.Debug("share feed", "err", err)
 		return out
+	}
+	if scope.kind == store.ShareWhole && (len(archProjSet) > 0 || len(archSessSet) > 0) {
+		filtered := make([]store.SessionEvent, 0, len(rows))
+		for _, ev := range rows {
+			if archProjSet[ev.ProjectID] || archSessSet[ev.SessionID] {
+				continue
+			}
+			filtered = append(filtered, ev)
+		}
+		if len(rows) == store.MaxEventFeed && len(filtered) < store.MaxEventFeed {
+			if more, qerr := s.recentUnarchivedEvents(ctx, dayStart, store.MaxEventFeed, archProjs, archSess); qerr == nil {
+				filtered = more
+			}
+		}
+		rows = filtered
 	}
 	title := map[string]string{}
 	if named {
@@ -253,7 +337,7 @@ func (s *Server) shareRepoWork(ctx context.Context, projects []store.Project, se
 
 	oldest := int64(-1)
 	for _, p := range projects {
-		if !scope.coversProject(p.ID) || p.Path == "" {
+		if p.Ephemeral || !scope.coversProject(p.ID) || p.Path == "" {
 			continue
 		}
 		if out.Projects >= maxRepoProjects {
@@ -390,4 +474,39 @@ func daysOr(days, fallback int) int {
 		days = fallback
 	}
 	return min(days, pages.MaxDays)
+}
+
+func (s *Server) recentUnarchivedEvents(ctx context.Context, since int64, limit int, archProjs, archSess []string) ([]store.SessionEvent, error) {
+	query := `SELECT at, session_id, project_id, from_state, to_state, for_seconds FROM session_events WHERE at >= ?`
+	args := []any{since}
+	if len(archProjs) > 0 {
+		query += ` AND project_id NOT IN (?` + strings.Repeat(",?", len(archProjs)-1) + `)`
+		for _, p := range archProjs {
+			args = append(args, p)
+		}
+	}
+	if len(archSess) > 0 {
+		query += ` AND session_id NOT IN (?` + strings.Repeat(",?", len(archSess)-1) + `)`
+		for _, sid := range archSess {
+			args = append(args, sid)
+		}
+	}
+	query += ` ORDER BY at DESC, rowid DESC LIMIT ?`
+	args = append(args, limit)
+	qrows, err := s.DB.SQL().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer qrows.Close()
+	var out []store.SessionEvent
+	for qrows.Next() {
+		var ev store.SessionEvent
+		var from, to string
+		if err := qrows.Scan(&ev.At, &ev.SessionID, &ev.ProjectID, &from, &to, &ev.ForSeconds); err != nil {
+			return nil, err
+		}
+		ev.From, ev.To = session.State(from), session.State(to)
+		out = append(out, ev)
+	}
+	return out, qrows.Err()
 }

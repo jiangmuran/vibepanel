@@ -34,6 +34,21 @@ prev=""
 for a in "$@"; do
   if [ "$prev" = "-o" ]; then cp "$FAKE_OUT/last" "$a"; fi
   if [ "$prev" = "--output-schema" ]; then cp "$a" "$FAKE_OUT/schema.$n"; fi
+  if [ "$prev" = "--mcp-config" ]; then
+    cp -p "$a" "$FAKE_OUT/mcp.$n"
+    tf=$(sed -n 's/.*"VIBEPANEL_TOOLS_TOKEN_FILE":"\([^"]*\)".*/\1/p' "$a")
+    if [ -n "$tf" ] && [ -f "$tf" ]; then cp -p "$tf" "$FAKE_OUT/token.$n"; fi
+  fi
+  case "$a" in
+    mcp_servers.vibepanel.env.VIBEPANEL_TOOLS_TOKEN_FILE=*)
+      tf=${a#mcp_servers.vibepanel.env.VIBEPANEL_TOOLS_TOKEN_FILE=\"}
+      tf=${tf%\"}
+      if [ -n "$tf" ] && [ -f "$tf" ]; then
+        cp -p "$tf" "$FAKE_OUT/token.$n"
+        printf '%s' "$tf" > "$FAKE_OUT/tokenpath.$n"
+      fi
+      ;;
+  esac
   prev="$a"
 done
 if [ -f "$FAKE_OUT/sleep" ]; then sleep "$(cat "$FAKE_OUT/sleep")"; fi
@@ -359,15 +374,22 @@ func TestClaudeAskArgvResumeAndScoping(t *testing.T) {
 			Env     map[string]string `json:"env"`
 		} `json:"mcpServers"`
 	}
-	// A path to a 0600 file, not inline JSON: argv is world-readable through
-	// /proc and the token would be in it.
+	// A path to a per-call 0600 temp file outside WorkDir, cleaned up as soon
+	// as Ask returns: never inline JSON on argv, and never left inside WorkDir.
 	if strings.HasPrefix(mcp, "{") {
 		t.Fatalf("--mcp-config is inline JSON on argv: %s", mcp)
 	}
-	if st, err := os.Stat(mcp); err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("mcp config file: %v %v", st, err)
+	if strings.HasPrefix(mcp, cfg.WorkDir) {
+		t.Fatalf("--mcp-config %q sits inside WorkDir %q", mcp, cfg.WorkDir)
 	}
-	raw, err := os.ReadFile(mcp)
+	if _, err := os.Stat(mcp); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("mcp config %q was not removed after Ask returned: %v", mcp, err)
+	}
+	capturedMCP := filepath.Join(f.dir, "mcp.1")
+	if st, err := os.Stat(capturedMCP); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("mcp config file during run: %v %v", st, err)
+	}
+	raw, err := os.ReadFile(capturedMCP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,11 +410,23 @@ func TestClaudeAskArgvResumeAndScoping(t *testing.T) {
 		t.Error("the tools token is in the MCP config")
 	}
 	tokenPath := srv.Env["VIBEPANEL_TOOLS_TOKEN_FILE"]
-	if st, err := os.Stat(tokenPath); err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("token file: %v %v", st, err)
+	if strings.HasPrefix(tokenPath, cfg.WorkDir) {
+		t.Fatalf("token file %q sits inside WorkDir %q", tokenPath, cfg.WorkDir)
 	}
-	if b, _ := os.ReadFile(tokenPath); string(b) != cfg.ToolsToken {
+	if _, err := os.Stat(tokenPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("token file %q was not removed after Ask returned: %v", tokenPath, err)
+	}
+	capturedToken := filepath.Join(f.dir, "token.1")
+	if st, err := os.Stat(capturedToken); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("token file during run: %v %v", st, err)
+	}
+	if b, _ := os.ReadFile(capturedToken); string(b) != cfg.ToolsToken {
 		t.Errorf("token file holds %q", b)
+	}
+	for _, forbidden := range []string{"mcp.json", "tools.token"} {
+		if _, err := os.Stat(filepath.Join(cfg.WorkDir, forbidden)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s was written inside WorkDir", forbidden)
+		}
 	}
 	if hasFlag(argv, "--resume") {
 		t.Error("first call for a chat carries --resume")
@@ -710,6 +744,11 @@ func TestCodexTranslateArgvAndOutputFile(t *testing.T) {
 	if strings.Contains(strings.Join(argv, " "), "dangerously") {
 		t.Error("argv mentions dangerously")
 	}
+	// "--" precedes the prompt so a prompt starting with "-" is never parsed
+	// as a CLI flag by codex exec.
+	if len(argv) < 2 || argv[len(argv)-2] != "--" {
+		t.Errorf("expected '--' before prompt in argv: %v", argv)
+	}
 	// The prompt file, prepended: Codex has no system prompt flag.
 	last := argv[len(argv)-1]
 	if !strings.HasPrefix(last, "# Translate") || !strings.Contains(last, "<<<\ntell the api one to add tests\n>>>") {
@@ -739,15 +778,38 @@ func TestCodexAskArgvAndResume(t *testing.T) {
 	}
 	argv := f.argv(1)
 	joined := strings.Join(argv, "\n")
+	tokenPath := f.read("tokenpath.1")
+	if tokenPath == "" {
+		t.Fatal("VIBEPANEL_TOOLS_TOKEN_FILE was not captured by fake codex")
+	}
+	if strings.HasPrefix(tokenPath, cfg.WorkDir) {
+		t.Fatalf("codex token file %q sits inside WorkDir %q", tokenPath, cfg.WorkDir)
+	}
+	if _, err := os.Stat(tokenPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("codex token file %q was not removed after Ask returned: %v", tokenPath, err)
+	}
+	capturedToken := filepath.Join(f.dir, "token.1")
+	if st, err := os.Stat(capturedToken); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("codex token file during run: %v %v", st, err)
+	}
+	if got := f.read("token.1"); got != cfg.ToolsToken {
+		t.Errorf("codex token file held %q, want %q", got, cfg.ToolsToken)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.WorkDir, "tools.token")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("tools.token was created inside WorkDir")
+	}
 	for _, want := range []string{
 		`mcp_servers.vibepanel.command="/opt/vibepanel/bin/vibepanel"`,
 		`mcp_servers.vibepanel.args=["mcp"]`,
 		`mcp_servers.vibepanel.env.VIBEPANEL_URL="https://127.0.0.1:18443"`,
-		`mcp_servers.vibepanel.env.VIBEPANEL_TOOLS_TOKEN_FILE="` + filepath.Join(cfg.WorkDir, "tools.token") + `"`,
+		`mcp_servers.vibepanel.env.VIBEPANEL_TOOLS_TOKEN_FILE=` + mustJSON(tokenPath),
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("argv lacks %q:\n%s", want, joined)
 		}
+	}
+	if len(argv) < 2 || argv[len(argv)-2] != "--" {
+		t.Errorf("expected '--' before prompt in codexAsk argv: %v", argv)
 	}
 	if strings.Contains(joined, "tok\"quoted") {
 		t.Fatal("the tools token is on argv")
@@ -882,5 +944,36 @@ func TestAFailedHarnessSaysWhyOnItsStdout(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "weekly limit") {
 		t.Fatalf("the stdout reason was shown beside stderr's: %v", err)
+	}
+}
+
+func TestCodexPromptStartingWithDashFollowsEndOfOptions(t *testing.T) {
+	f := newFake(t, "codex", "codex exec\n")
+	f.set("last", `{"verb":"none","handle":0,"text":"","say":""}`)
+	f.set("reply", `{"type":"turn.completed"}`+"\n")
+	r, cfg := newCodexRunner(t, f)
+	// Edit translate.md and ask.md to start with "-o /tmp/hijack" so the
+	// combined prompt argument begins with a leading dash.
+	if err := os.WriteFile(filepath.Join(cfg.WorkDir, "translate.md"), []byte("-o /tmp/hijack"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg.WorkDir, "ask.md"), []byte("--dangerously-bypass"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.Translate(context.Background(), sampleRequest()); err != nil {
+		t.Fatal(err)
+	}
+	argv1 := f.argv(1)
+	if argv1[len(argv1)-2] != "--" || !strings.HasPrefix(argv1[len(argv1)-1], "-o /tmp/hijack") {
+		t.Fatalf("Translate argv tail = %v, want ['--', '-o /tmp/hijack...']", argv1[len(argv1)-2:])
+	}
+
+	f.set("last", "safe answer")
+	if _, err := r.Ask(context.Background(), sampleRequest()); err != nil {
+		t.Fatal(err)
+	}
+	argv2 := f.argv(2)
+	if argv2[len(argv2)-2] != "--" || !strings.HasPrefix(argv2[len(argv2)-1], "--dangerously-bypass") {
+		t.Fatalf("Ask argv tail = %v, want ['--', '--dangerously-bypass...']", argv2[len(argv2)-2:])
 	}
 }

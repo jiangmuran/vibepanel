@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -67,5 +68,23 @@ func TestAFullChallengeStoreRecovers(t *testing.T) {
 	c.mu.Unlock()
 	if n != 1 {
 		t.Errorf("after the sweep the store holds %d entries, want just the new one", n)
+	}
+}
+
+func TestChallengeStoreBucketsIPv6By64Prefix(t *testing.T) {
+	c := newChallengeStore()
+	for i := 1; i <= maxChallengesPerAddress; i++ {
+		addr := fmt.Sprintf("2001:db8:abcd:1234::%x", i)
+		if _, err := c.putFrom(webauthn.SessionData{}, "", addr); err != nil {
+			t.Fatalf("putFrom %d (%s) failed: %v", i, addr, err)
+		}
+	}
+	// The 17th distinct /128 inside the same /64 shares the bucket and is refused.
+	if _, err := c.putFrom(webauthn.SessionData{}, "", "2001:db8:abcd:1234::ffff"); !errors.Is(err, errTooManyFromAddress) {
+		t.Fatalf("17th distinct /128 in one /64 got err = %v, want errTooManyFromAddress", err)
+	}
+	// A different /64 is unaffected.
+	if _, err := c.putFrom(webauthn.SessionData{}, "", "2001:db8:abcd:1235::1"); err != nil {
+		t.Fatalf("another /64 was refused: %v", err)
 	}
 }

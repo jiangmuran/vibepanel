@@ -232,7 +232,12 @@ whose path is the directory or makes `page-<slug>`. The page is its versions in
 the database, so a deleted directory, a deleted project or a new machine is one
 press rather than a command. The settings page then opens the Preview beside the
 project and starts an agent when the page is new, was restored, or has nothing
-running. Audited as `page.restored` when something was written.
+running. Audited as `page.restored` when something was written. Because the
+default pages root (`<data dir>/pages/`) sits inside `--data-dir`, agents and
+shells edit those drafts directly on disk while the file viewer's browser editor
+refuses writes into `DataDir` (`403`, `docs/file-preview.md` §Editing); setting
+`pages.root` (`Sharing` / `Settings → Storage`) to a directory outside `DataDir`
+places new drafts where both agents and the viewer's editor can save.
 
 **Fixtures** are synthetic and built from the snapshot structs in
 `sharefixtures.go`: `busy` (40 sessions, 12 projects), `empty` (nothing, and

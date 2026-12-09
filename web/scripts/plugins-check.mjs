@@ -263,7 +263,7 @@ try {
   if (!(await link.isVisible())) note('fail', 'rail', 'no Plugins link in the settings rail')
   await link.click()
   await page.waitForURL(`${BASE}/plugins`)
-  if (!(await page.getByTestId('plugins-empty').isVisible())) note('fail', 'page', 'the empty state is not shown')
+  if (!(await until(() => page.getByTestId('plugins-empty').isVisible()))) note('fail', 'page', 'the empty state is not shown')
   else pass('rail', 'the settings rail reaches /plugins, empty')
 
   // ── 2. A plugin arrives from a directory, with its screen ─────────────
@@ -580,7 +580,9 @@ try {
   if (sw.body?.enabled !== false) note('fail', 'module', `the switch defaults to ${JSON.stringify(sw.body)}`)
   await page.goto(`${BASE}/plugins`)
   await until(() => page.getByTestId('plugins-unsandboxed-switch').isVisible(), 5000)
-  await page.getByTestId('plugins-unsandboxed-switch').check()
+  await page.getByTestId('plugins-unsandboxed-switch').click()
+  const confirmUnsandboxed = page.getByTestId('confirm-yes')
+  if (await confirmUnsandboxed.waitFor({ state: 'visible', timeout: 1500 }).then(() => true, () => false)) await confirmUnsandboxed.click()
   await until(async () => (await api('GET', '/api/settings/plugin-unsandboxed')).body?.enabled === true, 5000)
   await page.goto(`${BASE}/`)
   if (!(await until(() => page.getByTestId('mod-header').isVisible(), 10000))) note('fail', 'module', 'the module did not draw into the header slot')

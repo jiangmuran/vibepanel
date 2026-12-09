@@ -336,7 +336,7 @@ function AgentsShown({
         {HOOK_AGENTS.map((a) => {
           const on = shown.includes(a.id)
           return (
-            <label key={a.id} className="flex items-center gap-1.5 text-vp-base text-ink">
+            <label key={a.id} className="vp-choice flex items-center gap-1.5 text-vp-base text-ink">
               <input
                 type="checkbox"
                 checked={on}

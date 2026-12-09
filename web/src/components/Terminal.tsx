@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, Maximize2, RotateCw } from 'lucide-react'
 import { panelShortcut } from './shortcuts'
 import { shortcutOptions } from './keyprefs'
-import { alternateScrollKeys, attachTouchSelection, cellAt, wheelReport } from './mobile/touchSelect'
+import { alternateScrollKeys, attachTouchSelection, cellAt, mouseEncoding, wheelReport } from './mobile/touchSelect'
 import { wheelReports } from './wheel'
 import { sgrMouseReport, wantsReport } from './mouseReport'
 import { iosInputText, isIOSWebKit, shouldBypassXtermKeydown } from './iosInput'
@@ -16,7 +16,7 @@ import { attachLocalEcho } from './localEchoLayer'
 import { rendererPreference } from './renderer'
 import { TerminalReplay } from './terminalReplay'
 import { LoadTimer, formatLoadBytes, loadPercents } from './terminalLoad'
-import { classifyOscUri, linkActionAtCell, provideTerminalFileLinks } from './terminalLinks'
+import { classifyOscUri, linkActionAtCell, linkClickAllowed, provideTerminalFileLinks } from './terminalLinks'
 import { Terminal as Xterm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -232,7 +232,7 @@ export function TerminalView({
       linkHandler: {
         allowNonHttpProtocols: true,
         activate: (ev, uri) => {
-          if (ev.button !== 0 || term.hasSelection() || lastLinkSeq === gestureSeq) return
+          if (ev.button !== 0 || term.hasSelection() || !linkClickAllowed(term, ev) || lastLinkSeq === gestureSeq) return
           const hit = classifyOscUri(uri)
           if (!hit) return
           lastLinkSeq = gestureSeq
@@ -273,7 +273,13 @@ export function TerminalView({
 
     const fit = new FitAddon()
     term.loadAddon(fit)
-    term.loadAddon(new WebLinksAddon())
+    term.loadAddon(
+      new WebLinksAddon((ev, uri) => {
+        if (ev.button !== 0 || term.hasSelection() || !linkClickAllowed(term, ev) || lastLinkSeq === gestureSeq) return
+        lastLinkSeq = gestureSeq
+        openExternal(uri)
+      }),
+    )
     const fileLinksSub = term.registerLinkProvider({
       provideLinks: (bufferLineNumber, callback) => {
         callback(
@@ -490,8 +496,7 @@ export function TerminalView({
     // names so that is noticed.
     const sgrMouse = () => {
       if (term.modes.mouseTrackingMode === 'none') return false
-      const core = (term as unknown as { _core?: { coreMouseService?: { activeEncoding?: string } } })._core
-      return core?.coreMouseService?.activeEncoding === 'SGR'
+      return mouseEncoding(term) === 'SGR'
     }
     // The CSS scale a passive viewer is rendered at, parsed from the transform
     // the scaling effect sets (`scale(x)`), or 1 when it owns the grid.
@@ -700,7 +705,7 @@ export function TerminalView({
       socket.write(sessionId, bytes)
     })
 
-    socket.subscribe(sessionId, term.cols, term.rows, {
+    const unsubscribe = socket.subscribe(sessionId, term.cols, term.rows, {
       // The subscription restarted, so the snapshot that follows is the whole
       // buffer again rather than a continuation. Appending it leaves the
       // session's history in the browser two copies deep — after every
@@ -942,7 +947,10 @@ export function TerminalView({
       ? attachTouchSelection(
           host,
           term,
-          (data) => socket.write(sessionId, encoder.encode(data)),
+          (data) => {
+            if (replayQueue.replaying) return
+            socket.write(sessionId, encoder.encode(data))
+          },
           () => fullscreenRef.current,
         )
       : undefined
@@ -954,7 +962,7 @@ export function TerminalView({
       setCovering(false)
       setLoadError('')
       setLoadPhase('connecting')
-      liveTerminals.delete(sessionId)
+      if (liveTerminals.get(sessionId) === term) liveTerminals.delete(sessionId)
       host.removeEventListener('keydown', bypassIOSKeydown, true)
       host.removeEventListener('input', forwardIOSInput, true)
       host.removeEventListener('keyup', finishIOSInput, true)
@@ -977,7 +985,7 @@ export function TerminalView({
       dataSub.dispose()
       binarySub.dispose()
       replayQueue.dispose()
-      socket.unsubscribe(sessionId)
+      unsubscribe()
       term.dispose()
       termRef.current = null
       fitRef.current = null

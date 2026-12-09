@@ -99,6 +99,16 @@ describe('disambiguatedLabels', () => {
     expect(sessionLabel(s)).toBe('claude')
     expect(disambiguatedLabels([s]).get('a')).toBe('claude')
   })
+
+  it('sanitises a parent directory name in cwd carrying a bidi override', () => {
+    const list = [
+      session({ id: 'a', title: 'web', cwd: '/home/u/proj/ser\u202Evices/web' }),
+      session({ id: 'b', title: 'web', cwd: '/home/u/proj/admin/web' }),
+    ]
+    const labels = disambiguatedLabels(list)
+    expect(labels.get('a')).not.toContain('\u202E')
+    expect(labels.get('a')).toBe('ser\uFFFDvices/web')
+  })
 })
 
 describe('exitReason', () => {

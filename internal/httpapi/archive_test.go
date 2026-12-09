@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jiangmuran/vibepanel/internal/session"
 	"github.com/jiangmuran/vibepanel/internal/store"
 )
 
@@ -338,5 +341,149 @@ func TestWebhooksSkipAnArchivedProjectUnlessASessionIsWaiting(t *testing.T) {
 	defer mu.Unlock()
 	if len(got) != 1 || got[0] != "waiting" {
 		t.Errorf("webhook calls for an archived project = %v, want only [waiting]", got)
+	}
+}
+
+func TestShareLinksExcludeArchivedAndEphemeralData(t *testing.T) {
+	ts, srv := newTestServer(t)
+	srv.Cfg.EphemeralDir = t.TempDir()
+	ctx := context.Background()
+
+	parentDir := t.TempDir()
+	childDir := filepath.Join(parentDir, "child")
+	if err := os.MkdirAll(childDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	parent := postJSON[store.Project](t, ts, "/api/projects", `{"path":"`+parentDir+`","name":"parent"}`)
+	child := postJSON[store.Project](t, ts, "/api/projects", `{"path":"`+childDir+`","name":"archived-child"}`)
+	sParent := postJSON[store.Session](t, ts, "/api/sessions", `{"projectId":"`+parent.ID+`","title":"parent-sess","command":["sleep","60"]}`)
+	sChild := postJSON[store.Session](t, ts, "/api/sessions", `{"projectId":"`+child.ID+`","title":"child-sess","command":["sleep","60"]}`)
+
+	// 0-session ephemeral project with a todo and a git repo inside it.
+	eph := newWorkspace(t, ts)
+	if _, err := srv.DB.CreateTodo(ctx, "todo-eph", eph.ID, "temp todo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.DB.CreateTodo(ctx, "todo-parent", parent.ID, "parent todo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.DB.CreateTodo(ctx, "todo-child", child.ID, "child todo"); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().Unix()
+	for _, ev := range []store.SessionEvent{
+		{At: now, SessionID: sParent.ID, ProjectID: parent.ID, From: session.StateWorking, To: session.StateDone},
+		{At: now, SessionID: sChild.ID, ProjectID: child.ID, From: session.StateWorking, To: session.StateDone},
+		{At: now, SessionID: sChild.ID, ProjectID: child.ID, From: session.StateWorking, To: session.StateWaiting},
+	} {
+		if err := srv.DB.RecordSessionEvent(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	today := srv.today(ctx)
+	if err := srv.DB.ReplaceUsageFile(ctx, store.UsageFile{
+		Path: "/fake/u.jsonl", Tool: "claude", Size: 1, ModifiedAt: now, Reader: 1,
+		Rows: []store.UsageRow{
+			{Day: today, Tool: "claude", Session: "u1", CWD: parentDir, Model: "claude-opus-4", Input: 100, Requests: 1},
+			{Day: today, Tool: "claude", Session: "u2", CWD: childDir, Model: "claude-opus-4", Input: 500, Requests: 2},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	allSections := `{"sdk":1,"name":"All","sections":["sessions","todos","spend","flow","feed","repo"],"spend":{"split":["project"]}}`
+	whole := shareOn(t, ts, allSections, `{"name":"whole","detail":"names"}`)
+	byChild := shareOn(t, ts, allSections, `{"name":"c","detail":"names","scope":"project","scopeId":"`+child.ID+`"}`)
+	byChildSess := shareOn(t, ts, allSections, `{"name":"cs","detail":"names","scope":"session","scopeId":"`+sChild.ID+`"}`)
+
+	// Archive the child project.
+	postJSON[store.Project](t, ts, "/api/projects/"+child.ID+"/archive", `{}`)
+	srv.snapshots.entries = nil
+	srv.flowCache = nil
+	srv.spendCache = nil
+
+	// 1. Scoped links to the archived project/session preserve ScopeName and stop broadcasting live data.
+	for _, tc := range []struct {
+		token, wantName string
+	}{
+		{byChild.Token, "archived-child"},
+		{byChildSess.Token, "child-sess"},
+	} {
+		_, body := shareGET(t, ts, tc.token)
+		got := decodeSnapshot(t, body)
+		if got.ScopeName != tc.wantName {
+			t.Errorf("scoped link ScopeName = %q, want %q", got.ScopeName, tc.wantName)
+		}
+		if got.Flow != nil && (got.Flow.Today.Finished != 0 || got.Flow.Today.Waited != 0) {
+			t.Errorf("scoped link to archived project leaked flow: %+v", got.Flow.Today)
+		}
+		if got.Feed != nil && len(got.Feed.Entries) != 0 {
+			t.Errorf("scoped link to archived project leaked feed: %+v", got.Feed.Entries)
+		}
+		if got.Todos != nil && len(got.Todos.Projects) != 0 {
+			t.Errorf("scoped link to archived project leaked todos: %+v", got.Todos)
+		}
+	}
+
+	// 2. Whole-panel link excludes 0-session ephemeral todos, ephemeral repo, and archived project flow/feed.
+	_, wbody := shareGET(t, ts, whole.Token)
+	wgot := decodeSnapshot(t, wbody)
+	if wgot.Todos == nil || len(wgot.Todos.Projects) != 1 || wgot.Todos.Projects[0].Name != "parent" {
+		t.Errorf("whole-panel todos = %+v, want only parent (excluding archived child and 0-session ephemeral)", wgot.Todos)
+	}
+	if wgot.Repo == nil || wgot.Repo.Projects != 1 {
+		t.Errorf("whole-panel repo counted %+v projects, want 1 (excluding ephemeral and archived)", wgot.Repo)
+	}
+	if wgot.Flow == nil || wgot.Flow.Today.Finished != 1 || wgot.Flow.Today.Waited != 0 {
+		t.Errorf("whole-panel flow = %+v, want only parent's 1 finished and 0 waited", wgot.Flow)
+	}
+	if wgot.Feed == nil || len(wgot.Feed.Entries) != 1 || wgot.Feed.Entries[0].Name != "parent-sess" {
+		t.Errorf("whole-panel feed = %+v, want only parent-sess", wgot.Feed)
+	}
+
+	// 3. Whole-panel spendNow excludes archived child directory without misattributing it to parent!
+	allProjs, err := srv.DB.ListAllProjects(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Tokens.Ensure(true)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if st, _ := srv.Tokens.Status(); !st.At.IsZero() {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	srv.spendCache = nil
+	snap := srv.spendNow(ctx, allProjs, "")
+	var daySum int64
+	for _, d := range snap.days {
+		daySum += d.Total()
+	}
+	if daySum != 100 {
+		t.Errorf("whole-panel spend total = %d, want 100 (archived child's 500 must be excluded)", daySum)
+	}
+	if len(snap.projects) != 1 || snap.projects[0].name != "parent" || snap.projects[0].total != 100 {
+		t.Errorf("whole-panel spend projects = %+v, want only parent with total=100", snap.projects)
+	}
+}
+
+func TestEphemeralWorkspaceCannotBeArchived(t *testing.T) {
+	ts, srv := newTestServer(t)
+	srv.Cfg.EphemeralDir = t.TempDir()
+	ws := newWorkspace(t, ts)
+
+	code, body := doJSON(t, ts, http.MethodPost, "/api/projects/"+ws.ID+"/archive", `{}`)
+	if code != http.StatusConflict || !strings.Contains(string(body), "temporary workspace") {
+		t.Fatalf("archiving an ephemeral workspace = %d %s, want 409", code, body)
+	}
+	got, err := srv.DB.GetProject(context.Background(), ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ArchivedAt != nil {
+		t.Fatalf("ephemeral workspace was archived: %+v", got)
 	}
 }

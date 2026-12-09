@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/md5"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -485,12 +487,30 @@ func TestLoginExpiredBlockedAndUnknown(t *testing.T) {
 	}
 }
 
+func newTLSFake(t *testing.T) *fake {
+	f := &fake{t: t, handlers: map[string]func(*http.Request, map[string]any) (int, any){}, files: map[string][]byte{}, uploads: map[string][]byte{}}
+	f.srv = httptest.NewTLSServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
 func TestLoginFallsBackToGETAndFollowsARedirect(t *testing.T) {
-	f := newFake(t)
+	f := newTLSFake(t)
 	f.mu.Lock()
 	f.qrMethod = "GET"
 	f.mu.Unlock()
-	a := newAdapter(t, f, "")
+	other := newTLSFake(t)
+	pool := x509.NewCertPool()
+	pool.AddCert(f.srv.Certificate())
+	pool.AddCert(other.srv.Certificate())
+	httpClient := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}
+	cfg := fmt.Sprintf(`{"bot_token":"tok-1","base_url":%q,"bot_id":"b1@im.bot","user_id":"me@im.wechat","apiBase":%q,"cdnBase":%q}`,
+		f.srv.URL, f.srv.URL, f.srv.URL+"/cdn")
+	ad, err := New(json.RawMessage(cfg), chat.Env{HTTP: httpClient, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := ad.(*Adapter)
 	ctx := context.Background()
 	l, err := a.StartLogin(ctx)
 	if err != nil || l.ID != "qr-1" {
@@ -499,7 +519,6 @@ func TestLoginFallsBackToGETAndFollowsARedirect(t *testing.T) {
 	if c := f.calls("get_bot_qrcode"); len(c) != 2 || c[0].Method != "POST" || c[1].Method != "GET" {
 		t.Fatalf("qr calls %+v", c)
 	}
-	other := newFake(t)
 	f.mu.Lock()
 	f.statuses = []any{map[string]any{"status": "scaned_but_redirect", "redirect_host": other.srv.URL}}
 	f.mu.Unlock()
@@ -520,6 +539,73 @@ func TestLoginFallsBackToGETAndFollowsARedirect(t *testing.T) {
 	f.on("get_qrcode_status", func(*http.Request, map[string]any) (int, any) { return 502, "" })
 	if st, err := a.LoginStatus(ctx, l2.ID); err != nil || st.Status != "waiting" {
 		t.Fatalf("%+v %v", st, err)
+	}
+}
+
+func TestLoginIgnoresUntrustedRedirectHost(t *testing.T) {
+	var trapped atomic.Int32
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		trapped.Add(1)
+		writeJSON(w, 200, map[string]any{"status": "wait"})
+	}))
+	defer evil.Close()
+
+	f := newTLSFake(t)
+	a := newAdapter(t, f, "")
+	// Point qrBase at a hostname distinct from 127.0.0.1? No: f.srv is
+	// https://127.0.0.1:<port>, so plain http://127.0.0.1:<port>, metadata IPs,
+	// and external domains must all be rejected by trustedBase.
+	ctx := context.Background()
+	l, err := a.StartLogin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, bad := range []string{
+		evil.URL,                             // plain http on loopback
+		"http://region.weixin.qq.com",        // plain http on weixin domain
+		"169.254.169.254",                    // internal/metadata IP
+		"https://169.254.169.254",            // https metadata IP
+		"https://weixin.qq.com.evil.example", // suffix trick
+		"evil.example",                       // untrusted domain without scheme
+	} {
+		f.mu.Lock()
+		f.statuses = []any{map[string]any{"status": "scaned_but_redirect", "redirect_host": bad}}
+		f.mu.Unlock()
+		st, err := a.LoginStatus(ctx, l.ID)
+		if err != nil || st.Status != "scanned" {
+			t.Fatalf("bad=%q: %+v %v", bad, st, err)
+		}
+		a.loginMu.Lock()
+		gotHost := a.logins[l.ID].host
+		a.loginMu.Unlock()
+		if gotHost != f.srv.URL {
+			t.Fatalf("untrusted redirect_host %q overwrote login host with %q", bad, gotHost)
+		}
+	}
+	// Next poll still hits the original QR server, never evil.
+	f.mu.Lock()
+	f.statuses = []any{map[string]any{"status": "wait"}}
+	f.mu.Unlock()
+	if st, err := a.LoginStatus(ctx, l.ID); err != nil || st.Status != "waiting" {
+		t.Fatalf("%+v %v", st, err)
+	}
+	if n := trapped.Load(); n != 0 {
+		t.Fatalf("untrusted redirect host was dialled %d times", n)
+	}
+
+	// A trusted *.weixin.qq.com redirect host (with or without https://) IS accepted.
+	f.mu.Lock()
+	f.statuses = []any{map[string]any{"status": "scaned_but_redirect", "redirect_host": "region.weixin.qq.com"}}
+	f.mu.Unlock()
+	if st, err := a.LoginStatus(ctx, l.ID); err != nil || st.Status != "scanned" {
+		t.Fatalf("%+v %v", st, err)
+	}
+	a.loginMu.Lock()
+	gotHost := a.logins[l.ID].host
+	a.loginMu.Unlock()
+	if gotHost != "https://region.weixin.qq.com" {
+		t.Fatalf("trusted redirect host was not stored: got %q", gotHost)
 	}
 }
 

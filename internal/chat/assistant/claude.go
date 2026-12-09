@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -100,10 +99,13 @@ func (r *Runner) claudeTranslate(ctx context.Context, prompt string) (chat.Inten
 }
 
 func (r *Runner) claudeAsk(ctx context.Context, prompt, resume string) (chat.AssistantAnswer, string, error) {
-	mcp, err := r.mcpConfig()
+	mcp, tokenPath, err := r.mcpConfig()
 	if err != nil {
 		return chat.AssistantAnswer{}, "", err
 	}
+	defer os.Remove(mcp)
+	defer os.Remove(tokenPath)
+
 	args := []string{
 		"-p", prompt,
 		"--max-turns", strconv.Itoa(r.cfg.MaxTurns),
@@ -139,21 +141,18 @@ func (r *Runner) claudeAsk(ctx context.Context, prompt, resume string) (chat.Ass
 	return chat.AssistantAnswer{Text: text, CostUSD: res.TotalCostUSD}, res.SessionID, nil
 }
 
-// mcpConfig is the inline --mcp-config: this binary, as `vibepanel mcp`,
-// told where the panel is and what to say to it. Inline rather than a file
-// so the token is never on disk.
-// mcpConfig writes the MCP server declaration to a 0600 file in WorkDir and
-// returns its path. A file rather than inline JSON on argv: the command
-// line of a process is readable by every local account through /proc, and
-// the token is the capability. The token itself is in a second file the
-// MCP server reads (VIBEPANEL_TOOLS_TOKEN_FILE), so neither argv nor the
-// harness's own config carries it.
-func (r *Runner) mcpConfig() (string, error) {
-	tokenPath, err := r.tokenFile()
+// mcpConfig writes the MCP server declaration and tools token to per-call 0600
+// temporary files outside WorkDir and returns both paths for deferred cleanup.
+// Files rather than inline JSON on argv keep the token out of /proc/<pid>/cmdline;
+// placing them outside WorkDir and removing them on return prevents a
+// codexTranslate read-only shell rooted at WorkDir from reading a token left
+// behind by an earlier Ask, and prevents concurrent Ask calls from truncating
+// a shared path.
+func (r *Runner) mcpConfig() (mcpPath, tokenPath string, err error) {
+	tokenPath, err = r.tokenFile()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	path := filepath.Join(r.cfg.WorkDir, "mcp.json")
 	body := mustJSON(map[string]any{
 		"mcpServers": map[string]any{
 			"vibepanel": map[string]any{
@@ -167,20 +166,41 @@ func (r *Runner) mcpConfig() (string, error) {
 			},
 		},
 	})
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		return "", err
+	mcpPath, err = secretTempFile("vibepanel-mcp-*.json", []byte(body))
+	if err != nil {
+		_ = os.Remove(tokenPath)
+		return "", "", err
 	}
-	return path, nil
+	return mcpPath, tokenPath, nil
 }
 
-// tokenFile writes the tools token to a 0600 file in WorkDir and returns
-// its path. Rewritten on every call: the token is per panel process.
+// tokenFile writes the tools token to a per-call 0600 temp file outside
+// WorkDir and returns its path for deferred removal.
 func (r *Runner) tokenFile() (string, error) {
-	path := filepath.Join(r.cfg.WorkDir, "tools.token")
-	if err := os.WriteFile(path, []byte(r.cfg.ToolsToken), 0o600); err != nil {
+	return secretTempFile("vibepanel-mcp-token-*", []byte(r.cfg.ToolsToken))
+}
+
+func secretTempFile(pattern string, content []byte) (string, error) {
+	f, err := os.CreateTemp("", pattern)
+	if err != nil {
 		return "", err
 	}
-	return path, nil
+	name := f.Name()
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		_ = os.Remove(name)
+		return "", err
+	}
+	if _, err := f.Write(content); err != nil {
+		_ = f.Close()
+		_ = os.Remove(name)
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(name)
+		return "", err
+	}
+	return name, nil
 }
 
 func parseClaudeResult(out []byte) (claudeResult, error) {

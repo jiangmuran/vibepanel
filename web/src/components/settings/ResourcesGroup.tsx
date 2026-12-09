@@ -11,6 +11,7 @@ import { HeldBar, LevelIcon } from '../resources/level'
 import { levelTone } from '../resources/tone'
 import { policyOnly, pollStillCurrent, wholeNumber } from './resourcesPolicy'
 import { safeText } from '../text'
+import { useSettingsDirty } from './dirty'
 import { Section } from './parts'
 import { MachineList } from './resources/MachineList'
 import { ProjectBlock } from './resources/SessionRows'
@@ -105,6 +106,18 @@ export function ResourcesGroup({ sessions, focus }: { sessions: Session[]; focus
 
   return (
     <div ref={root} className="@container" data-testid="resources">
+      {error && (
+        <p
+          role="status"
+          data-testid="resources-stale"
+          className="mb-3 flex items-start gap-1.5 rounded-vp border border-hairline bg-surface-2 px-3 py-2 text-vp-xs text-warn-ink"
+        >
+          <ShieldAlert size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0">
+            {t('res.stale')} · {safeText(error)}
+          </span>
+        </p>
+      )}
       <MemorySection view={view} />
       {view.supported && (
         <>
@@ -226,6 +239,7 @@ function AllocationSection({
   const [draft, setDraft] = useState<ResourcePolicy | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  useSettingsDirty('resources-custom', draft !== null)
   // The mode shown selected is the one being edited, if any, so choosing
   // Custom opens its fields before anything is saved.
   const selected = draft?.mode ?? view.policy.mode

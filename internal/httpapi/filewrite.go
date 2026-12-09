@@ -101,7 +101,19 @@ func (s *Server) serveWriteFile(w http.ResponseWriter, r *http.Request, abs stri
 	// Symlinks are already resolved into abs by the callers, so a link
 	// pointing in is caught here as the file it points at.
 	if s.Cfg.DataDir != "" {
-		if root, derr := filepath.EvalSymlinks(s.Cfg.DataDir); derr == nil && underDir(abs, root) {
+		dataDir := filepath.Clean(s.Cfg.DataDir)
+		if dataAbs, aerr := filepath.Abs(dataDir); aerr == nil {
+			dataDir = dataAbs
+		}
+		if underDir(abs, dataDir) {
+			writeErr(w, http.StatusForbidden, "the panel's own data directory is not writable from here")
+			return
+		}
+		if root, derr := filepath.EvalSymlinks(dataDir); derr == nil && underDir(abs, root) {
+			writeErr(w, http.StatusForbidden, "the panel's own data directory is not writable from here")
+			return
+		}
+		if root := resolveDeepest(dataDir); root != "" && underDir(abs, root) {
 			writeErr(w, http.StatusForbidden, "the panel's own data directory is not writable from here")
 			return
 		}

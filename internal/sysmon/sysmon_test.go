@@ -1,7 +1,10 @@
 package sysmon
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -197,5 +200,75 @@ func TestCPUReadableSaysWhetherThereIsAnythingToSample(t *testing.T) {
 	if got.Cores <= 0 {
 		t.Errorf("cores = %d; runtime.NumCPU works on every platform and is the one "+
 			"number the monitor can always show", got.Cores)
+	}
+}
+
+func TestSparseOfflineCoresAlignCorePackagesByActualKernelCPUID(t *testing.T) {
+	dir := t.TempDir()
+	statPath := filepath.Join(dir, "stat")
+	sysCPU := filepath.Join(dir, "sys-cpu")
+
+	// Simulate an 8-core dual-socket machine where cpu1, cpu3, cpu4, cpu6 are
+	// offline (so their topology files do not exist under /sys/devices/system/cpu)
+	// and only cpu0, cpu2 (socket 0) and cpu5, cpu7 (socket 1) appear in /proc/stat.
+	for id, pkg := range map[int]int{0: 0, 2: 0, 5: 1, 7: 1} {
+		topo := filepath.Join(sysCPU, fmt.Sprintf("cpu%d/topology", id))
+		if err := os.MkdirAll(topo, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(topo, "physical_package_id"), []byte(fmt.Sprintf("%d\n", pkg)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	stat1 := strings.Join([]string{
+		"cpu  400 0 100 1000 0 0 0 0 0 0",
+		"cpu0 100 0 25 250 0 0 0 0 0 0",
+		"cpu2 100 0 25 250 0 0 0 0 0 0",
+		"cpu5 100 0 25 250 0 0 0 0 0 0",
+		"cpu7 100 0 25 250 0 0 0 0 0 0",
+		"intr 0",
+	}, "\n") + "\n"
+	if err := os.WriteFile(statPath, []byte(stat1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, cores, ids, ok := readCPUDetailFrom(statPath)
+	if !ok || len(cores) != 4 || !slices.Equal(ids, []int{0, 2, 5, 7}) {
+		t.Fatalf("readCPUDetailFrom = ok=%v len=%d ids=%v, want [0 2 5 7]", ok, len(cores), ids)
+	}
+	if pkgs := readPackagesFrom(sysCPU, ids); !slices.Equal(pkgs, []int{0, 0, 1, 1}) {
+		t.Fatalf("readPackagesFrom = %v, want [0 0 1 1]", pkgs)
+	}
+
+	s := &Sampler{procStatPath: statPath, sysCPUPath: sysCPU}
+	first := s.Sample()
+	if first.Cores != 4 {
+		t.Fatalf("first.Cores = %d, want 4 online cores from /proc/stat", first.Cores)
+	}
+	// Backdate prevAt past minCPUWindow so we need not sleep 500ms in unit test.
+	s.mu.Lock()
+	s.prevAt = s.prevAt.Add(-time.Second)
+	s.mu.Unlock()
+
+	stat2 := strings.Join([]string{
+		"cpu  600 0 100 1200 0 0 0 0 0 0",
+		"cpu0 200 0 25 250 0 0 0 0 0 0", // 100% busy
+		"cpu2 100 0 25 350 0 0 0 0 0 0", // 0% busy
+		"cpu5 150 0 25 300 0 0 0 0 0 0", // 50% busy
+		"cpu7 150 0 25 300 0 0 0 0 0 0", // 50% busy
+		"intr 0",
+	}, "\n") + "\n"
+	if err := os.WriteFile(statPath, []byte(stat2), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	second := s.Sample()
+	if !slices.Equal(second.CorePackages, []int{0, 0, 1, 1}) {
+		t.Fatalf("second.CorePackages = %v, want [0 0 1 1]", second.CorePackages)
+	}
+	if len(second.CorePercents) != 4 || second.CorePercents[0] != 100 || second.CorePercents[1] != 0 ||
+		second.CorePercents[2] != 50 || second.CorePercents[3] != 50 {
+		t.Fatalf("second.CorePercents = %v, want [100 0 50 50]", second.CorePercents)
 	}
 }

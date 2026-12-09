@@ -21,8 +21,20 @@ function percent(used: number, total: number): string {
  * them, so a threshold is set against what the machine actually reads rather
  * than a guess. "系统" in a chat answers the same numbers on demand.
  */
-export function Alerts({ data, onChange }: { data: ChatSettings; onChange: () => void }) {
+export function Alerts({
+  data,
+  onChange,
+  onDirtyChange,
+}: {
+  data: ChatSettings
+  onChange: () => void
+  onDirtyChange?: (dirty: boolean) => void
+}) {
   const [dirty, setDirty] = useState(false)
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+    return () => onDirtyChange?.(false)
+  }, [dirty, onDirtyChange])
   const [cfg, setCfg] = useServerCopy<ChatAlerts>(data.alerts, dirty)
   const [busy, setBusy] = useState(false)
   const [now, setNow] = useState<SystemSample | null>(null)

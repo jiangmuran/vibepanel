@@ -291,20 +291,49 @@ func (s *Server) handlePutStorage(w http.ResponseWriter, r *http.Request) {
 }
 
 // storageConflict refuses the directories that would mix one place with
-// another: a temporary root inside the data directory (the viewer refuses
+// another: a root containing or inside the data directory (the viewer refuses
 // writes there, see config.Validate), and two kinds sharing a directory,
-// where one's sweep would be reading the other's files.
+// where one's sweep would be reading or deleting the other's files.
 func (s *Server) storageConflict(ctx context.Context, kind, dir string) string {
-	if kind == "temp" && within(dir, s.Cfg.DataDir) {
-		return "temporary sessions cannot go inside the data directory"
+	cleanDir := filepath.Clean(dir)
+	resolvedDir := resolveDeepest(cleanDir)
+	if s.Cfg.DataDir != "" {
+		cleanData := filepath.Clean(s.Cfg.DataDir)
+		if absData, err := filepath.Abs(cleanData); err == nil {
+			cleanData = absData
+		}
+		resolvedData := resolveDeepest(cleanData)
+		if anyWithin(cleanData, cleanDir) {
+			return "that directory contains or is the panel's data directory"
+		}
+		inData := anyWithin(cleanDir, cleanData)
+		switch kind {
+		case "temp":
+			if inData {
+				return "temporary sessions cannot go inside the data directory"
+			}
+		case "pasted":
+			if inData && resolvedDir != filepath.Join(resolvedData, "pasted") {
+				return "pasted files cannot go inside the data directory (other than the default pasted/ folder)"
+			}
+		case "pages":
+			if inData && resolvedDir != filepath.Join(resolvedData, "pages") {
+				return "share pages cannot go inside the data directory (other than the default pages/ folder)"
+			}
+		}
 	}
 	for other := range storageKinds {
 		if other == kind {
 			continue
 		}
 		o := s.storageRoot(ctx, other).Dir
-		if within(dir, o) || within(o, dir) {
+		if o != "" && pathsOverlap(dir, o) {
 			return "that directory is already used for " + other
+		}
+	}
+	if kind != "pages" {
+		if pagesDir := s.pagesRoot(ctx).Dir; pagesDir != "" && pathsOverlap(dir, pagesDir) {
+			return "that directory is already used for share pages"
 		}
 	}
 	if p, ok := s.projectOverlapping(ctx, dir); ok {
@@ -326,22 +355,88 @@ func (s *Server) projectOverlapping(ctx context.Context, dir string) (string, bo
 		// directory over or delete files in it.
 		return "(the project list could not be read)", true
 	}
-	cands := []string{filepath.Clean(dir)}
-	if real, err := filepath.EvalSymlinks(dir); err == nil && real != cands[0] {
-		cands = append(cands, real)
-	}
 	for _, p := range projects {
 		if p.Ephemeral {
 			continue
 		}
-		pp := filepath.Clean(p.Path)
-		for _, d := range cands {
-			if within(d, pp) || within(pp, d) {
-				return p.Name, true
-			}
+		if p.Path != "" && pathsOverlap(dir, p.Path) {
+			return p.Name, true
 		}
 	}
 	return "", false
+}
+
+// resolveDeepest cleans p, walks up to the deepest existing ancestor on disk,
+// resolves it with filepath.EvalSymlinks, and re-joins any non-existent
+// trailing path components.
+func resolveDeepest(p string) string {
+	if p == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	} else {
+		p = filepath.Clean(p)
+	}
+	var tail []string
+	cur := p
+	for hops := 0; ; {
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			return filepath.Clean(real)
+		}
+		if hops < 16 {
+			if target, lerr := os.Readlink(cur); lerr == nil {
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(filepath.Dir(cur), target)
+				}
+				cur = filepath.Clean(target)
+				hops++
+				continue
+			}
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			for i := len(tail) - 1; i >= 0; i-- {
+				cur = filepath.Join(cur, tail[i])
+			}
+			return filepath.Clean(cur)
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func pathForms(p string) []string {
+	if p == "" {
+		return nil
+	}
+	clean := filepath.Clean(p)
+	if abs, err := filepath.Abs(clean); err == nil {
+		clean = abs
+	}
+	if real := resolveDeepest(clean); real != "" && real != clean {
+		return []string{clean, real}
+	}
+	return []string{clean}
+}
+
+func anyWithin(path, dir string) bool {
+	ps, ds := pathForms(path), pathForms(dir)
+	for _, pf := range ps {
+		for _, df := range ds {
+			if within(pf, df) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func pathsOverlap(a, b string) bool {
+	return anyWithin(a, b) || anyWithin(b, a)
 }
 
 // within says whether path is dir or inside it, lexically.

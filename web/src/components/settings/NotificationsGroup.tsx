@@ -51,7 +51,7 @@ export function NotificationsGroup() {
               }}
               className="vp-outline text-vp-sm"
             >
-              {t('dir.cancel')}
+              {t('notify.turnOff')}
             </button>
           </div>
         ) : (

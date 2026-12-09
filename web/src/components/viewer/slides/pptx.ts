@@ -1,5 +1,7 @@
+import { safeBody, safeText } from '../../text'
 import { colorChild, css, resolveColor, type Palette, type Rgba } from './color'
 import { adjustments, customPaths, presetPath, type GeoPath } from './geometry'
+import { sanitiseSvg } from './svg'
 import type {
   Box,
   Bullet,
@@ -651,7 +653,7 @@ function linkOf(h: XNode | undefined, ctx: Ctx): Link | undefined {
     const n = ctx.slideIndex.get(rel.target)
     return n === undefined ? undefined : { slide: n }
   }
-  return rel.external ? { url: rel.target } : undefined
+  return rel.external ? { url: safeText(rel.target) } : undefined
 }
 
 interface TextDefaults {
@@ -686,7 +688,7 @@ function readRun(r: XNode | undefined, rPrs: XNode[], ctx: Ctx, extra: TextDefau
   const sym = pick(nodes, (n) => child(n, 'sym')?.attrs.typeface || undefined)
   const faces = [latin, ea].filter((f): f is string => !!f)
   const run: Run = {
-    text,
+    text: br ? '\n' : safeBody(text),
     size: ptPx(sz),
     bold: b,
     italic: i,
@@ -810,6 +812,7 @@ function readBody(
       // a § or an Ø. The shape it means, in the slide's own font, instead.
       if (symbol) bullet.text = symbol
       else if (buFont) bullet.font = fontFace(buFont, ctx.theme)
+      bullet.text = safeText(bullet.text)
     }
 
     const key = ctx.decor ? -1 - ctx.pieces.length : ctx.pieces.length
@@ -904,7 +907,7 @@ function readShape(sp: XNode, ctx: Ctx, t: Xform, groupFill: Fill | null | undef
   return {
     kind: 'shape',
     id: nv?.attrs.id ?? '',
-    name: nv?.attrs.name ?? '',
+    name: safeText(nv?.attrs.name ?? ''),
     box,
     geo: geometry(spPr, box.w, box.h),
     fill: fill ?? null,
@@ -945,14 +948,14 @@ function readPicture(pic: XNode, ctx: Ctx, t: Xform): El | null {
   return {
     kind: 'picture',
     id: nv?.attrs.id ?? '',
-    name: nv?.attrs.name ?? '',
+    name: safeText(nv?.attrs.name ?? ''),
     box,
     media,
     format,
     crop: { l: int(src, 'l', 0) / 100_000, t: int(src, 't', 0) / 100_000, r: int(src, 'r', 0) / 100_000, b: int(src, 'b', 0) / 100_000 },
     geo: child(spPr, 'custGeom') || (prst && prst !== 'rect') ? geometry(spPr, box.w, box.h) : null,
     line: lineOf(child(spPr, 'ln'), ctx) ?? null,
-    alt: nv?.attrs.descr ?? nv?.attrs.title ?? '',
+    alt: safeText(nv?.attrs.descr ?? nv?.attrs.title ?? ''),
     movie,
     link: linkOf(child(nv, 'hlinkClick'), ctx),
   }
@@ -1191,7 +1194,7 @@ async function readChart(part: string, ctx: Ctx): Promise<Chart | null> {
       for (const p of vals) if (p.idx < values.length) values[p.idx] = Number.isFinite(parseFloat(p.v)) ? parseFloat(p.v) : null
       if (categories.length === 0 && cats.length) {
         categories = Array.from({ length: values.length }, () => '')
-        for (const p of cats) if (p.idx < categories.length) categories[p.idx] = p.v
+        for (const p of cats) if (p.idx < categories.length) categories[p.idx] = safeText(p.v)
       }
       const points: string[] = []
       if (type === 'pie' || type === 'doughnut') {
@@ -1203,7 +1206,8 @@ async function readChart(part: string, ctx: Ctx): Promise<Chart | null> {
           if (k >= 0 && k < points.length && f?.type === 'solid') points[k] = f.color
         }
       }
-      const one: Series & { order: number } = { name: richText(child(ser, 'tx')) || cachePoints(child(ser, 'tx'))[0]?.v || child(child(ser, 'tx'), 'v')?.text || `Series ${i + 1}`, values, color, points, order: int(child(ser, 'order'), 'val', i) }
+      const serName = safeText(richText(child(ser, 'tx')) || cachePoints(child(ser, 'tx'))[0]?.v || child(child(ser, 'tx'), 'v')?.text || `Series ${i + 1}`)
+      const one: Series & { order: number } = { name: serName, values, color, points, order: int(child(ser, 'order'), 'val', i) }
       if (kind) one.kind = kind
       if (xNode && cats.length && cats.every((p) => Number.isFinite(parseFloat(p.v)))) {
         one.x = values.map(() => null)
@@ -1218,7 +1222,8 @@ async function readChart(part: string, ctx: Ctx): Promise<Chart | null> {
   const reverse = path(catAx, 'scaling', 'orientation')?.attrs.val === 'maxMin'
   const titleN = child(chartN, 'title')
   const deleted = child(chartN, 'autoTitleDeleted')?.attrs.val === '1'
-  const title = titleN ? richText(titleN) || (series.length === 1 ? series[0].name : null) : deleted ? null : null
+  const rawTitle = titleN ? richText(titleN) || (series.length === 1 ? series[0].name : null) : deleted ? null : null
+  const title = rawTitle !== null ? safeText(rawTitle) : null
   const legend = child(chartN, 'legend')
   const pos = child(legend, 'legendPos')?.attrs.val
   const ink = resolveColor({ name: 'schemeClr', attrs: { val: 'tx1' }, text: '', children: [] }, ctx.pal)!
@@ -1292,7 +1297,7 @@ async function readTree(tree: XNode | undefined, ctx: Ctx, t: Xform, groupFill: 
         const gf = fillOf(gPr, ctx)
         await readTree(n, ctx, inner, gf === undefined ? groupFill : gf, kids, depth + 1)
         const nv = nvProps(n)
-        if (kids.length) out.push({ kind: 'group', id: nv?.attrs.id ?? '', name: nv?.attrs.name ?? '', box, children: kids })
+        if (kids.length) out.push({ kind: 'group', id: nv?.attrs.id ?? '', name: safeText(nv?.attrs.name ?? ''), box, children: kids })
         break
       }
       case 'graphicFrame': {
@@ -1300,7 +1305,7 @@ async function readTree(tree: XNode | undefined, ctx: Ctx, t: Xform, groupFill: 
         if (!box) break
         const nv = nvProps(n)
         const id = nv?.attrs.id ?? ''
-        const name = nv?.attrs.name ?? ''
+        const name = safeText(nv?.attrs.name ?? '')
         const data = path(n, 'graphic', 'graphicData')
         const uri = data?.attrs.uri ?? ''
         if (uri.endsWith('/table')) {
@@ -1343,11 +1348,11 @@ async function readTree(tree: XNode | undefined, ctx: Ctx, t: Xform, groupFill: 
             if (el) out.push(el)
           } else {
             skip(ctx, 'object')
-            out.push({ kind: 'other', id, name, box, label: ole?.attrs.progId ?? 'OLE' })
+            out.push({ kind: 'other', id, name, box, label: safeText(ole?.attrs.progId ?? 'OLE') })
           }
         } else {
           skip(ctx, 'object')
-          out.push({ kind: 'other', id, name, box, label: name || 'object' })
+          out.push({ kind: 'other', id, name, box, label: safeText(name || 'object') })
         }
         break
       }
@@ -1552,11 +1557,13 @@ export async function readPptx(buf: Uint8Array, limits: Limits = LIMITS): Promis
       if (ph && (ph.type === 'title' || ph.type === 'ctrTitle')) {
         // Runs joined as they are, paragraphs with a space: a word split
         // into two runs by a spelling mark is still one word.
-        title = children(child(sp, 'txBody'), 'p')
-          .map((p) => descendants(p, 't').map((t) => t.text).join(''))
-          .join(' ')
-          .replace(/\s+/g, ' ')
-          .trim()
+        title = safeText(
+          children(child(sp, 'txBody'), 'p')
+            .map((p) => descendants(p, 't').map((t) => t.text).join(''))
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim(),
+        )
         break
       }
     }
@@ -1567,10 +1574,12 @@ export async function readPptx(buf: Uint8Array, limits: Limits = LIMITS): Promis
       for (const sp of descendants(nx, 'sp')) {
         const ph = phOf(sp)
         if (ph?.type === 'body') {
-          notes = children(child(sp, 'txBody'), 'p')
-            .map((p) => p.children.map((r) => (r.name === 'br' ? '\n' : descendants(r, 't').map((t) => t.text).join(''))).join(''))
-            .join('\n')
-            .trim()
+          notes = safeBody(
+            children(child(sp, 'txBody'), 'p')
+              .map((p) => p.children.map((r) => (r.name === 'br' ? '\n' : descendants(r, 't').map((t) => t.text).join(''))).join(''))
+              .join('\n')
+              .trim(),
+          )
           break
         }
       }
@@ -1587,7 +1596,7 @@ export async function readPptx(buf: Uint8Array, limits: Limits = LIMITS): Promis
   }
 
   // The pictures, each inflated once, under one budget for them all.
-  const blobs = new Map<string, Blob>()
+  const blobs = new Map<string, Blob | string>()
   let total = 0
   for (const part of media) {
     const entry = pkg.entries.get(part)
@@ -1599,7 +1608,14 @@ export async function readPptx(buf: Uint8Array, limits: Limits = LIMITS): Promis
     try {
       const bytes = await pkg.bytes(part, limits.media)
       total += bytes.length
-      blobs.set(part, new Blob([bytes as Uint8Array<ArrayBuffer>], { type: MIME[ext(part)] }))
+      const mime = MIME[ext(part)]
+      if (mime === 'image/svg+xml') {
+        const uri = sanitiseSvg(bytes)
+        if (uri) blobs.set(part, uri)
+        else skipped.svg = (skipped.svg ?? 0) + 1
+      } else {
+        blobs.set(part, new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mime }))
+      }
     } catch {
       skipped.picture = (skipped.picture ?? 0) + 1
     }

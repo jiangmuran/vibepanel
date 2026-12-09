@@ -500,3 +500,102 @@ func TestADOSTimeIsMarkedAsWallClock(t *testing.T) {
 		t.Error("a tar entry is marked wall")
 	}
 }
+
+// virtualGzipReader synthesizes a huge file on the fly without allocating it:
+// a prefix followed by a repeated filler byte up to size.
+type virtualGzipReader struct {
+	prefix []byte
+	fill   []byte
+	size   int64
+}
+
+func (v *virtualGzipReader) ReadAt(p []byte, off int64) (int, error) {
+	if off >= v.size {
+		return 0, io.EOF
+	}
+	rem := v.size - off
+	if int64(len(p)) > rem {
+		p = p[:rem]
+	}
+	written := 0
+	if off < int64(len(v.prefix)) {
+		n := copy(p, v.prefix[off:])
+		written += n
+		off += int64(n)
+	}
+	for written < len(p) {
+		idx := int((off - int64(len(v.prefix))) % int64(len(v.fill)))
+		n := copy(p[written:], v.fill[idx:])
+		written += n
+		off += int64(n)
+	}
+	if off >= v.size {
+		return written, io.EOF
+	}
+	return written, nil
+}
+
+// An unterminated multi-MiB/GiB gzip FNAME header must be cut off by the 1 MiB
+// probe bound in milliseconds and tiny memory rather than read to EOF.
+func TestAUnterminatedGigabyteGzipHeaderIsRefusedImmediately(t *testing.T) {
+	const virtualSize = 1 << 30 // 1 GiB virtual file
+	// Gzip magic + deflate + FNAME flag (0x08) + 6 header bytes, then non-NUL
+	// bytes forever so gzip.NewReader's readString never sees a terminator.
+	v := &virtualGzipReader{
+		prefix: []byte{0x1f, 0x8b, 0x08, 0x08, 0, 0, 0, 0, 0, 0xff},
+		fill:   []byte("a"),
+		size:   virtualSize,
+	}
+	c := &counted{r: v}
+	start := time.Now()
+	_, err := ListArchive(c, virtualSize, "huge-header.gz")
+	elapsed := time.Since(start)
+	var ae *ArchiveError
+	if !errors.As(err, &ae) {
+		t.Fatalf("err = %v, want ArchiveError", err)
+	}
+	// 512B magic sniff + at most 1 MiB probe.
+	if read := c.n.Load(); read > (1<<20)+4096 {
+		t.Fatalf("read %d bytes from 1 GiB virtual gzip header, want <= 1 MiB + 4 KiB", read)
+	}
+	if elapsed > 100*time.Millisecond {
+		t.Errorf("took %v to refuse 1 GiB unterminated gzip header", elapsed)
+	}
+}
+
+// A tar.gz whose compressed stream pads empty deflate sync blocks forever
+// produces zero inflated bytes after the first header; the compressed-byte
+// budget stops it at tgzMaxBytes instead of scanning gigabytes.
+func TestACompressedTarWithEmptyDeflatePaddingStopsAtCompressedBound(t *testing.T) {
+	// First gzip member: a valid 1-entry tar header+body WITHOUT the 1024-byte
+	// tar end-of-archive zero trailer, so tar.Reader keeps reading into the
+	// next gzip member looking for the second header.
+	rawTar := tarOf(t, &tar.Header{Name: "head.txt", Size: 3, Mode: 0o644})
+	rawTar = bytes.TrimRight(rawTar, "\x00")
+	if rem := len(rawTar) % 512; rem != 0 {
+		rawTar = append(rawTar, make([]byte, 512-rem)...)
+	}
+	first := gz(t, rawTar)
+	// Second gzip member header (10 bytes: magic, deflate, no flags) followed
+	// by non-final empty stored deflate blocks (0x00, len=0x0000, nlen=0xffff)
+	// repeated up to 1 GiB so inflate yields 0 bytes while reading forever.
+	prefix := append(bytes.Clone(first), 0x1f, 0x8b, 0x08, 0x00, 0, 0, 0, 0, 0, 0xff)
+	const virtualSize = 1 << 30
+	v := &virtualGzipReader{
+		prefix: prefix,
+		fill:   []byte{0x00, 0x00, 0x00, 0xff, 0xff},
+		size:   virtualSize,
+	}
+	c := &counted{r: v}
+	l, err := ListArchive(c, virtualSize, "padded.tar.gz")
+	if err != nil {
+		t.Fatalf("ListArchive: %v", err)
+	}
+	if !l.Truncated || len(l.Entries) != 1 || l.Entries[0].Path != "head.txt" || !strings.Contains(l.Note, "64 MB") {
+		t.Fatalf("listing = %+v, want truncated after 1 entry at 64 MB bound", l)
+	}
+	// 512B sniff + <=1 MiB probe + tgzMaxBytes compressed budget.
+	if read := c.n.Load(); read > tgzMaxBytes+(1<<20)+8192 {
+		t.Fatalf("read %d compressed bytes from 1 GiB padded stream, want <= ~65 MiB", read)
+	}
+}

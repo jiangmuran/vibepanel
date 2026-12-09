@@ -26,7 +26,7 @@
 .chat-nav-item:hover { background: var(--vp-surface-2); }
 .chat-nav-item[data-active='true'] {
   color: var(--vp-ink);
-  background: var(--vp-bg);
+  background: var(--vp-surface);
   border-color: var(--vp-hairline-strong);
   font-weight: 550;
 }
@@ -44,7 +44,7 @@
   overflow: hidden;
   border: 1px solid var(--vp-hairline);
   border-radius: 14px;
-  background: var(--vp-bg);
+  background: var(--vp-surface);
   text-align: left;
   cursor: pointer;
   transition: border-color 150ms;
@@ -84,7 +84,7 @@
 .chat-tile-arrow { display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; border: 1px solid var(--vp-hairline); border-radius: 50%; }
 .chat-channel-detail { max-width: 800px; margin-inline: auto; }
 .chat-detail-status { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
-.chat-setup-card { border: 1px solid var(--vp-hairline); border-radius: 14px; background: var(--vp-bg); overflow: hidden; }
+.chat-setup-card { border: 1px solid var(--vp-hairline); border-radius: 14px; background: var(--vp-surface); overflow: hidden; }
 .chat-setup-step + .chat-setup-step { border-top: 1px solid var(--vp-hairline); }
 .chat-step-heading { display: flex; align-items: center; gap: 14px; padding: 22px 24px; font-size: 17px; line-height: 1.5; font-weight: 500; width: 100%; text-align: left; cursor: pointer; }
 .chat-step-number { display: grid; place-items: center; flex-shrink: 0; width: 25px; height: 25px; border: 1px solid var(--vp-hairline-strong); border-radius: 50%; font-size: 13px; color: var(--vp-ink-2); }

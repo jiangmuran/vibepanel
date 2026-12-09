@@ -2,7 +2,6 @@ package sysmon
 
 import (
 	"os"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -173,6 +172,7 @@ func (t *TreeSampler) Sample(paneOf map[string]int) map[string]Usage {
 
 	fresh := make(map[int]Usage, len(paneOf))
 	out := make(map[string]Usage, len(paneOf))
+	ncpu := float64(onlineCPUCount())
 
 	for id, pid := range paneOf {
 		if _, alive := stats[pid]; !alive {
@@ -196,7 +196,7 @@ func (t *TreeSampler) Sample(paneOf map[string]int) map[string]Usage {
 				} else if st.ticks >= before {
 					used = st.ticks - before
 				}
-				proc.CPUPercent = float64(used) / clockTicks / elapsed / float64(runtime.NumCPU()) * 100
+				proc.CPUPercent = float64(used) / clockTicks / elapsed / ncpu * 100
 				if proc.CPUPercent > 100 {
 					proc.CPUPercent = 100
 				}

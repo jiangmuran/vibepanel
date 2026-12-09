@@ -7,6 +7,7 @@ import { isEnter } from '../enter'
 import { formatBytes } from '../bytes'
 import { safeText } from '../text'
 import { INPUT } from '../pages/bits'
+import { useSettingsDirty } from './dirty'
 import { Section } from './parts'
 
 /**
@@ -155,6 +156,7 @@ function Movable({
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  useSettingsDirty(`storage-${root.kind}`, editing && value !== root.setting)
 
   const save = async (dir: string) => {
     setBusy(true)
@@ -207,6 +209,7 @@ function Movable({
                 if (isEnter(e)) void save(value.trim())
               }}
               placeholder={t('storage.placeholder')}
+              aria-label={label}
               className={`${INPUT} min-w-0 flex-1 font-mono`}
             />
             <button

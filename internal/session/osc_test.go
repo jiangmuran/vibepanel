@@ -447,3 +447,46 @@ func TestTheSchemeReplyFollowsTheViewer(t *testing.T) {
 		t.Error("a foreground answer is missing")
 	}
 }
+
+func TestTerminalQueryRepliesHandlesBELTerminatorsAndOSC12CursorColor(t *testing.T) {
+	belAsk := "\x1b]10;?\x07\x1b]11;?\x07\x1b]12;?\x07"
+	darkBEL := string(terminalQueryReplies([]byte(belAsk), 80, 24, true))
+	lightBEL := string(terminalQueryReplies([]byte(belAsk), 80, 24, false))
+
+	for _, want := range []string{
+		"\x1b]10;rgb:cccc/cccc/cccc\x07",
+		"\x1b]11;rgb:0d0d/0d0d/1010\x07",
+		"\x1b]12;rgb:cccc/cccc/cccc\x07",
+	} {
+		if !strings.Contains(darkBEL, want) {
+			t.Errorf("dark BEL reply %q missing %q", darkBEL, want)
+		}
+	}
+	for _, want := range []string{
+		"\x1b]10;rgb:2222/2222/2222\x07",
+		"\x1b]11;rgb:e8e8/eaea/eded\x07",
+		"\x1b]12;rgb:2222/2222/2222\x07",
+	} {
+		if !strings.Contains(lightBEL, want) {
+			t.Errorf("light BEL reply %q missing %q", lightBEL, want)
+		}
+	}
+
+	st12 := "\x1b]12;?\x1b\\"
+	darkST12 := string(terminalQueryReplies([]byte(st12), 80, 24, true))
+	lightST12 := string(terminalQueryReplies([]byte(st12), 80, 24, false))
+	if darkST12 != "\x1b]12;rgb:cccc/cccc/cccc\x1b\\" {
+		t.Errorf("dark ST OSC 12 reply = %q", darkST12)
+	}
+	if lightST12 != "\x1b]12;rgb:2222/2222/2222\x1b\\" {
+		t.Errorf("light ST OSC 12 reply = %q", lightST12)
+	}
+
+	// Every reply we emit must be recognized and stripped by stripColourReplies
+	// should a viewer's xterm echo the same shape back on input.
+	for _, reply := range []string{darkBEL, lightBEL, darkST12, lightST12} {
+		if rest := stripColourReplies([]byte(reply)); len(rest) != 0 {
+			t.Errorf("stripColourReplies left %q from %q", rest, reply)
+		}
+	}
+}

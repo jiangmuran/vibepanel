@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, Bell, Bot, Gauge, MemoryStick, MessageSquare, MonitorSmartphone, Puzzle, Share2, Terminal, UserRound, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
@@ -15,6 +15,8 @@ import { NotificationsGroup } from './settings/NotificationsGroup'
 import { DeviceGroup } from './settings/DeviceGroup'
 import { PanelGroup } from './settings/PanelGroup'
 import { OpenAtContext } from './settings/openAt'
+import { DirtyContext } from './settings/dirty'
+import { askConfirm } from './ask'
 import { ResourcesGroup } from './settings/ResourcesGroup'
 import { AgentsGroup, SessionsGroup } from './settings/SessionsGroup'
 import {
@@ -77,6 +79,11 @@ export function Settings({
   // string in this dialog and not only its own two.
   const lang = useLang()
   const [group, setGroup] = useState<SettingsGroup>(() => groupOf(openAt))
+  const [prevOpenAt, setPrevOpenAt] = useState(openAt)
+  if (prevOpenAt !== openAt) {
+    setPrevOpenAt(openAt)
+    setGroup(groupOf(openAt))
+  }
   const [slide, setSlide] = useState<{ group: SettingsGroup; dir: 'none' | 'down' | 'up' }>(() => ({
     group: groupOf(openAt),
     dir: 'none',
@@ -92,7 +99,47 @@ export function Settings({
   const tablistRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
+  const dirtyForms = useRef(new Set<string>())
+  const reportDirty = useCallback((id: string, dirty: boolean) => {
+    if (dirty) dirtyForms.current.add(id)
+    else dirtyForms.current.delete(id)
+  }, [])
   const marker = useSlidingMarker(tablistRef, `${group}:${lang}`)
+
+  const confirmDiscard = useCallback(async () => {
+    if (dirtyForms.current.size === 0) return true
+    const yes = await askConfirm({
+      title: t('ask.discardTitle'),
+      body: t('ask.discardBody'),
+      confirm: t('ask.discard'),
+      cancel: t('ask.cancel'),
+      destructive: true,
+    })
+    if (yes) dirtyForms.current.clear()
+    return yes
+  }, [])
+
+  const tryClose = useCallback(() => {
+    void confirmDiscard().then((ok) => {
+      if (ok) onClose()
+    })
+  }, [confirmDiscard, onClose])
+
+  const trySetGroup = useCallback(
+    (next: SettingsGroup, focusTab = false) => {
+      if (next === group) return
+      void confirmDiscard().then((ok) => {
+        if (!ok) return
+        setGroup(next)
+        if (focusTab) {
+          railRef.current
+            ?.querySelector<HTMLElement>(`[data-testid="settings-group-${next}"]`)
+            ?.focus()
+        }
+      })
+    },
+    [confirmDiscard, group],
+  )
 
   // Polled while open, not fetched once.
   //
@@ -115,7 +162,10 @@ export function Settings({
       api
         .settings()
         .then((i) => {
-          if (!ignore) setInfo(i)
+          if (!ignore) {
+            setInfo(i)
+            setError(null)
+          }
         })
         .catch((e: unknown) => {
           if (!ignore) setError(e instanceof Error ? e.message : String(e))
@@ -133,7 +183,7 @@ export function Settings({
   // person who had tabbed to a setting could not leave with the key that
   // leaves everything else. A control that needs Escape for itself calls
   // preventDefault, which the hook honours.
-  useDialogFocus(dialogRef, onClose)
+  useDialogFocus(dialogRef, tryClose)
 
   // The keyboard starts on the rail, which is where the dialog's own
   // navigation is: arrows move between groups from the first keystroke, and
@@ -143,47 +193,52 @@ export function Settings({
     railRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus()
   }, [])
 
+  useEffect(() => {
+    railRef.current
+      ?.querySelector<HTMLElement>(`[data-testid="settings-group-${group}"]`)
+      ?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
+  }, [group])
+
   return (
-    // A container, so the dialog's own `@xl:` has something to ask: no
-    // ancestor declares one, and a fixed height written there matched nothing
-    // at any width. The `@xl:` classes on this element itself still ask an
-    // ancestor and still match nothing; the inline alignItems is what centres.
-    <div className="vp-backdrop @container absolute inset-0 z-30 flex items-end justify-center overflow-y-auto vp-scrim p-0 @xl:items-start @xl:px-4 @xl:py-8" style={{ alignItems: 'center' }}>
-      <div
-        ref={dialogRef}
-        data-testid="settings"
-        data-vp-modal="settings"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="vp-settings-title"
-        // One height for every group once there is room: the dialog was as
-        // tall as the group showing, so pressing a rail item moved the rail
-        // itself, and the item just pressed slid out from under the pointer.
-        className="vp-panel-in @container flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-vp-lg border border-hairline-strong bg-surface shadow-2xl mx-3 @xl:h-[min(90dvh,46rem)]"
-      >
-        <div className="flex flex-wrap items-center gap-2 border-b border-hairline px-5 py-3">
-          <h2 id="vp-settings-title" className="mr-auto text-vp-md font-semibold tracking-tight text-ink">
-            {t('settings.title')}
-          </h2>
-          <LanguageSwitch testid="settings" />
-          <button
-            type="button"
-            onClick={onClose}
-            title={t('settings.close')}
-            data-testid="settings-close"
-            className="vp-control vp-tap"
-          >
-            <X size={15} />
-          </button>
-        </div>
+    <div className="@container absolute inset-0 z-30">
+      <div className="vp-backdrop flex h-full w-full items-start justify-center overflow-y-auto vp-scrim p-2 @xl:px-4 @xl:py-8">
+        <div
+          ref={dialogRef}
+          data-testid="settings"
+          data-vp-modal="settings"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="vp-settings-title"
+          // One height for every group once there is room: the dialog was as
+          // tall as the group showing, so pressing a rail item moved the rail
+          // itself, and the item just pressed slid out from under the pointer.
+          className="vp-panel-in my-auto mx-3 flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-vp-lg border border-hairline-strong bg-surface shadow-2xl @xl:h-[min(90dvh,46rem)]"
+        >
+          <div className="flex flex-wrap items-center gap-2 border-b border-hairline px-5 py-3">
+            <h2 id="vp-settings-title" className="mr-auto text-vp-md font-semibold tracking-tight text-ink">
+              {t('settings.title')}
+            </h2>
+            <LanguageSwitch testid="settings" />
+            <button
+              type="button"
+              onClick={tryClose}
+              title={t('settings.close')}
+              aria-label={t('settings.close')}
+              data-testid="settings-close"
+              className="vp-control vp-tap"
+            >
+              <X size={15} />
+            </button>
+          </div>
 
-        {error && (
-          <p className="px-5 pt-3 text-vp-base text-warn-ink">
-            {error}
-          </p>
-        )}
+          {error && (
+            <p className="px-5 pt-3 text-vp-base text-warn-ink">
+              {error}
+            </p>
+          )}
 
-        <div className="flex min-h-0 flex-1 flex-col gap-3 p-4 @xl:flex-row @xl:gap-5 @xl:p-5">
+          <div className="@container flex min-h-0 flex-1 flex-col">
+            <div className="flex min-h-0 flex-1 flex-col gap-3 p-4 @xl:flex-row @xl:gap-5 @xl:p-5">
           <div
             ref={railRef}
             data-testid="settings-rail"
@@ -225,15 +280,12 @@ export function Settings({
                     // Roving: the rail is one stop in the dialog's tab order and
                     // the arrows move inside it, which is what a tablist is.
                     tabIndex={group === id ? 0 : -1}
-                    onClick={() => setGroup(id)}
+                    onClick={() => trySetGroup(id)}
                     onKeyDown={(e) => {
                       const next = groupFromKey(e.key, group)
                       if (!next) return
                       e.preventDefault()
-                      setGroup(next)
-                      railRef.current
-                        ?.querySelector<HTMLElement>(`[data-testid="settings-group-${next}"]`)
-                        ?.focus()
+                      trySetGroup(next, true)
                     }}
                     // No padding of its own: `.vp-tab` is unlayered and Tailwind's
                     // utilities are in a cascade layer, so a `px-` here would be
@@ -296,19 +348,23 @@ export function Settings({
             data-slide={slide.dir}
             className="vp-pane-slide min-h-0 min-w-0 flex-1 overflow-y-auto pr-1"
           >
-            <OpenAtContext.Provider value={openAt}>
-              {group === 'sessions' && <SessionsGroup />}
-              {group === 'agents' && <AgentsGroup />}
-              {group === 'notify' && <NotificationsGroup />}
-              {group === 'account' && <AccountGroup info={info} />}
-              {group === 'resources' && <ResourcesGroup sessions={sessions} focus={focusSession} />}
-              {group === 'device' && <DeviceGroup theme={theme} onThemeChange={onThemeChange} />}
-              {group === 'panel' && <PanelGroup info={info} />}
-            </OpenAtContext.Provider>
+            <DirtyContext.Provider value={reportDirty}>
+              <OpenAtContext.Provider value={openAt}>
+                {group === 'sessions' && <SessionsGroup />}
+                {group === 'agents' && <AgentsGroup />}
+                {group === 'notify' && <NotificationsGroup />}
+                {group === 'account' && <AccountGroup info={info} />}
+                {group === 'resources' && <ResourcesGroup sessions={sessions} focus={focusSession} />}
+                {group === 'device' && <DeviceGroup theme={theme} onThemeChange={onThemeChange} />}
+                {group === 'panel' && <PanelGroup info={info} />}
+              </OpenAtContext.Provider>
+            </DirtyContext.Provider>
             {/* What plugins add under this rail item: a frame per
                 settings.section entry whose group is this one, after the
                 panel's own sections. docs/plugins.md §5. */}
             <PluginSections group={group} />
+          </div>
+            </div>
           </div>
         </div>
       </div>

@@ -25,6 +25,7 @@ import { DataForm } from './DataForm'
 import { AdminFrame } from './ManageDialog'
 import { useNow } from './usePages'
 import { isEnter } from '../enter'
+import { useDialogFocus } from '../useDialogFocus'
 
 /**
  * The Preview pane: a page's draft, drawn next to the agent writing it.
@@ -482,21 +483,41 @@ export function PagePreview({
         </button>
       </div>
 
-      {(draft?.manifest?.admin || draft?.manifest?.data) && (
-        <div className="vp-segmented self-start" role="tablist" data-testid="page-views">
-          {(
-            [
-              ['frames', 'page.viewFrames', true],
-              ['admin', 'page.viewAdmin', Boolean(draft?.manifest?.admin)],
-              ['data', 'page.viewData', Boolean(draft?.manifest?.data)],
-            ] as const
-          )
-            .filter(([, , declared]) => declared)
-            .map(([id, label]) => (
+      {(draft?.manifest?.admin || draft?.manifest?.data) && (() => {
+        const viewTabs = (
+          [
+            ['frames', 'page.viewFrames', true],
+            ['admin', 'page.viewAdmin', Boolean(draft?.manifest?.admin)],
+            ['data', 'page.viewData', Boolean(draft?.manifest?.data)],
+          ] as const
+        ).filter(([, , declared]) => declared)
+        return (
+          <div
+            className="vp-segmented self-start"
+            role="tablist"
+            data-testid="page-views"
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return
+              const at = viewTabs.findIndex(([id]) => id === shown)
+              if (at < 0) return
+              e.preventDefault()
+              const to =
+                e.key === 'Home'
+                  ? 0
+                  : e.key === 'End'
+                    ? viewTabs.length - 1
+                    : (at + (e.key === 'ArrowRight' ? 1 : -1) + viewTabs.length) % viewTabs.length
+              const nextId = viewTabs[to][0]
+              setView(nextId)
+              e.currentTarget.querySelector<HTMLElement>(`[data-testid="page-view-${nextId}"]`)?.focus()
+            }}
+          >
+            {viewTabs.map(([id, label]) => (
               <button
                 key={id}
                 type="button"
                 role="tab"
+                tabIndex={shown === id ? 0 : -1}
                 data-testid={`page-view-${id}`}
                 aria-selected={shown === id}
                 data-active={shown === id}
@@ -506,12 +527,13 @@ export function PagePreview({
                 {t(label)}
               </button>
             ))}
-        </div>
-      )}
+          </div>
+        )
+      })()}
 
       {shown === 'admin' && (
         <div className="flex min-h-[28rem] flex-col" data-testid="page-view-admin-body">
-          <AdminFrame pageId={page.id} draft />
+          <AdminFrame key={reloads} pageId={page.id} draft />
         </div>
       )}
       {shown === 'data' && (
@@ -592,6 +614,7 @@ export function PagePreview({
                 if (isEnter(e)) void publish()
               }}
               placeholder={t('page.note')}
+              aria-label={t('page.note')}
               className={`${INPUT} flex-1`}
             />
             <button
@@ -739,6 +762,7 @@ export function PagePreview({
             value={say}
             onChange={(e) => setSay(e.target.value)}
             placeholder={t('page.say')}
+            aria-label={t('page.say')}
             className={`${INPUT} flex-1`}
           />
           <button type="submit" aria-label={t('page.send')} className="vp-control vp-press">
@@ -808,26 +832,22 @@ function ZoomedFrame({
   onClose: () => void
   frameRef: (el: HTMLIFrameElement | null) => void
 }) {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(dialogRef, onClose)
   const [height, setHeight] = useState(() => window.innerHeight)
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      // Before the settings dialog's or the panel's own Escape handling.
-      e.stopPropagation()
-      onClose()
-    }
     const onResize = () => setHeight(window.innerHeight)
-    window.addEventListener('keydown', onKey, true)
     window.addEventListener('resize', onResize)
     return () => {
-      window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('resize', onResize)
     }
-  }, [onClose])
+  }, [])
 
   return createPortal(
     <div
+      ref={dialogRef}
       data-testid="page-zoom"
+      data-vp-modal="page-zoom"
       role="dialog"
       aria-modal="true"
       aria-label={t('page.zoomTitle', { name: viewport.name })}
@@ -861,7 +881,7 @@ function ZoomedFrame({
           onClick={onClose}
           title={t('page.zoomClose')}
           aria-label={t('page.zoomClose')}
-          className="vp-control"
+          className="vp-control vp-tap"
         >
           <X size={14} />
         </button>

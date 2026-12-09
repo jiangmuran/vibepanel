@@ -314,3 +314,29 @@ func TestAnOwnerChangedAccessIsReusedWhenNoneIsAskedFor(t *testing.T) {
 		t.Fatalf("a link in the default mode was not preferred: %+v", plain)
 	}
 }
+
+func TestEnsurePageShareLinkSkipsScopedAndPinnedLinks(t *testing.T) {
+	ts, srv := newTestServer(t)
+	ctx := context.Background()
+	page := publishedCLIPage(t, srv)
+	cfg := srv.Cfg
+	proj := postJSON[store.Project](t, ts, "/api/projects", `{"path":"`+t.TempDir()+`","name":"one"}`)
+
+	// Create a project-scoped link and a version-pinned link via the settings API.
+	scoped := postJSON[freshShare](t, ts, "/api/settings/shares",
+		`{"name":"scoped","detail":"counts","scope":"project","scopeId":"`+proj.ID+`","pageId":"`+page.ID+`"}`)
+	pinned := postJSON[freshShare](t, ts, "/api/settings/shares",
+		`{"name":"pinned","detail":"counts","pageId":"`+page.ID+`"}`)
+	if status, out := doJSON(t, ts, http.MethodPut, "/api/settings/shares/"+pinned.ID+"/page",
+		`{"pageId":"`+page.ID+`","pinVersion":1}`); status != http.StatusNoContent {
+		t.Fatalf("pin = %d %s", status, out)
+	}
+
+	got, err := EnsurePageShareLink(ctx, srv.DB, cfg, page, ShareLinkOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Created || got.Reused || got.ID == scoped.ID || got.ID == pinned.ID {
+		t.Fatalf("EnsurePageShareLink reused a scoped or pinned link: %+v (scoped=%s pinned=%s)", got, scoped.ID, pinned.ID)
+	}
+}

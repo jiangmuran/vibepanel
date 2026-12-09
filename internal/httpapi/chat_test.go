@@ -668,3 +668,51 @@ func TestChatAlertsAreSavedValidatedAndReported(t *testing.T) {
 		t.Fatalf("after save: %+v", view.Alerts)
 	}
 }
+
+func TestChatToolsHideSessionsInArchivedProjects(t *testing.T) {
+	ts, srv := newTestServer(t)
+	attachChat(t, srv)
+	ctx := context.Background()
+	project := postJSON[store.Project](t, ts, "/api/projects", `{"path":"`+t.TempDir()+`","name":"hiddenproj"}`)
+	sess := postJSON[store.Session](t, ts, "/api/sessions", `{"projectId":"`+project.ID+`","title":"hiddensess","command":["sleep","60"]}`)
+	_, _ = srv.DB.AddSessionMessage(ctx, store.SessionMessage{SessionID: sess.ID, Kind: "assistant", Text: "secret reply"})
+
+	token, _ := srv.ChatToolsToken()
+	get := func(path string) (int, string) {
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+
+	code, body := get("/api/chat/tools/sessions")
+	if code != http.StatusOK {
+		t.Fatalf("sessions before archive: %d %s", code, body)
+	}
+	var rows []toolSessionView
+	_ = json.Unmarshal([]byte(body), &rows)
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 session before archive, got %+v", rows)
+	}
+	h := rows[0].Handle
+
+	postJSON[store.Project](t, ts, "/api/projects/"+project.ID+"/archive", `{}`)
+
+	if code, body = get("/api/chat/tools/sessions"); code != http.StatusOK || strings.Contains(body, "hiddensess") {
+		t.Errorf("sessions after archive: %d %s", code, body)
+	}
+	if code, body = get("/api/chat/tools/sessions/" + itoa(h) + "/messages"); code != http.StatusNotFound {
+		t.Errorf("messages after archive = %d %s, want 404", code, body)
+	}
+	if code, body = get("/api/chat/tools/sessions/" + itoa(h) + "/screen"); code != http.StatusNotFound {
+		t.Errorf("screen after archive = %d %s, want 404", code, body)
+	}
+	if code, body = get("/api/chat/tools/system"); code != http.StatusOK || strings.Contains(body, "hiddensess") {
+		t.Errorf("system after archive leaked archived session: %d %s", code, body)
+	}
+}

@@ -3,12 +3,14 @@ import { EyeOff, NotebookText, Play } from 'lucide-react'
 
 import { t } from '../../i18n'
 import { formatBytes } from '../panels/preview'
+import { safeBody, safeText } from '../text'
 import { findMatches } from './text'
 import { zoomAbout, type Zoom } from './zoom'
 import type { Deck } from './slides/model'
 import { CanvasContext, type CanvasEnv } from './slides/env'
 import { SlideCanvas } from './slides/SlideCanvas'
-import { stepSlide } from './slides/step'
+import { createSwipe, presentSlide, stepShow, stepSlide, type SwipeTracker } from './slides/step'
+import { sanitiseSvg } from './slides/svg'
 
 /**
  * A deck, one slide at a time: the slide fitted to the view, the slides as a
@@ -48,19 +50,37 @@ const SHORT_W = 84
 /** Notes' line keys, kept clear of the slide's paragraph keys. */
 const NOTE_KEY = 1_000_000
 
-/** Object URLs for the deck's pictures, made once and revoked with the viewer. */
+/** Object URLs for the deck's pictures, made once and revoked with the viewer;
+ *  SVGs stay `data:image/svg+xml;base64,...` so animations play inside `<img>`
+ *  without ever sharing the panel's origin. */
 function useMediaUrls(deck: Deck): Map<string, string> {
   const [urls, setUrls] = useState<Map<string, string>>(() => new Map())
   useEffect(() => {
     let live = true
     const made = new Map<string, string>()
-    for (const [part, blob] of deck.media) made.set(part, URL.createObjectURL(blob))
+    const tasks: Promise<void>[] = []
+    for (const [part, item] of deck.media) {
+      if (typeof item === 'string') {
+        made.set(part, item)
+      } else if (item.type === 'image/svg+xml') {
+        tasks.push(
+          item.arrayBuffer().then((buf) => {
+            const uri = sanitiseSvg(new Uint8Array(buf))
+            if (uri) made.set(part, uri)
+          }),
+        )
+      } else {
+        made.set(part, URL.createObjectURL(item))
+      }
+    }
     // Set from a microtask, so the slide's first paint is not held for the
     // pictures and the effect does not render twice in a row.
-    void Promise.resolve().then(() => live && setUrls(made))
+    void Promise.all(tasks).then(() => live && setUrls(made))
     return () => {
       live = false
-      for (const u of made.values()) URL.revokeObjectURL(u)
+      for (const u of made.values()) {
+        if (u.startsWith('blob:')) URL.revokeObjectURL(u)
+      }
     }
   }, [deck])
   return urls
@@ -95,6 +115,7 @@ function Thumb({ deck, i, active, onPick, horizontal, short }: { deck: Deck; i: 
     if (active) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [active])
   const s = deck.slides[i]
+  const title = safeText(s.title)
   const scale = horizontal ? STRIP_H / deck.height : (short ? SHORT_W : THUMB_W) / deck.width
   const w = deck.width * scale
   const h = deck.height * scale
@@ -106,8 +127,8 @@ function Thumb({ deck, i, active, onPick, horizontal, short }: { deck: Deck; i: 
       data-testid="slide-thumb"
       data-slide={i + 1}
       aria-current={active ? 'true' : undefined}
-      aria-label={t('slides.slideN', { n: i + 1 }) + (s.title ? ` · ${s.title}` : '')}
-      title={s.title || undefined}
+      aria-label={t('slides.slideN', { n: i + 1 }) + (title ? ` · ${title}` : '')}
+      title={title || undefined}
       className="vp-slide-thumb group"
     >
       {!horizontal && !short && <span className="vp-slide-thumb-n tabular">{i + 1}</span>}
@@ -130,7 +151,8 @@ export default function SlidesView({ deck, slide, onSlide, zoom, onZoom, scaleRe
   // classes say; under it the rail is a strip and its thumbnails are sized
   // for one.
   const root = useSize(rootRef)
-  const horizontal = root.w < 768
+  const rem = typeof document !== 'undefined' ? parseFloat(getComputedStyle(document.documentElement).fontSize) || 16 : 16
+  const horizontal = root.w < 48 * rem
   const short = !horizontal && root.h > 0 && root.h < 420
   const stageRef = useRef<HTMLDivElement | null>(null)
   const size = useSize(stageRef)
@@ -144,10 +166,10 @@ export default function SlidesView({ deck, slide, onSlide, zoom, onZoom, scaleRe
     const where: { slide: number; key: number }[] = []
     deck.slides.forEach((sl, i) => {
       for (const p of sl.pieces) {
-        lines.push(p.text)
+        lines.push(safeBody(p.text))
         where.push({ slide: i, key: p.key })
       }
-      sl.notes.split('\n').forEach((l, k) => {
+      safeBody(sl.notes).split('\n').forEach((l, k) => {
         if (!l) return
         lines.push(l)
         where.push({ slide: i, key: NOTE_KEY + k })
@@ -226,8 +248,9 @@ export default function SlidesView({ deck, slide, onSlide, zoom, onZoom, scaleRe
   // in, a drag is the pan the scroll gives it.
   const browseSwipe = useSwipe(zoom === 'fit', (d) => onSlide(stepSlide(deck, slide, d, false)))
 
-  const label = t('slides.slideN', { n: slide + 1 }) + (s?.title ? ` · ${s.title}` : '')
-  const noteLines = s?.notes ? s.notes.split('\n') : []
+  const slideTitle = s?.title ? safeText(s.title) : ''
+  const label = t('slides.slideN', { n: slide + 1 }) + (slideTitle ? ` · ${slideTitle}` : '')
+  const noteLines = s?.notes ? safeBody(s.notes).split('\n') : []
 
   return (
     <div ref={rootRef} className="@container flex min-h-0 flex-1 flex-col" data-testid="viewer-slides" data-slides={deck.slides.length} data-slide={slide + 1} data-zoom={zoom === 'fit' ? 'fit' : String(zoom)}>
@@ -325,9 +348,19 @@ function SlideShow({
   const boxRef = useRef<HTMLDivElement | null>(null)
   const box = useSize(boxRef)
   const stopRef = useRef(onStop)
+  const slideRef = useRef(onSlide)
   useLayoutEffect(() => {
     stopRef.current = onStop
+    slideRef.current = onSlide
   })
+  // Presenting skips hidden slides; if started on one, advance to the first
+  // shown slide when one exists.
+  useLayoutEffect(() => {
+    if (deck.slides[slide]?.hidden) {
+      const to = presentSlide(deck, slide)
+      if (to !== slide) slideRef.current(to)
+    }
+  }, [deck, slide])
   useEffect(() => {
     const el = rootRef.current
     if (!el) return
@@ -348,35 +381,39 @@ function SlideShow({
     }
   }, [])
   // The cursor and the bar go after two seconds of stillness, and come
-  // back with the pointer.
+  // back with the pointer or a tap on a touch screen.
   const [idle, setIdle] = useState(false)
+  const idleRef = useRef(false)
+  const wokeTouchRef = useRef(false)
+  useLayoutEffect(() => {
+    idleRef.current = idle
+  })
   useEffect(() => {
     let timer = window.setTimeout(() => setIdle(true), 2000)
-    const move = () => {
+    const wake = () => {
       setIdle(false)
       window.clearTimeout(timer)
       timer = window.setTimeout(() => setIdle(true), 2000)
     }
-    window.addEventListener('pointermove', move)
+    window.addEventListener('pointermove', wake)
+    window.addEventListener('pointerdown', wake)
     return () => {
       window.clearTimeout(timer)
-      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointermove', wake)
+      window.removeEventListener('pointerdown', wake)
     }
   }, [])
   // Past the last slide shown, the show says it has ended, as PowerPoint's
   // black screen does; one more step forward leaves it, one back returns.
   // Without it the last key did nothing and nothing said why.
   const [endedAt, setEndedAt] = useState(-1)
+  if (endedAt !== -1 && endedAt !== slide) setEndedAt(-1)
   const ended = endedAt === slide
   const step = (d: 1 | -1) => {
-    if (ended) {
-      if (d === 1) onStop()
-      else setEndedAt(-1)
-      return
-    }
-    const to = stepSlide(deck, slide, d, true)
-    if (d === 1 && to === slide) setEndedAt(slide)
-    else onSlide(to)
+    const next = stepShow(deck, slide, endedAt, d)
+    setEndedAt(next.endedAt)
+    if (next.stop) onStop()
+    else if (next.slide !== slide) onSlide(next.slide)
   }
   const swipe = useSwipe(true, step)
   const scale = box.w > 0 && box.h > 0 ? Math.min(box.w / deck.width, box.h / deck.height) : 0
@@ -389,6 +426,10 @@ function SlideShow({
       data-testid="slide-show"
       data-idle={idle ? '' : undefined}
       data-ended={ended ? '' : undefined}
+      onPointerDownCapture={(e) => {
+        const inBar = (e.target as Element | null)?.closest('.vp-slide-show-bar')
+        wokeTouchRef.current = e.pointerType !== 'mouse' && idleRef.current && !inBar
+      }}
       onKeyDown={(e) => {
         // Forward and back are the viewer's keys; here only where they would
         // reach or leave the end, which the viewer does not know about.
@@ -401,6 +442,10 @@ function SlideShow({
         }
       }}
       onClick={(e) => {
+        if (wokeTouchRef.current) {
+          wokeTouchRef.current = false
+          return
+        }
         // The left third goes back; anywhere else forward.
         const r = e.currentTarget.getBoundingClientRect()
         step(e.clientX - r.left < r.width / 3 ? -1 : 1)
@@ -441,32 +486,32 @@ function SlideShow({
  * slide. A mouse drag is a selection and never a swipe.
  */
 function useSwipe(enabled: boolean, onSwipe: (dir: 1 | -1) => void) {
-  const start = useRef<{ x: number; y: number; id: number } | null>(null)
+  const trackerRef = useRef<SwipeTracker | null>(null)
   const swiped = useRef(onSwipe)
   useLayoutEffect(() => {
     swiped.current = onSwipe
   })
-  return useMemo(
-    () => ({
+  return useMemo(() => {
+    const get = () => (trackerRef.current ??= createSwipe())
+    return {
       onPointerDown: (e: React.PointerEvent) => {
-        if (!enabled || e.pointerType === 'mouse' || !e.isPrimary) return
-        start.current = { x: e.clientX, y: e.clientY, id: e.pointerId }
+        get().down(enabled, e.pointerType, e.isPrimary, e.pointerId, e.clientX, e.clientY)
       },
       onPointerUp: (e: React.PointerEvent) => {
-        const st = start.current
-        start.current = null
-        if (!st || st.id !== e.pointerId) return
-        const dx = e.clientX - st.x
-        const dy = e.clientY - st.y
-        if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.5) return
-        swiped.current(dx < 0 ? 1 : -1)
+        const dir = get().up(e.pointerId, e.clientX, e.clientY)
+        if (dir !== 0) swiped.current(dir)
       },
       onPointerCancel: () => {
-        start.current = null
+        get().cancel()
       },
-    }),
-    [enabled],
-  )
+      onClickCapture: (e: React.MouseEvent) => {
+        if (get().consumeClick()) {
+          e.preventDefault()
+          e.stopPropagation()
+        }
+      },
+    }
+  }, [enabled])
 }
 
 function NoteLine({ text, ranges }: { text: string; ranges: { start: number; end: number; current: boolean }[] | undefined }) {
@@ -500,6 +545,7 @@ export function SlidesFooter({
   notes,
   onNotes,
   onPresent,
+  onGoTo,
   zoomControls,
   copied,
 }: {
@@ -511,6 +557,7 @@ export function SlidesFooter({
   notes: boolean
   onNotes: () => void
   onPresent: () => void
+  onGoTo?: () => void
   zoomControls: React.ReactNode
   copied: boolean
 }) {
@@ -521,9 +568,34 @@ export function SlidesFooter({
       className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-hairline px-3 py-1.5 text-vp-xs text-ink-2"
     >
       {source ? (
-        <span className="tabular" data-testid="viewer-lines">
-          {t('preview.lines', { n: lines.toLocaleString() })}
-        </span>
+        onGoTo && lines > 0 ? (
+          <button
+            type="button"
+            onClick={onGoTo}
+            data-testid="viewer-lines"
+            title={t('viewer.goto')}
+            className="tabular inline-flex items-center rounded-md px-1 -mx-1 hover:bg-surface-2 hover:text-ink"
+          >
+            {t('preview.lines', { n: lines.toLocaleString() })}
+          </button>
+        ) : (
+          <span className="tabular" data-testid="viewer-lines">
+            {t('preview.lines', { n: lines.toLocaleString() })}
+          </span>
+        )
+      ) : onGoTo ? (
+        <button
+          type="button"
+          onClick={onGoTo}
+          data-testid="viewer-page"
+          data-page={slide + 1}
+          aria-live="polite"
+          title={t('slides.goto')}
+          className="tabular inline-flex items-center rounded-md px-1 -mx-1 hover:bg-surface-2 hover:text-ink"
+        >
+          {t('slides.of', { i: (slide + 1).toLocaleString(), n: deck.slides.length.toLocaleString() })}
+          {deck.slides[slide]?.hidden && ` · ${t('slides.hidden')}, ${t('slides.hiddenNote')}`}
+        </button>
       ) : (
         <span className="tabular" data-testid="viewer-page" data-page={slide + 1} aria-live="polite">
           {t('slides.of', { i: (slide + 1).toLocaleString(), n: deck.slides.length.toLocaleString() })}
@@ -538,7 +610,7 @@ export function SlidesFooter({
           <span
             data-testid="slides-skipped"
             title={Object.entries(deck.skipped)
-              .map(([k, n]) => `${k} × ${n}`)
+              .map(([k, n]) => `${safeText(k)} × ${n}`)
               .join(', ')}
           >
             {t('slides.notDrawn', { n: skipped.toLocaleString() })}

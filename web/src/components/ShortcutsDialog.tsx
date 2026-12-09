@@ -59,6 +59,8 @@ export function shortcutLines(mac: boolean, side: 'terminal' | 'panel'): { title
     { combo: ['N'], what: 'keys.viewerNumbers' },
     { combo: ['S'], what: 'keys.viewerSource' },
     { combo: ['PgUp', 'PgDn', 'G', `${k.shift}G`], what: 'keys.viewerPages' },
+    { combo: ['←', '→', 'Space', 'Home', 'End'], what: 'keys.viewerSlides' },
+    { combo: ['P', 'N'], what: 'keys.viewerPresent' },
     { combo: ['←', '→'], what: 'keys.viewerTables' },
     { combo: ['+', '−', '0'], what: 'keys.viewerZoom' },
     { combo: ['D'], what: 'keys.viewerDownload' },
@@ -137,7 +139,14 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
           <h2 id="vp-keys-title" className="flex-1 text-vp-lg font-semibold tracking-tight text-ink">
             {t('keys.title')}
           </h2>
-          <button type="button" onClick={onClose} title={t('keys.close')} data-testid="shortcuts-close" className="vp-control">
+          <button
+            type="button"
+            onClick={onClose}
+            title={t('keys.close')}
+            aria-label={t('keys.close')}
+            data-testid="shortcuts-close"
+            className="vp-control vp-tap"
+          >
             <X size={15} />
           </button>
         </header>

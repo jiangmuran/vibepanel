@@ -47,6 +47,10 @@ interface Grant {
 
 const grants = new Map<string, Promise<Grant>>()
 
+export function clearPluginGrants(): void {
+  grants.clear()
+}
+
 function grantFor(plugin: string): Promise<Grant> {
   const cached = grants.get(plugin)
   if (cached) {
@@ -90,6 +94,7 @@ export function PluginFrame({
 }) {
   const lang = useLang()
   const frame = useRef<HTMLIFrameElement | null>(null)
+  const confirmAbort = useRef<AbortController | null>(null)
   const [grant, setGrant] = useState<Grant | null>(null)
   const [failed, setFailed] = useState('')
   const [height, setHeight] = useState(160)
@@ -103,6 +108,16 @@ export function PluginFrame({
     [fetched, wantKey],
   )
   const name = textIn(plugin.name, lang)
+
+  // Any pending confirmation raised by this frame is dismissed when the frame
+  // unmounts or reloads onto a fresh document.
+  useEffect(
+    () => () => {
+      confirmAbort.current?.abort()
+      confirmAbort.current = null
+    },
+    [plugin.id, grant?.grant, reloads],
+  )
 
   useEffect(() => {
     let cancelled = false
@@ -201,15 +216,28 @@ export function PluginFrame({
             params: { name, text: safeText(msg.text) } })
           answer(msg.id, true)
           return
-        case 'confirm':
-          void askConfirm({
-            title: safeText(msg.title),
-            body: safeText(msg.body) || undefined,
-            confirm: safeText(msg.confirm) || t('plg.ok'),
-            cancel: safeText(msg.cancel) || t('ask.cancel'),
-            destructive: msg.destructive,
-          }).then((yes) => answer(msg.id, yes))
+        case 'confirm': {
+          if (confirmAbort.current !== null) {
+            answer(msg.id, false)
+            return
+          }
+          const ac = new AbortController()
+          confirmAbort.current = ac
+          void askConfirm(
+            {
+              title: safeText(msg.title),
+              body: safeText(msg.body) || undefined,
+              confirm: safeText(msg.confirm) || t('plg.ok'),
+              cancel: safeText(msg.cancel) || t('ask.cancel'),
+              destructive: msg.destructive,
+            },
+            ac.signal,
+          ).then((yes) => {
+            if (confirmAbort.current === ac) confirmAbort.current = null
+            if (!ac.signal.aborted) answer(msg.id, yes)
+          })
           return
+        }
         case 'menu':
           // A menu anchored to a frame is a later rung's work; a frame asked
           // today is answered honestly with nothing chosen.

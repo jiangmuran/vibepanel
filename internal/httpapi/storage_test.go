@@ -221,3 +221,76 @@ func TestAStorageLocationIsNeverAProject(t *testing.T) {
 		t.Fatal("the pasted sweep deleted a project's file")
 	}
 }
+
+// Symlinks on either side -- DataDir, a project's path, or a not-yet-created
+// leaf under a symlinked parent -- cannot hide an overlap across temp, pasted
+// or pages.root, and DataDir/sub is refused for pasted and pages.root too.
+func TestStorageAndPagesRootResolveSymlinkAncestorsAndDataDir(t *testing.T) {
+	ts, srv := newTestServer(t)
+	realData := srv.Cfg.DataDir
+	symData := filepath.Join(t.TempDir(), "sym-data")
+	if err := os.Symlink(realData, symData); err != nil {
+		t.Fatal(err)
+	}
+	srv.Cfg.DataDir = symData
+
+	// Pasted inside DataDir/sub or containing DataDir is refused, even via the
+	// real target while DataDir is configured through a symlink.
+	for _, bad := range []string{
+		filepath.Join(realData, "sub"),
+		filepath.Join(symData, "sub"),
+		realData,
+		filepath.Dir(realData),
+	} {
+		for _, route := range []string{"/api/settings/storage/temp", "/api/settings/storage/pasted", "/api/settings/pages/root"} {
+			code, body := doJSON(t, ts, http.MethodPut, route, fmt.Sprintf(`{"dir":%q}`, bad))
+			if code != http.StatusBadRequest || !strings.Contains(string(body), codeStorageOverlap) {
+				t.Fatalf("PUT %s dir=%s = %d: %s, want 400 %s", route, bad, code, body, codeStorageOverlap)
+			}
+		}
+	}
+	// The exact default pasted/ and pages/ folders remain allowed.
+	if code, body := doJSON(t, ts, http.MethodPut, "/api/settings/storage/pasted", fmt.Sprintf(`{"dir":%q}`, filepath.Join(realData, "pasted"))); code != http.StatusOK {
+		t.Fatalf("default pasted via realData = %d: %s", code, body)
+	}
+	if code, body := doJSON(t, ts, http.MethodPut, "/api/settings/pages/root", fmt.Sprintf(`{"dir":%q}`, filepath.Join(realData, "pages"))); code != http.StatusOK {
+		t.Fatalf("default pages via realData = %d: %s", code, body)
+	}
+
+	// Non-existent leaf under a symlinked project parent (/tmp/sym_proj/newleaf)
+	// AND a project registered via a symlink while storage names the real leaf.
+	realProj := filepath.Join(t.TempDir(), "real-proj")
+	if err := os.Mkdir(realProj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symProj := filepath.Join(t.TempDir(), "sym-proj")
+	if err := os.Symlink(realProj, symProj); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := doJSON(t, ts, http.MethodPost, "/api/projects", fmt.Sprintf(`{"path":%q,"name":"symproj"}`, symProj)); code != http.StatusCreated {
+		t.Fatalf("create project = %d: %s", code, body)
+	}
+	for _, leaf := range []string{
+		filepath.Join(symProj, "newleaf"),
+		filepath.Join(realProj, "nested", "newleaf"),
+	} {
+		for _, route := range []string{"/api/settings/storage/temp", "/api/settings/storage/pasted", "/api/settings/pages/root"} {
+			code, body := doJSON(t, ts, http.MethodPut, route, fmt.Sprintf(`{"dir":%q}`, leaf))
+			if code != http.StatusBadRequest || !strings.Contains(string(body), codeStorageOverlap) {
+				t.Fatalf("PUT %s dir=%s = %d: %s, want 400 %s", route, leaf, code, body, codeStorageOverlap)
+			}
+			if _, err := os.Stat(leaf); !os.IsNotExist(err) {
+				t.Fatalf("refused %s created %s on disk", route, leaf)
+			}
+		}
+	}
+
+	// pages.root also refuses overlapping temp or custom pasted roots.
+	customTemp := filepath.Join(t.TempDir(), "custom-temp")
+	if code, body := doJSON(t, ts, http.MethodPut, "/api/settings/storage/temp", fmt.Sprintf(`{"dir":%q}`, customTemp)); code != http.StatusOK {
+		t.Fatalf("set temp = %d: %s", code, body)
+	}
+	if code, body := doJSON(t, ts, http.MethodPut, "/api/settings/pages/root", fmt.Sprintf(`{"dir":%q}`, filepath.Join(customTemp, "pages"))); code != http.StatusBadRequest {
+		t.Fatalf("pages.root inside temp = %d: %s", code, body)
+	}
+}

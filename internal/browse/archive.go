@@ -109,7 +109,7 @@ func ListArchive(r io.ReaderAt, size int64, name string) (*ArchiveListing, error
 		// A SectionReader seeks, and archive/tar seeks over an entry's bytes
 		// when it can: what a plain tar costs is its headers.
 		b := &budget{r: io.NewSectionReader(r, 0, size), left: tarSpecialMaxBytes}
-		return listTar(b, b, "tar", tarSpecialMaxBytes)
+		return listTar(b, "tar", tarSpecialMaxBytes, b)
 	}
 	return nil, refuse("this is not a zip, tar or gzip archive")
 }
@@ -148,7 +148,16 @@ var errBudget = errors.New("read budget spent")
 // instead of trying to seek a gzip stream.
 type nonSeeking struct{ io.Reader }
 
-func listTar(r io.Reader, b *budget, format string, limit int64) (*ArchiveListing, error) {
+func anyBudgetHit(bs []*budget) bool {
+	for _, b := range bs {
+		if b != nil && b.hit {
+			return true
+		}
+	}
+	return false
+}
+
+func listTar(r io.Reader, format string, limit int64, budgets ...*budget) (*ArchiveListing, error) {
 	l := &ArchiveListing{Format: format, Entries: []ArchiveEntry{}}
 	tr := tar.NewReader(r)
 	for {
@@ -157,7 +166,7 @@ func listTar(r io.Reader, b *budget, format string, limit int64) (*ArchiveListin
 			return l, nil
 		}
 		if err != nil {
-			if b.hit {
+			if anyBudgetHit(budgets) {
 				l.Truncated = true
 				l.Note = fmt.Sprintf("Listing stopped after reading %d MB of the archive.", limit>>20)
 				return l, nil
@@ -189,20 +198,27 @@ func listTar(r io.Reader, b *budget, format string, limit int64) (*ArchiveListin
 // listGzip is a compressed tar, or one compressed file. Which is decided from
 // the first 512 bytes inflated: a tar header's checksum holds or it does not.
 func listGzip(r io.ReaderAt, size int64, name string) (*ArchiveListing, error) {
-	zr, err := gzip.NewReader(io.NewSectionReader(r, 0, size))
+	// Bound the header + 512-byte tar probe to 1 MiB of compressed input so an
+	// unterminated multi-GB FNAME or FCOMMENT cannot grow heap without limit.
+	zr, err := gzip.NewReader(io.NewSectionReader(r, 0, min(size, 1<<20)))
 	if err != nil {
 		return nil, refuse("the gzip stream is damaged: %v", err)
 	}
+	defer zr.Close()
 	zr.Multistream(false)
 	block := make([]byte, 512)
 	n, err := io.ReadFull(zr, block)
 	if err == nil && tarHeader(block[:n]) {
-		zr, err = gzip.NewReader(io.NewSectionReader(r, 0, size))
+		// Bound both the compressed stream (against empty deflate sync-block
+		// floods that produce zero inflated bytes) and the inflated stream.
+		comp := &budget{r: io.NewSectionReader(r, 0, size), left: tgzMaxBytes}
+		full, err := gzip.NewReader(comp)
 		if err != nil {
 			return nil, refuse("the gzip stream is damaged: %v", err)
 		}
-		b := &budget{r: zr, left: tgzMaxBytes}
-		return listTar(nonSeeking{b}, b, "tar.gz", tgzMaxBytes)
+		defer full.Close()
+		decomp := &budget{r: full, left: tgzMaxBytes}
+		return listTar(nonSeeking{decomp}, "tar.gz", tgzMaxBytes, comp, decomp)
 	}
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil, refuse("the gzip stream is damaged: %v", err)

@@ -1,8 +1,10 @@
 import { lazy, Suspense, useCallback, type ComponentProps, type ComponentType, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
   Code2,
+  Copy,
   Download,
   Eye,
   FileQuestion,
@@ -64,81 +66,52 @@ import { lineSeparator } from './editlangs'
 import type { EditorHandle } from './FileEditor'
 import { LeavingPortal } from '../Presence'
 import type { Deck } from './slides/model'
-import { SLIDES_MAX_BYTES, stepSlide } from './slides/step'
+import { presentSlide, SLIDES_MAX_BYTES, stepSlide } from './slides/step'
+
+function StaleChunk() {
+  return <p className="px-5 py-4 text-vp-base text-ink-2">{t('viewer.stale')}</p>
+}
+const staleChunk = () => ({ default: StaleChunk })
 
 /**
  * The document renderer, fetched the first time a Markdown file is opened.
  * The parser is most of a hundred kilobytes that a log or a picture never
  * needs, so it is a chunk of its own (bundle.test.ts).
  */
-const Markdown = lazy(() =>
-  import('./Markdown').catch(() => ({
-    // A tab older than the panel: an upgrade replaced the chunk it knows the
-    // name of. Said in the document's place, as lazy.tsx does for the viewer.
-    default: () => <p className="px-5 py-4 text-vp-base text-ink-2">{t('viewer.stale')}</p>,
-  })),
-)
+const Markdown = lazy(() => import('./Markdown').catch(staleChunk))
 
 /**
  * A notebook's cells, fetched the first time one is opened. Its markdown
  * cells are the document renderer's, so it shares that chunk.
  */
-const Notebook = lazy(() =>
-  import('./NotebookView').catch(() => ({
-    default: () => <p className="px-5 py-4 text-vp-base text-ink-2">{t('viewer.stale')}</p>,
-  })),
-)
+const Notebook = lazy(() => import('./NotebookView').catch(staleChunk))
 
 /** A font's specimen: small, but only a font file ever needs it. */
-const FontSpecimen = lazy(() =>
-  import('./FontSpecimen').catch(() => ({
-    default: () => <p className="px-5 py-4 text-vp-base text-ink-2">{t('viewer.stale')}</p>,
-  })),
-)
+const FontSpecimen = lazy(() => import('./FontSpecimen').catch(staleChunk))
+
+/**
+ * The editor: CodeMirror, fetched the first time a file is edited, and never
+ * by somebody who only reads (bundle.test.ts).
+ */
+const FileEditor = lazy(() => import('./FileEditor').catch(staleChunk))
 
 /**
  * pdf.js, fetched the first time a PDF is opened: a few hundred kilobytes,
  * and its worker another file again (bundle.test.ts).
  */
-/**
- * The editor: CodeMirror, fetched the first time a file is edited, and never
- * by somebody who only reads (bundle.test.ts).
- */
-const FileEditor = lazy(() =>
-  import('./FileEditor').catch(() => ({
-    default: () => <p className="px-5 py-4 text-vp-base text-ink-2">{t('viewer.stale')}</p>,
-  })),
-)
-
-const PdfView = lazy(() =>
-  import('./PdfView').catch(() => ({
-    default: () => <p className="px-5 py-4 text-vp-base text-ink-2">{t('viewer.stale')}</p>,
-  })),
-)
+const PdfView = lazy(() => import('./PdfView').catch(staleChunk))
 
 /**
  * A deck's slides, fetched the first time one is opened; the reader is a
  * chunk of its own beside it (slides/load.ts), so neither is in the viewer.
  */
-const SlidesView = lazy(() =>
-  import('./SlidesView').catch(() => ({
-    default: () => <p className="px-5 py-4 text-vp-base text-ink-2">{t('viewer.stale')}</p>,
-  })),
-)
+const SlidesView = lazy(() => import('./SlidesView').catch(staleChunk))
 
 /** An archive's table of contents: only an archive needs it. */
-const ArchiveView = lazy(() =>
-  import('./ArchiveView').catch(() => ({
-    default: () => <p className="px-5 py-4 text-vp-base text-ink-2">{t('viewer.stale')}</p>,
-  })),
-)
+const ArchiveView = lazy(() => import('./ArchiveView').catch(staleChunk))
 
 /** A database's tables and rows: only a database needs it. */
-const SqliteView = lazy(() =>
-  import('./SqliteView').catch(() => ({
-    default: () => <p className="px-5 py-4 text-vp-base text-ink-2">{t('viewer.stale')}</p>,
-  })),
-)
+const SqliteView = lazy(() => import('./SqliteView').catch(staleChunk))
 
 /** Their footers, from the same chunks: nothing else needs them either. */
 // A footer that did not arrive is no footer: the body says the tab is stale.
@@ -271,7 +244,7 @@ export function FileViewer(props: ViewerProps) {
         // backdrop is the container, and a container query never applies to
         // the container itself -- `@2xl:items-center` there did nothing and
         // the dialog sat against the top edge.
-        className="vp-panel-in flex h-full w-full max-w-5xl flex-col overflow-hidden border-hairline bg-surface shadow-xl outline-none @2xl:mx-4 @2xl:h-[88vh] @2xl:self-center @2xl:rounded-vp @2xl:border"
+        className="vp-panel-in vp-safe-bottom flex h-full w-full max-w-5xl flex-col overflow-hidden border-hairline bg-surface shadow-xl outline-none @2xl:mx-4 @2xl:h-[88vh] @2xl:self-center @2xl:rounded-vp @2xl:border"
       >
         <FileContent
           key={props.entry.path}
@@ -514,6 +487,11 @@ function FileContent({
       return !n
     })
   }
+  const startPresenting = () => {
+    if (view.kind !== 'slides') return
+    setPageNow((n) => presentSlide(view.deck, n))
+    setPresenting(true)
+  }
   /** One slide on, or back; past the hidden ones while presenting. */
   const stepSlides = (dir: 1 | -1) => {
     if (view.kind !== 'slides') return
@@ -641,10 +619,21 @@ function FileContent({
   }
   const openFind = () => {
     if (!plain && !structured && !pdf && !slides) return
+    const alreadyOpen = findOpen
     setGotoOpen(false)
     setFindOpen(true)
-    // Selected, so a second Ctrl+F replaces the query instead of appending.
-    requestAnimationFrame(() => findRef.current?.select())
+    // Selected when already open (or holding a previous query), so a second
+    // Ctrl+F replaces the query instead of appending — never in a late rAF
+    // over a freshly opened empty input where immediate typing has already
+    // put characters that `.select()` would overwrite.
+    if (alreadyOpen) {
+      findRef.current?.focus()
+      findRef.current?.select()
+    } else if (query !== '') {
+      requestAnimationFrame(() => {
+        if (findRef.current && findRef.current.value === query) findRef.current.select()
+      })
+    }
   }
   const focusBody = () =>
     (boxRef.current?.querySelector<HTMLElement>('[data-testid="viewer-text"], [data-testid="viewer-pdf"]') ?? boxRef.current)?.focus()
@@ -718,12 +707,21 @@ function FileContent({
       case 'find':
         openFind()
         return
-      case 'goToLine':
+      case 'goToLine': {
         if (!plain && !((pdf || slides) && pageCount > 0)) return
+        const alreadyGoto = gotoOpen
         setFindOpen(false)
         setGotoOpen(true)
-        requestAnimationFrame(() => gotoRef.current?.select())
+        if (alreadyGoto) {
+          gotoRef.current?.focus()
+          gotoRef.current?.select()
+        } else if (gotoValue !== '') {
+          requestAnimationFrame(() => {
+            if (gotoRef.current && gotoRef.current.value === gotoValue) gotoRef.current.select()
+          })
+        }
         return
+      }
       case 'nextMatch':
         step(1)
         return
@@ -774,7 +772,13 @@ function FileContent({
         else toPage(pageNow + 1)
         return
       case 'present':
-        if (slides) setPresenting((p) => !p)
+        if (slides) {
+          if (presenting) setPresenting(false)
+          else startPresenting()
+        }
+        return
+      case 'toggleNotes':
+        if (slides) toggleNotes()
         return
       case 'firstPage':
         toPage(0)
@@ -852,7 +856,7 @@ function FileContent({
 
   return (
     <div data-testid="viewer-content" data-kind={view.kind} className="contents">
-      <header className="flex shrink-0 flex-col gap-1.5 border-b border-hairline px-3 py-2">
+      <header className="vp-safe-pad-top flex shrink-0 flex-col gap-1.5 border-b border-hairline px-3 pb-2">
         <div className="flex min-w-0 items-center gap-2">
           <nav aria-label={t('viewer.path')} className="flex min-w-0 flex-1 items-center gap-0.5 text-vp-sm text-ink-2">
             {trail.map((c, i) => (
@@ -1036,6 +1040,17 @@ function FileContent({
               </button>
             )
           )}
+          <button
+            type="button"
+            onClick={copyPath}
+            data-testid="viewer-copy-path"
+            title={copied ? t('viewer.pathCopied') : t('viewer.path')}
+            aria-label={copied ? t('viewer.pathCopied') : t('viewer.path')}
+            className="vp-control vp-tap text-vp-xs"
+          >
+            {copied ? <Check size={12} /> : <Copy size={12} />}
+            <span className="hidden @2xl:inline">{copied ? t('viewer.pathCopied') : t('viewer.path')}</span>
+          </button>
           <button
             type="button"
             onClick={download}
@@ -1282,9 +1297,17 @@ function FileContent({
         >
           {pageCount > 0 && (
             <>
-              <span className="tabular" data-testid="viewer-page" data-page={pageNow + 1} aria-live="polite">
+              <button
+                type="button"
+                onClick={() => act('goToLine')}
+                data-testid="viewer-page"
+                data-page={pageNow + 1}
+                aria-live="polite"
+                title={t('viewer.gotoPage')}
+                className="tabular inline-flex items-center rounded-md px-1 -mx-1 hover:bg-surface-2 hover:text-ink"
+              >
                 {t('viewer.pageOf', { i: (pageNow + 1).toLocaleString(), n: pageCount.toLocaleString() })}
-              </span>
+              </button>
               <span aria-hidden="true">·</span>
             </>
           )}
@@ -1304,7 +1327,8 @@ function FileContent({
             size={entry.size}
             notes={notes}
             onNotes={toggleNotes}
-            onPresent={() => setPresenting(true)}
+            onPresent={startPresenting}
+            onGoTo={() => act('goToLine')}
             zoomControls={<ZoomControls zoom={zoom} onStep={zoomStep} onTo={zoomTo} />}
             copied={copied}
           />
@@ -1317,7 +1341,7 @@ function FileContent({
       )}
       {view.kind === 'sqlite' && (
         <Suspense fallback={null}>
-          <SqliteFooter db={view.db} copied={copied} source={source} lines={lines.length} />
+          <SqliteFooter db={view.db} copied={copied} source={source} lines={lines.length} onGoTo={() => act('goToLine')} />
         </Suspense>
       )}
       {view.kind === 'binary' && (
@@ -1357,13 +1381,25 @@ function FileContent({
               <span aria-hidden="true">·</span>
             </>
           )}
-          <span className="tabular" data-testid="viewer-lines">
-            {lines.length === 0
-              ? t('preview.empty')
-              : lines.length === 1
-                ? t('preview.oneLine')
-                : t('preview.lines', { n: lines.length.toLocaleString() })}
-          </span>
+          {plain && lines.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => act('goToLine')}
+              data-testid="viewer-lines"
+              title={t('viewer.goto')}
+              className="tabular inline-flex items-center rounded-md px-1 -mx-1 hover:bg-surface-2 hover:text-ink"
+            >
+              {lines.length === 1 ? t('preview.oneLine') : t('preview.lines', { n: lines.length.toLocaleString() })}
+            </button>
+          ) : (
+            <span className="tabular" data-testid="viewer-lines">
+              {lines.length === 0
+                ? t('preview.empty')
+                : lines.length === 1
+                  ? t('preview.oneLine')
+                  : t('preview.lines', { n: lines.length.toLocaleString() })}
+            </span>
+          )}
           <span aria-hidden="true">·</span>
           <span data-testid="viewer-encoding">{view.encoding ?? 'UTF-8'}</span>
           {lineEndings(view.text) !== 'none' && (

@@ -4,6 +4,7 @@ import { api } from '../../protocol/api'
 import type { SettingsInfo } from '../../protocol/wire'
 import { t } from '../../i18n'
 import { showToast } from '../toasts'
+import { useSettingsDirty } from './dirty'
 import { Section } from './parts'
 
 /**
@@ -29,6 +30,7 @@ export function TimeZone({ info }: { info: SettingsInfo | null }) {
 
   const current = info?.timezone ?? ''
   const value = draft ?? current
+  useSettingsDirty('timezone', draft !== null && value !== current)
 
   const save = (zone: string) => {
     setBusy(true)
@@ -55,6 +57,7 @@ export function TimeZone({ info }: { info: SettingsInfo | null }) {
           value={value}
           onChange={(e) => setDraft(e.target.value)}
           placeholder={t('tzone.machine')}
+          aria-label={t('tzone.title')}
           data-testid="tz-input"
           spellCheck={false}
           autoCapitalize="off"

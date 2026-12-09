@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { FlaskConical, Terminal as TerminalIcon } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { FlaskConical, Terminal as TerminalIcon, X } from 'lucide-react'
 
 import type { LaunchProfile } from '../protocol/wire'
 import { envCount, profileLabel } from './profiles'
@@ -8,7 +8,7 @@ import { safeText } from './text'
 import { api } from '../protocol/api'
 import { keptSpan } from './tempTime'
 import { t, useLang } from '../i18n'
-import { useLeaving } from './Presence'
+import { useDialogFocus } from './useDialogFocus'
 
 /**
  * Which profile to start a session with.
@@ -48,6 +48,7 @@ export function LaunchPicker({
   onClose: () => void
 }) {
   useLang()
+  const dialogRef = useRef<HTMLDivElement>(null)
   const first = useRef<HTMLButtonElement>(null)
   // The idle rule, read rather than assumed, so the sentence about when the
   // directory goes is the setting and not the default.
@@ -65,21 +66,13 @@ export function LaunchPicker({
     }
   }, [temp])
 
-  useEffect(() => {
+  // Layout effect so the first profile already has focus before useDialogFocus
+  // inspects the dialog on open (otherwise the header close button would win).
+  useLayoutEffect(() => {
     first.current?.focus()
   }, [])
 
-  const leaving = useLeaving()
-  useEffect(() => {
-    // Closed and playing its exit (Presence): a second Escape or Enter is
-    // not an answer to anything.
-    if (leaving) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, leaving])
+  useDialogFocus(dialogRef, onClose)
 
   return (
     <div
@@ -88,6 +81,10 @@ export function LaunchPicker({
       data-testid="launch-backdrop"
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="vp-launch-title"
         className="vp-panel-in flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-vp border border-hairline bg-surface shadow-xl"
         onClick={(e) => e.stopPropagation()}
         // Up and down walk the options, as in every list of choices: the
@@ -106,13 +103,23 @@ export function LaunchPicker({
       >
         <div className="flex shrink-0 items-center gap-2 border-b border-hairline px-4 py-2.5">
           {temp ? (
-            <FlaskConical size={14} className="shrink-0 text-ink-2" />
+            <FlaskConical size={14} className="shrink-0 text-ink-2" aria-hidden="true" />
           ) : (
-            <TerminalIcon size={14} className="shrink-0 text-ink-2" />
+            <TerminalIcon size={14} className="shrink-0 text-ink-2" aria-hidden="true" />
           )}
-          <span className="min-w-0 flex-1 text-vp-md font-semibold">
+          <span id="vp-launch-title" className="min-w-0 flex-1 text-vp-md font-semibold">
             {temp ? t('temp.pickTitle') : t('profile.pick')}
           </span>
+          <button
+            type="button"
+            onClick={onClose}
+            data-testid="launch-close"
+            title={t('settings.close')}
+            aria-label={t('settings.close')}
+            className="vp-control vp-tap"
+          >
+            <X size={14} />
+          </button>
         </div>
         {temp && (
           <div data-testid="temp-explain" className="shrink-0 border-b border-hairline px-4 py-2.5 text-vp-sm leading-relaxed text-ink-2">

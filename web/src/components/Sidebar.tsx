@@ -418,6 +418,13 @@ export function Sidebar(props: SidebarProps) {
   // landed, or its sessions would appear under a name still in flight.
   const folded = liftedProject ?? (drag.landed?.kind === 'project' ? drag.landed.id : null)
 
+  // Collapsing to the icon rail while a drag or hold is in progress unmounts
+  // the list nav without unmounting Sidebar; cancel cleanly so global drag
+  // flags and timers never outlive the list.
+  useEffect(() => {
+    if (!expanded && !overlay) drag.cancel()
+  }, [expanded, overlay, drag])
+
   // Collapsed, the sidebar is a rail of project badges carrying a single
   // status each. It exists so a wide terminal is not paying 260px for a list
   // the user only consults when switching tasks.
@@ -435,6 +442,7 @@ export function Sidebar(props: SidebarProps) {
             type="button"
             onClick={props.onToggle}
             title={t('app.projects')}
+            aria-label={t('app.projects')}
             className="vp-control"
           >
             <PanelLeft size={15} />
@@ -477,7 +485,7 @@ export function Sidebar(props: SidebarProps) {
               type="button"
               data-testid="rail-project"
               onClick={props.onToggle}
-              title={`${projectLabel(p)} — ${list.length} session(s)`}
+              title={t('sidebar.railProject', { name: projectLabel(p), n: list.length })}
               // shrink-0, or the scroller above never gets a chance.
               //
               // Flex children compress before they overflow, so a rail with
@@ -530,6 +538,7 @@ export function Sidebar(props: SidebarProps) {
           type="button"
           onClick={props.onAddProject}
           title={t('app.addProject')}
+          aria-label={t('app.addProject')}
           data-testid="add-project"
           className="vp-control mt-1"
         >
@@ -788,14 +797,14 @@ export function Sidebar(props: SidebarProps) {
                       }`}
                     >
                       {s.exitStatus === EXIT_VANISHED
-                        ? 'gone'
+                        ? t('session.gone')
                         : s.exitStatus === 0
-                          ? 'exited'
-                          : `exit ${s.exitStatus}`}
+                          ? t('session.exited')
+                          : t('session.exitCode', { n: s.exitStatus })}
                     </span>
                   )}
                   {!isLive && !s.exited && (
-                    <span className="shrink-0 text-vp-xs text-ink-2">idle</span>
+                    <span className="shrink-0 text-vp-xs text-ink-2">{t('session.idle')}</span>
                   )}
                   {/* Where an unsandboxed plugin may draw beside a session
                       (docs/plugins.md §7, host.slots.add): a placeholder the
@@ -906,6 +915,7 @@ export function Sidebar(props: SidebarProps) {
           type="button"
           onClick={props.onToggle}
           title={overlay ? t('settings.close') : t('sidebar.collapse')}
+          aria-label={overlay ? t('settings.close') : t('sidebar.collapse')}
           className="vp-control -ml-1"
         >
           {overlay ? <ChevronLeft size={15} /> : <PanelLeft size={15} />}
@@ -951,6 +961,7 @@ export function Sidebar(props: SidebarProps) {
           type="button"
           onClick={props.onAddProject}
           title={t('app.addProject')}
+          aria-label={t('app.addProject')}
           data-testid="add-project"
           className={`vp-control ${
             props.projectOrder === 'manual' || props.hasProjectOrder ? '' : 'ml-auto'

@@ -208,14 +208,18 @@ func (d *DB) ArchivedProjectAt(ctx context.Context, path string) (Project, error
 // one, which is the one fact the archived list exists to keep straight.
 func (d *DB) ArchiveProject(ctx context.Context, id string, auto bool) error {
 	res, err := d.sql.ExecContext(ctx,
-		`UPDATE projects SET archived_at = ?, archived_auto = ? WHERE id = ? AND archived_at IS NULL`,
+		`UPDATE projects SET archived_at = ?, archived_auto = ? WHERE id = ? AND archived_at IS NULL AND ephemeral = 0`,
 		now(), auto, id)
 	if err != nil {
 		return fmt.Errorf("store: archive project: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		if _, err := d.GetProject(ctx, id); err != nil {
+		p, err := d.GetProject(ctx, id)
+		if err != nil {
 			return err
+		}
+		if p.Ephemeral {
+			return ErrEphemeralProject
 		}
 		return ErrAlreadyArchived
 	}
@@ -224,6 +228,10 @@ func (d *DB) ArchiveProject(ctx context.Context, id string, auto bool) error {
 
 // ErrAlreadyArchived is ArchiveProject on a project that is already hidden.
 var ErrAlreadyArchived = errors.New("store: project is already archived")
+
+// ErrEphemeralProject is ArchiveProject on a temporary workspace, which is
+// kept or disposed rather than archived.
+var ErrEphemeralProject = errors.New("ephemeral workspace cannot be archived")
 
 // RestoreProject puts an archived project back in the sidebar.
 //
@@ -308,6 +316,7 @@ func (d *DB) IdleProjects(ctx context.Context, cutoff int64) ([]Project, error) 
 // agent and goes with the workspace -- and an agent whose process has exited
 // is not running either, so a forgotten dead session still runs out.
 const ephemeralExpired = `p.ephemeral = 1
+		  AND p.archived_at IS NULL
 		  AND p.last_active_at < ?1
 		  AND p.created_at < ?1
 		  AND ` + idleTouch + `

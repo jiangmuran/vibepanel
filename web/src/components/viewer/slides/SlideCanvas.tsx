@@ -2,6 +2,7 @@ import { createContext, memo, useContext, useId, useMemo } from 'react'
 import { Film, ImageOff, Link2, Music } from 'lucide-react'
 
 import { t } from '../../../i18n'
+import { safeBody, safeText } from '../../text'
 import { ChartView } from './ChartView'
 import { CanvasContext, FALLBACK_FONTS, fontStack } from './env'
 import type { Box, Cell, El, Fill, Line, Para, Run, Slide, TextBody } from './model'
@@ -106,12 +107,13 @@ function Paragraph({ p, scale, lineReduce, first }: { p: Para; scale: number; li
   const lh = p.lineHeight
   const lineHeight = !lh ? 1.2 * (1 - lineReduce) : 'px' in lh ? `${lh.px * scale}px` : 1.2 * lh.mult * (1 - lineReduce)
   // Where each run starts in the paragraph's text, for find's ranges.
+  const texts = p.runs.map((r) => (r.br ? '\n' : safeBody(r.text)))
   const starts: number[] = []
-  p.runs.reduce((at, r) => {
+  texts.reduce((at, text) => {
     starts.push(at)
-    return at + r.text.length
+    return at + text.length
   }, 0)
-  const empty = !p.runs.some((r) => r.text && !r.br)
+  const empty = !p.runs.some((r, i) => texts[i] && !r.br)
   return (
     <p
       style={{
@@ -142,13 +144,13 @@ function Paragraph({ p, scale, lineReduce, first }: { p: Para; scale: number; li
           {p.bullet.media && env.media.get(p.bullet.media) ? (
             <img src={env.media.get(p.bullet.media)} alt="" style={{ height: '0.8em', verticalAlign: 'middle' }} draggable={false} />
           ) : (
-            p.bullet.text
+            safeText(p.bullet.text)
           )}
         </span>
       )}
       {p.runs.map((r, i) => {
         if (r.br) return <br key={i} />
-        const node = marked(r.text, starts[i], ranges)
+        const node = marked(texts[i], starts[i], ranges)
         const style = runStyle(r, scale)
         if (r.link?.slide !== undefined) {
           const to = r.link.slide
@@ -170,7 +172,7 @@ function Paragraph({ p, scale, lineReduce, first }: { p: Para; scale: number; li
         }
         if (r.link?.url) {
           return (
-            <span key={i} style={{ ...style, textDecoration: 'underline' }} title={t('slides.link', { url: r.link.url })} data-testid="slide-link">
+            <span key={i} style={{ ...style, textDecoration: 'underline' }} title={t('slides.link', { url: safeText(r.link.url) })} data-testid="slide-link">
               {node}
             </span>
           )
@@ -342,7 +344,7 @@ function Picture({ el }: { el: Extract<El, { kind: 'picture' }> }) {
         <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', clipPath: clip, transform: flip(box) }}>
           <img
             src={url}
-            alt={el.alt}
+            alt={safeText(el.alt)}
             draggable={false}
             style={{
               position: 'absolute',
@@ -355,9 +357,9 @@ function Picture({ el }: { el: Extract<El, { kind: 'picture' }> }) {
           />
         </div>
       ) : (
-        <div className="vp-slide-missing" title={el.alt || undefined}>
+        <div className="vp-slide-missing" title={safeText(el.alt) || undefined}>
           {el.format === 'linked' ? <Link2 size={14} /> : <ImageOff size={14} />}
-          <span>{el.format === 'linked' ? t('slides.linked') : t('slides.unsupported', { format: (el.format || '?').toUpperCase() })}</span>
+          <span>{el.format === 'linked' ? t('slides.linked') : t('slides.unsupported', { format: safeText(el.format || '?').toUpperCase() })}</span>
         </div>
       )}
       {el.line && (
@@ -386,7 +388,7 @@ function Element({ el }: { el: El }) {
             filter: el.shadow ? `drop-shadow(${el.shadow.x}px ${el.shadow.y}px ${el.shadow.blur / 2}px ${el.shadow.color})` : undefined,
             cursor: jump !== undefined ? 'pointer' : undefined,
           }}
-          title={el.link?.url ? t('slides.link', { url: el.link.url }) : undefined}
+          title={el.link?.url ? t('slides.link', { url: safeText(el.link.url) }) : undefined}
           onClick={
             jump !== undefined
               ? (e) => {
@@ -438,7 +440,7 @@ function Element({ el }: { el: El }) {
       return (
         <div style={place(el.box)}>
           <div className="vp-slide-missing">
-            <span>{t('slides.object', { name: el.label })}</span>
+            <span>{t('slides.object', { name: safeText(el.label) })}</span>
           </div>
         </div>
       )

@@ -23,7 +23,11 @@ import {
 } from '../protocol/webauthn'
 import type { AuthState } from '../protocol/wire'
 import { LanguageSwitch } from './LanguageSwitch'
+import { ThemeToggle } from './ThemeToggle'
+import { clearPluginGrants } from './plugins/PluginFrame'
 import { blockerKey } from './settings/passkeyReason'
+import { applyTheme, loadTheme } from './theme'
+import type { ThemeChoice } from './theme'
 import mountain from '../assets/login-mountain.png'
 import './auth.css'
 
@@ -70,7 +74,12 @@ export function AuthGate({ children }: { children: (state: AuthState, signOut: (
     }
   }, [])
 
+  useEffect(() => {
+    if (state && !state.authenticated) clearPluginGrants()
+  }, [state])
+
   const signOut = useCallback(() => {
+    clearPluginGrants()
     void api
       .logout()
       .catch(() => {
@@ -112,7 +121,7 @@ export function Mark({ small }: { small?: boolean }) {
           <rect x="13" y="29" width="34" height="6" rx="3" />
           <rect x="13" y="41" width="20" height="6" rx="3" />
         </g>
-        <path d="M50 15 L56 25.5 L44 25.5 Z" fill="var(--vp-state-waiting)" />
+        <path d="M50 15 L56 25.5 L44 25.5 Z" fill="var(--ui-accent-fill-ink)" opacity="0.88" />
       </svg>
     </span>
   )
@@ -130,13 +139,21 @@ export function Mark({ small }: { small?: boolean }) {
  */
 function Shell({ wide, children }: { wide?: boolean; children: React.ReactNode }) {
   useLang()
+  const [theme, setThemeState] = useState<ThemeChoice>(loadTheme)
+  const setTheme = useCallback((next: ThemeChoice) => {
+    applyTheme(next)
+    setThemeState(next)
+  }, [])
   return (
     <div className="auth-shell bg-bg text-ink">
       <div className="auth-layout">
         <main className="auth-main">
           <header className="auth-topbar">
             <div className="auth-brand"><Mark small /><span>vibepanel</span></div>
-            <LanguageSwitch testid="auth" />
+            <div className="flex items-center gap-1.5">
+              <LanguageSwitch testid="auth" />
+              <ThemeToggle theme={theme} onChange={setTheme} />
+            </div>
           </header>
           <div className="auth-content">
             <div className={`auth-form-wrap ${wide ? 'auth-form-wide' : ''}`}>{children}</div>
@@ -228,19 +245,21 @@ function Unreachable({ message }: { message: string }) {
 
 /** One input, one label, one optional line under it. */
 function Field({
+  id,
   label,
   hint,
   icon,
   children,
 }: {
+  id: string
   label: string
   hint?: string
   icon: React.ReactNode
   children: React.ReactNode
 }) {
   return (
-    <label className="block">
-      <span className="auth-label">{label}</span>
+    <div>
+      <label htmlFor={id} className="auth-label">{label}</label>
       <div className="relative">
         <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-ink-3">
           {icon}
@@ -248,7 +267,7 @@ function Field({
         {children}
       </div>
       {hint && <span className="mt-1.5 block text-vp-xs text-ink-2">{hint}</span>}
-    </label>
+    </div>
   )
 }
 
@@ -380,11 +399,13 @@ function AuthForm({ state, onDone }: { state: AuthState; onDone: () => void }) {
 
   const passwordField = (
     <Field
+      id="auth-password-input"
       label={t('auth.password')}
       hint={setup ? t('auth.passwordHint') : undefined}
       icon={<Lock size={14} />}
     >
       <input
+        id="auth-password-input"
         type={reveal ? 'text' : 'password'}
         value={password}
         onChange={(e) => setPassword(e.target.value)}
@@ -407,8 +428,9 @@ function AuthForm({ state, onDone }: { state: AuthState; onDone: () => void }) {
   )
 
   const usernameField = (
-    <Field label={t('auth.username')} icon={<User size={14} />}>
+    <Field id="auth-username-input" label={t('auth.username')} icon={<User size={14} />}>
       <input
+        id="auth-username-input"
         value={username}
         onChange={(e) => setUsername(e.target.value)}
         autoComplete="username"
@@ -510,6 +532,7 @@ function AuthForm({ state, onDone }: { state: AuthState; onDone: () => void }) {
                   onChange={(e) => setToken(e.target.value)}
                   autoComplete="off"
                   spellCheck={false}
+                  aria-label={t('auth.setupToken')}
                   data-testid="setup-token"
                   className={`${INPUT} font-mono`}
                 />

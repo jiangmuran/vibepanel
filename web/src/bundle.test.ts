@@ -46,8 +46,11 @@ describe('the bundle', () => {
     // it can wait in a chunk. The sidebar's drag, rebuilt, added about 15 KB
     // (useSidebarDrag, its planner and its words) and is in the main chunk
     // on purpose, because it answers the first press in the sidebar and a
-    // fetch there is a drag that starts late.
-    expect(main!.bytes, `${main!.name}`).toBeLessThanOrEqual(1_425_000)
+    // fetch there is a drag that starts late. The December audit added about
+    // 16 KB across the bilingual dictionary, ARIA keyboard wiring, confirm
+    // gates, socket backpressure and single-flight plugin prompts, all on
+    // primary routes that mount synchronously.
+    expect(main!.bytes, `${main!.name}`).toBeLessThanOrEqual(1_450_000)
     // 48 KB in batch 1; Prism's core joined it in batch 2, about 22 KB; 7a's
     // page keys, footer and the PDF view's wiring, about 2 KB; 7b's notebook
     // parser -- needed here, to know a notebook is one before drawing it --
@@ -57,9 +60,10 @@ describe('the bundle', () => {
     // question before edits are dropped, about 3 KB -- the editor itself is
     // its own chunk, below. The archive tree's and the database strip's
     // wiring (7c) landed on main while the editor was being written, and
-    // the two met in a merge at 76.8 KB; the line is 80 KB for that reason
-    // and no other.
-    expect(viewer!.bytes, `${viewer!.name}`).toBeLessThanOrEqual(80_000)
+    // the two met in a merge at 76.8 KB; slides' presentation stepping, the
+    // data-directory read-only refusal notice and accessible toolbar labels
+    // took it to 80.9 KB.
+    expect(viewer!.bytes, `${viewer!.name}`).toBeLessThanOrEqual(83_000)
   })
 
   it('keeps the Markdown parser in a chunk of its own', () => {
