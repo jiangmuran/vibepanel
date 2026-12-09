@@ -50,7 +50,7 @@ import {
   pressureTone,
   scaleDualSeries,
 } from './panels/monitorMath'
-import { sessionLabel } from './label'
+import { disambiguatedLabels, sessionLabel } from './label'
 import { StateDot } from './StateDot'
 import { safeText } from './text'
 import { useDialogFocus } from './useDialogFocus'
@@ -1008,6 +1008,7 @@ export function MonitorView({
     const seen = new Set<string>()
     const rows: MeasuredRow[] = []
 
+    const labels = disambiguatedLabels(sessions.filter((s) => !s.scratch))
     for (const s of sessions) {
       const u = usage.sessions[s.id]
       if (!u) continue
@@ -1015,7 +1016,7 @@ export function MonitorView({
       const rs = resSessionById.get(s.id)
       rows.push({
         id: s.id,
-        title: sessionLabel(s),
+        title: labels.get(s.id) ?? sessionLabel(s),
         projectId: s.projectId,
         projectName: rs?.projectName || projectNames.get(s.projectId) || '',
         archived: false,

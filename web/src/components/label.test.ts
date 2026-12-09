@@ -68,16 +68,30 @@ describe('disambiguatedLabels', () => {
     expect(labels.get('b')).toBe('web')
   })
 
-  it('leaves two sessions in the same directory as they are', () => {
-    // Nothing the machine knows tells them apart. That is what renaming is
-    // for, and inventing a suffix would only look like information.
+  it('numbers sessions in the same directory, in the order they were made', () => {
+    // Nothing else tells them apart, and the parent does not either, so it is
+    // dropped: 「同名会话加个编号」.
     const list = [
-      session({ id: 'a', title: 'web', cwd: '/home/u/proj/web' }),
-      session({ id: 'b', title: 'web', cwd: '/home/u/proj/web' }),
+      session({ id: 'c', title: 'web', cwd: '/home/u/proj/web', createdAt: 30 }),
+      session({ id: 'a', title: 'web', cwd: '/home/u/proj/web', createdAt: 10 }),
+      session({ id: 'b', title: 'web', cwd: '/home/u/proj/web', createdAt: 20 }),
     ]
     const labels = disambiguatedLabels(list)
-    expect(labels.get('a')).toBe('proj/web')
-    expect(labels.get('b')).toBe('proj/web')
+    expect(labels.get('a')).toBe('web')
+    expect(labels.get('b')).toBe('web 2')
+    expect(labels.get('c')).toBe('web 3')
+  })
+
+  it('keeps the parent where it helps and numbers what it leaves alike', () => {
+    const list = [
+      session({ id: 'a', title: 'web', cwd: '/home/u/proj/services/web', createdAt: 1 }),
+      session({ id: 'b', title: 'web', cwd: '/home/u/proj/services/web', createdAt: 2 }),
+      session({ id: 'c', title: 'web', cwd: '/home/u/proj/admin/web', createdAt: 3 }),
+    ]
+    const labels = disambiguatedLabels(list)
+    expect(labels.get('a')).toBe('services/web')
+    expect(labels.get('b')).toBe('services/web 2')
+    expect(labels.get('c')).toBe('admin/web')
   })
 
   it('falls back the way sessionLabel does', () => {

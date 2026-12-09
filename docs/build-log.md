@@ -30759,3 +30759,14 @@ started -- the pre-exec fix working; it now polls until the pane has started.
 tls-check found playwright only through a `node_modules` that happened to sit
 in the home directory above the checkout, and that copy went; it loads it from
 `web/` with `createRequire` now (`NODE_PATH` does nothing for ESM).
+
+## Sessions in the same directory are numbered
+
+Three shells in one directory all read "src/demo" in the sidebar, the header
+and the drawer, and "demo" on the Resources tab. `disambiguatedLabels` had
+qualified a duplicate with its parent directory and deliberately stopped
+there, on the grounds that a number is not information and renaming exists.
+The person using it asked for the number (「同名会话加个编号」). Sessions whose
+parent does not tell them apart are now "demo", "demo 2", "demo 3" in the
+order they were made, with the useless parent dropped; the parent is kept where
+it does part of the work. Resources and the monitor use the same names now.

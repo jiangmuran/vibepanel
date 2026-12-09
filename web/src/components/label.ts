@@ -111,10 +111,16 @@ export function passkeyLabel(k: { name?: string }): string {
  * different projects is already distinguished by where it is. Doing it globally
  * would add a qualifier to rows that never needed one.
  *
- * One level of parent is enough for the case that actually happens. Two
- * sessions in the *same* directory really are indistinguishable by anything the
- * machine knows — that is what renaming is for, and renaming is two clicks or
- * one long press away.
+ * One level of parent is enough for directories that differ. Sessions in the
+ * *same* directory are numbered instead, in the order they were made: "web",
+ * "web 2", "web 3", the way Finder names copies. That used to be left to
+ * renaming, on the grounds that a number is not information; three shells all
+ * reading "src/demo" in the sidebar, the header and the drawer said otherwise
+ * (「同名会话加个编号」). The parent is dropped for them, since it tells them
+ * apart from nothing, and kept where it does some of the work: two in
+ * services/web and one in admin/web are "services/web", "services/web 2" and
+ * "admin/web". A number can move when an earlier session ends; the name
+ * somebody gives a session is what does not.
  */
 export function disambiguatedLabels(sessions: Session[]): Map<string, string> {
   const out = new Map<string, string>()
@@ -126,15 +132,35 @@ export function disambiguatedLabels(sessions: Session[]): Map<string, string> {
   }
 
   for (const group of byProject.values()) {
-    const counts = new Map<string, number>()
+    const byLabel = new Map<string, Session[]>()
     for (const s of group) {
       const label = sessionLabel(s)
-      counts.set(label, (counts.get(label) ?? 0) + 1)
+      const same = byLabel.get(label)
+      if (same) same.push(s)
+      else byLabel.set(label, [s])
     }
-    for (const s of group) {
-      const label = sessionLabel(s)
-      const parent = (counts.get(label) ?? 0) > 1 ? parentName(s.cwd) : ''
-      out.set(s.id, parent ? `${parent}/${label}` : label)
+    for (const [label, same] of byLabel) {
+      if (same.length === 1) {
+        out.set(same[0].id, label)
+        continue
+      }
+      // Qualified by the parent only where parents differ at all.
+      const parents = new Set(same.map((s) => parentName(s.cwd)))
+      const qualify = (s: Session) => {
+        const parent = parents.size > 1 ? parentName(s.cwd) : ''
+        return parent ? `${parent}/${label}` : label
+      }
+      const byName = new Map<string, Session[]>()
+      for (const s of same) {
+        const name = qualify(s)
+        const list = byName.get(name)
+        if (list) list.push(s)
+        else byName.set(name, [s])
+      }
+      for (const [name, list] of byName) {
+        list.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        list.forEach((s, i) => out.set(s.id, i === 0 ? name : `${name} ${i + 1}`))
+      }
     }
   }
   return out

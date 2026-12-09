@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Archive, ChevronDown, ChevronRight, ChevronsDown, ChevronsUp, Pause, Play, FlaskConical } from 'lucide-react'
 
 import { api } from '../../../protocol/api'
 import type { ResourceProc, ResourceSession, Session } from '../../../protocol/wire'
 import { t } from '../../../i18n'
 import { formatBytes } from '../../bytes'
-import { sessionLabel } from '../../label'
+import { disambiguatedLabels, sessionLabel } from '../../label'
 import { HeldBar } from '../../resources/level'
 import { StateDot } from '../../StateDot'
 import { safeText } from '../../text'
@@ -47,6 +47,9 @@ export function ProjectBlock({
 }) {
   const [leaving, setLeaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The sidebar's names, numbers included: the same three shells were
+  // "src/demo" there and "demo" here.
+  const labels = useMemo(() => disambiguatedLabels([...sessions.values()].filter((s) => !s.scratch)), [sessions])
   const name = group.temporary ? t('temp.group') : safeText(group.name) || t('res.where.other')
   const n = group.rows.length
 
@@ -131,6 +134,7 @@ export function ProjectBlock({
               key={r.id}
               row={r}
               session={sessions.get(r.id)}
+              label={labels.get(r.id)}
               scale={scale}
               isolated={isolated}
               now={now}
@@ -148,6 +152,7 @@ export function ProjectBlock({
 function SessionRow({
   row,
   session,
+  label,
   scale,
   isolated,
   now,
@@ -158,6 +163,8 @@ function SessionRow({
   row: ResourceSession
   /** Absent for a session the snapshot does not carry: an archived project's. */
   session: Session | undefined
+  /** What the sidebar calls it, when the snapshot carries it. */
+  label?: string
   scale: number
   isolated: boolean
   now: number
@@ -168,7 +175,7 @@ function SessionRow({
   const [busy, setBusy] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const name = session ? sessionLabel(session) : safeText(row.title)
+  const name = label ?? (session ? sessionLabel(session) : safeText(row.title))
 
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true)
