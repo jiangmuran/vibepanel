@@ -2065,7 +2065,11 @@ allow and the size limits.
 `GET /api/settings/pages/{pageID}` is the page with its versions (candidates
 marked) and the links drawing it, with their viewer counts. `PATCH` renames it
 or moves its draft (`page.moved` in the audit log). `DELETE` is refused with
-`409` and the links' names while any handed-out link draws it.
+`409` and the links' names while any handed-out link draws it, unless
+`?revokeLinks=<id>,<id>` names every one of them: then the links are revoked
+(`share.revoked` each) and the page deleted in one transaction. Naming fewer or
+more than the links drawing it at that moment -- one minted after the owner was
+shown the list, say -- is the same `409`, and nothing is removed.
 
 ### `GET /api/settings/pages/{pageID}/draft`
 ### `GET /api/settings/pages/{pageID}/draft/fingerprint`

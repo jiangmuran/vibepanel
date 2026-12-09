@@ -294,7 +294,7 @@ func (s *Server) pageFromTemplate(ctx context.Context, userID, tpl string) (stor
 		return store.SharePage{}, err
 	}
 	if _, err := FreezeDraft(ctx, s.DB, page, "converted from a board", false); err != nil {
-		_ = s.DB.DeleteSharePage(ctx, page.ID)
+		_ = s.DB.DeleteSharePage(ctx, page.ID, nil)
 		return store.SharePage{}, err
 	}
 	return s.DB.SharePageByID(ctx, page.ID)

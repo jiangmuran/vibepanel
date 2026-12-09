@@ -40,6 +40,7 @@ import type {
 } from '../../protocol/wire'
 import { t, useLang, type Key } from '../../i18n'
 import { copyTextInGesture } from '../../clipboard'
+import { peekPath } from '../../routes'
 import { askConfirm, confirmThen } from '../ask'
 import { safeText } from '../text'
 import { Menu } from '../Menu'
@@ -97,25 +98,15 @@ function scopeLabel(link: ShareLink): string {
 }
 
 /**
- * Opens a fifteen-minute copy of a link in a new tab.
+ * Opens what a link shows, in a new tab, under the panel's bar that says it is
+ * a fifteen-minute copy (PeekPage). The tab's address is the panel's, not a
+ * share address, so the address bar is not something to send on.
  *
- * The tab is opened inside the click and pointed at the address once it
- * exists: a window.open after an await is a popup the browser blocks. The
- * opener is cut before it navigates, so the page in that tab has no handle on
- * the panel's.
+ * No await before the open, so it is inside the click and not a blocked popup;
+ * `noopener`, so the page in that tab has no handle on this one.
  */
-async function peek(link: ShareLink, onError: (m: string) => void) {
-  const tab = window.open('about:blank', '_blank')
-  try {
-    const made = await api.viewShare(link.id)
-    if (tab) {
-      tab.opener = null
-      tab.location.href = shareURL(made.token)
-    }
-  } catch (e) {
-    tab?.close()
-    onError(e instanceof Error ? e.message : String(e))
-  }
+function peek(link: ShareLink) {
+  window.open(peekPath(link.id), '_blank', 'noopener')
 }
 
 /** Why an address is on screen: just made, copied from a row, or just replaced. */
@@ -390,7 +381,7 @@ export function PageLinks({
                       between a labelled button and a menu. */}
                   <button
                     type="button"
-                    onClick={() => void peek(link, onError)}
+                    onClick={() => peek(link)}
                     title={t('share.view')}
                     aria-label={t('share.viewShort')}
                     data-testid="share-view"

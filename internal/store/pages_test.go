@@ -215,7 +215,7 @@ func TestDeletingAPageTakesItsPreviewLinksAndOrphanBlobs(t *testing.T) {
 		Purpose: SharePurposePreview}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.DeleteSharePage(ctx, p.ID); err != nil {
+	if err := db.DeleteSharePage(ctx, p.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ShareLinkByID(ctx, "prev"); !errors.Is(err, ErrNotFound) {
@@ -226,6 +226,47 @@ func TestDeletingAPageTakesItsPreviewLinksAndOrphanBlobs(t *testing.T) {
 	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM share_page_files`).Scan(&files)
 	if blobs != 0 || files != 0 {
 		t.Errorf("%d blobs and %d files left behind", blobs, files)
+	}
+}
+
+// A page goes with its handed-out links only when the caller names exactly
+// those links: the owner confirmed a list, and a link minted after it was
+// shown is one nobody agreed to revoke.
+func TestDeletingAPageRevokesExactlyTheLinksNamed(t *testing.T) {
+	db, p := newPageFixture(t)
+	ctx := context.Background()
+	link := func(id string) {
+		t.Helper()
+		if _, err := db.CreateShareLink(ctx, NewShareLink{ID: id, TokenHash: []byte(id), Prefix: "p",
+			Name: id, Detail: ShareCounts, UserID: "u1", PageID: p.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link("a")
+	link("b")
+
+	for _, named := range [][]string{nil, {"a"}, {"a", "b", "c"}, {"a", "c"}} {
+		if err := db.DeleteSharePage(ctx, p.ID, named); !errors.Is(err, ErrPageLinksChanged) {
+			t.Errorf("naming %v of [a b]: %v, want ErrPageLinksChanged", named, err)
+		}
+	}
+	if _, err := db.SharePageByID(ctx, p.ID); err != nil {
+		t.Fatalf("a refused delete took the page: %v", err)
+	}
+	if _, err := db.ShareLinkByID(ctx, "a"); err != nil {
+		t.Fatalf("a refused delete took a link: %v", err)
+	}
+
+	if err := db.DeleteSharePage(ctx, p.ID, []string{"b", "a"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a", "b"} {
+		if _, err := db.ShareLinkByID(ctx, id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("link %s outlived its page: %v", id, err)
+		}
+	}
+	if _, err := db.SharePageByID(ctx, p.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the page survived: %v", err)
 	}
 }
 

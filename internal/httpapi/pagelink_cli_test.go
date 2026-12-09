@@ -263,3 +263,54 @@ func TestLoopbackShareLinkCarriesAWarning(t *testing.T) {
 		t.Fatalf("a public origin should not warn: %+v %v", res, err)
 	}
 }
+
+// The owner changing a link's access in Settings does not make the next
+// publish mint another link beside it.
+//
+// It did, on six of a live panel's pages: the agent ran `publish --link` with
+// no --access, the default (shared) no longer matched the link the owner had
+// set to a custom password or to public, and a second address with a
+// different password went into the agent's reply while the first was already
+// handed out. An --access that is asked for is still matched exactly.
+func TestAnOwnerChangedAccessIsReusedWhenNoneIsAskedFor(t *testing.T) {
+	_, srv := newTestServer(t)
+	ctx := context.Background()
+	page := publishedCLIPage(t, srv)
+	cfg := srv.Cfg
+
+	first, err := EnsurePageShareLink(ctx, srv.DB, cfg, page, ShareLinkOptions{})
+	if err != nil || !first.Created {
+		t.Fatalf("first: %+v %v", first, err)
+	}
+	// What Settings does when the owner sets a password on that link.
+	if err := srv.DB.SetShareLinkAccess(ctx, first.ID, store.ShareAccessCustom, "hash", []byte("sealed"), false); err != nil {
+		t.Fatal(err)
+	}
+
+	again, err := EnsurePageShareLink(ctx, srv.DB, cfg, page, ShareLinkOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !again.Reused || again.URL != first.URL || again.AccessMode != string(store.ShareAccessCustom) {
+		t.Fatalf("a link the owner protected was passed over: %+v", again)
+	}
+
+	// Asked for by name, the mode is still a request: a public link is not
+	// answered with the protected one.
+	public, err := EnsurePageShareLink(ctx, srv.DB, cfg, page, ShareLinkOptions{AccessMode: store.ShareAccessNone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !public.Created || public.URL == first.URL {
+		t.Fatalf("--access none was answered with a custom link: %+v", public)
+	}
+
+	// And with a link in the default mode now there, that one is preferred.
+	plain, err := EnsurePageShareLink(ctx, srv.DB, cfg, page, ShareLinkOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plain.Reused || plain.URL != public.URL {
+		t.Fatalf("a link in the default mode was not preferred: %+v", plain)
+	}
+}

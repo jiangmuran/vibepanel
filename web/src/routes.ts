@@ -39,9 +39,28 @@ export const PLUGINS_PATH = '/plugins'
  */
 export const PLUGIN_PAGE_PREFIX = '/x/'
 
+/**
+ * Where the sharing page's "see this screen" opens: a link's page drawn under a
+ * bar that says it is a fifteen-minute copy for the owner.
+ *
+ * It used to open the copy's own address, `/share/<token>/`, which looks
+ * exactly like the link it copies. People sent it on -- from the address bar,
+ * to a class -- and it stopped working for all of them fifteen minutes later;
+ * the owner, reloading that tab after the next publish, met "this link no
+ * longer works" too. This address is the panel's: it asks a stranger to sign
+ * in rather than showing the page without the link's password, and a reload
+ * mints a fresh copy instead of finding the old one gone.
+ */
+export const PEEK_PREFIX = `${SHARING_PATH}/peek/`
+
+export function peekPath(linkId: string): string {
+  return `${PEEK_PREFIX}${encodeURIComponent(linkId)}`
+}
+
 export type Route =
   | { kind: 'panel' }
   | { kind: 'sharing' }
+  | { kind: 'peek'; linkId: string }
   | { kind: 'chat' }
   | { kind: 'plugins' }
   | { kind: 'plugin-page'; path: string }
@@ -50,6 +69,12 @@ export function routeFor(pathname: string): Route {
   // With or without a trailing slash, because both arrive: a bookmark keeps
   // whatever was typed, and a proxy may add one.
   if (pathname === SHARING_PATH || pathname === `${SHARING_PATH}/`) return { kind: 'sharing' }
+  if (pathname.startsWith(PEEK_PREFIX)) {
+    const id = pathname.slice(PEEK_PREFIX.length).replace(/\/$/, '')
+    // The panel's ids (internal/id). Anything else falls through to the panel
+    // rather than to a request the server would only refuse.
+    if (/^[A-Za-z0-9_-]+$/.test(id)) return { kind: 'peek', linkId: id }
+  }
   if (pathname === CHAT_PATH || pathname === `${CHAT_PATH}/`) return { kind: 'chat' }
   if (pathname === PLUGINS_PATH || pathname === `${PLUGINS_PATH}/`) return { kind: 'plugins' }
   const page = pluginPageOf(pathname)

@@ -502,9 +502,17 @@ setTimeout(() => { try { done('frame', frame.contentDocument ? 'readable' : 'opa
     if (peekTab) {
       await peekTab.waitForLoadState('load').catch(() => {})
       await sleep(2500)
-      const peekTitle = await peekTab.locator('#title').innerText().catch(() => '')
+      // The page is drawn inside the panel's own peek page, under a bar that
+      // says it is a fifteen-minute copy: the tab's address is the panel's, so
+      // it is not a share address somebody can send on (routes.ts, PEEK_PREFIX).
+      const peekTitle = await peekTab.frameLocator('[data-testid="peek-frame"]').locator('#title').innerText().catch(() => '')
       if (peekTitle === 'Kitchen') pass('workflow/view', 'View shows what the link shows')
       else note('FAIL', 'workflow/view', `the viewed page's title is ${JSON.stringify(peekTitle)}`)
+      const peekURL = new URL(peekTab.url())
+      const notice = await peekTab.locator('[data-testid="peek-notice"]').innerText().catch(() => '')
+      if (peekURL.pathname.startsWith('/sharing/peek/') && /15/.test(notice)) {
+        pass('workflow/view-bar', 'the copy is on the panel\'s address, under a bar that says it runs out')
+      } else note('FAIL', 'workflow/view-bar', `peek tab at ${peekURL.pathname}, bar ${JSON.stringify(notice)}`)
       await peekTab.close()
     } else note('FAIL', 'workflow/view', 'View opened no tab')
     // Back to the panel the way the sharing page's Open goes: by address,

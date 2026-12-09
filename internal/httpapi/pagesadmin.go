@@ -361,24 +361,46 @@ func (s *Server) handleDeletePage(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreErr(w, err)
 		return
 	}
-	if len(links) > 0 {
-		// Refused rather than cascaded. The cascade would be a wall silently
-		// drawing something else, or nothing, with nobody standing at it.
+	// The links the owner was shown and agreed to revoke along with the page.
+	//
+	// Never a cascade on its own: a wall silently drawing nothing, with nobody
+	// standing at it, is what the refusal below exists for. But refusing with
+	// no way through left the settings page asking "delete this page?", taking
+	// yes for an answer, and putting the refusal at the top of a list the
+	// person had scrolled away from -- a confirmation that did nothing. So the
+	// question names the links, and the answer names them back by id.
+	var revoke []string
+	if raw := strings.TrimSpace(r.URL.Query().Get("revokeLinks")); raw != "" {
+		revoke = strings.Split(raw, ",")
+	}
+	refuse := func() {
 		names := make([]string, 0, len(links))
 		for _, l := range links {
 			names = append(names, l.Name)
 		}
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error": "links still draw this page: " + strings.Join(names, ", "),
+			// For the settings page, which says this in the reader's language
+			// and reloads the list it asked about.
+			"code":  "page_has_links",
 			"links": names,
 		})
-		return
 	}
-	if err := s.DB.DeleteSharePage(ctx, page.ID); err != nil {
+	if err := s.DB.DeleteSharePage(ctx, page.ID, revoke); err != nil {
+		if errors.Is(err, store.ErrPageLinksChanged) {
+			refuse()
+			return
+		}
 		s.writeStoreErr(w, err)
 		return
 	}
+	for _, l := range links {
+		s.viewers.forget(l.ID)
+	}
 	if u, ok := currentUserFrom(r); ok {
+		for _, l := range links {
+			s.audit(ctx, "share.revoked", u.Username, s.clientIP(r), l.ID)
+		}
 		s.audit(ctx, "page.deleted", u.Username, s.clientIP(r), page.Name)
 	}
 	w.WriteHeader(http.StatusNoContent)

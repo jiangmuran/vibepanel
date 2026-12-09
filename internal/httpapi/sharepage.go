@@ -61,7 +61,7 @@ import (
 
 // sharePageCSP is the policy every byte of a page is served under.
 //
-// framed is true for a preview link, which the settings page draws in an
+// framed is true for a preview or peek link, which the panel draws in an
 // iframe; a link somebody was handed is never framed by anything, so it keeps
 // the panel's own frame-ancestors 'none'.
 func sharePageCSP(origin, token string, scriptHosts []string, framed bool) string {
@@ -239,7 +239,12 @@ func (s *Server) handleSharePage(w http.ResponseWriter, r *http.Request) {
 	if link.Purpose == "" && (rel == "" || rel == pages.IndexFile) {
 		s.recordShareAccess(ctx, link.ID, ip, "visit", r.UserAgent(), "")
 	}
-	s.serveSharePageFile(w, r, link, rel, "/share/"+token+"/", "/api/share/"+token+"/v1/", link.Purpose == store.SharePurposePreview)
+	// Framed by the panel for a preview link (the Preview pane) and for a peek
+	// link (the sharing page's "see this screen", which draws the page under a
+	// bar saying it is a fifteen-minute copy). Both are refused outright on a
+	// dedicated share host, above, so 'self' here is only ever the panel's own
+	// origin. A link somebody was handed is never framed.
+	s.serveSharePageFile(w, r, link, rel, "/share/"+token+"/", "/api/share/"+token+"/v1/", link.Purpose != "")
 }
 
 func (s *Server) serveSharePageFile(w http.ResponseWriter, r *http.Request, link store.ShareLink,
