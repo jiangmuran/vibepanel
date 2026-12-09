@@ -31144,3 +31144,31 @@ failed `doctor` on a fresh machine, before `host init` had made the proxy's
 user to ask as; and a `/srv/open` volume showed `+` in the plan and `x` only
 at apply, because the trust check was in the step's `do` and not its `check`.
 Both are where an operator reads first.
+
+
+## 2026-12-09 — agy's "unknown" model was its subagents
+
+The spend view's model chart had a slice called "unknown" — 8% of the last
+seven days here — and every row of it was agy. The reader learned a response's
+model only from the sentence agy writes when someone switches models, so a
+conversation where nobody switched had none. Every subagent is such a
+conversation: it is handed a task by another conversation rather than started
+from a prompt. Asking the running panel which sessions those were found 22
+conversations, 239M tokens, filed under no model *and* no directory, because
+the directory comes from agy's prompt history and a subagent has no prompt.
+
+Both were in the transcript. agy now writes `"model"` on every
+`PLANNER_RESPONSE`, and the reader takes it, falling back to the settings
+sentence only for responses from before the field. A subagent's step 0 is a
+`SYSTEM_MESSAGE` whose content names its parent as `sender=<id>`; the reader
+follows that up, at most four levels, to a conversation the history knows.
+Only step 0: a parent's own transcript fills with messages its subagents send
+back, and the first of those would make a parent the child of its own
+subagent. Against this machine's transcripts: unknown model 239M → 0, no
+directory 239M → 0.08M (two top-level conversations missing from the
+history). `ReaderVersion` is 3, so every agy transcript is read again.
+
+Mutation-checked: the response's model, the parent fallback, the step-0
+restriction and the depth each turn a test red when removed. A `seen` set
+against cycles did not, because the depth bound already ends one, and was
+taken out.

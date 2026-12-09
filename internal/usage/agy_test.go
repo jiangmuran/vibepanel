@@ -174,3 +174,93 @@ func TestAgyWalkReadsOnlyTheFullTranscript(t *testing.T) {
 		t.Errorf("refs = %+v, src = %+v", refs, src)
 	}
 }
+
+// agyRespModel is a response from an agy that names its model on every
+// response.
+func agyRespModel(step int, at, model string, in, out int) string {
+	return `{"step_index":` + itoaT(step) + `,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + at +
+		`","model":"` + model + `","input_tokens":` + itoaT(in) + `,"output_tokens":` + itoaT(out) + `,"cache_read_tokens":0}` + "\n"
+}
+
+// A response that names its model is filed under it, with no settings change
+// anywhere in the conversation. Every subagent is such a conversation: it is
+// handed a task rather than a prompt, so nothing ever switches its model, and
+// all of them were "unknown".
+func TestReadAgyTakesTheModelAResponseNames(t *testing.T) {
+	body := agyRespModel(1, "2026-12-09T13:54:18Z", "gemini-4-carbon-high", 10, 2) +
+		agyUser(2, "2026-12-09T13:55:00Z", "x\\n`Model Selection` from Gemini 3.8 Flash (Low) to Claude Sonnet 5.5 (Medium). No need") +
+		// The response's own word outranks the sentence before it.
+		agyRespModel(3, "2026-12-09T13:56:00Z", "gemini-4-neon-high", 5, 1)
+	res, err := readAgy(strings.NewReader(body), time.UTC, agyTestPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, b := range res.buckets {
+		got[b.Model] += b.Input
+	}
+	if got["gemini-4-carbon-high"] != 10 || got["gemini-4-neon-high"] != 5 || len(got) != 2 {
+		t.Errorf("by model = %v, want each response under the model it names", got)
+	}
+}
+
+func agyTask(step int, at, sender string) string {
+	return `{"step_index":` + itoaT(step) + `,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"` + at +
+		`","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=` + at + ` sender=` + sender + ` priority=MESSAGE_PRIORITY_HIGH content=do the thing"}` + "\n"
+}
+
+func writeAgyTranscript(t *testing.T, root, session, body string) string {
+	t.Helper()
+	p := filepath.Join(root, "brain", session, ".system_generated", "logs", agyTranscript)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// A subagent has no line in the prompt history, so its directory is its
+// parent's -- found through the sender of its step 0, two levels up here.
+func TestAgySubagentWorksInItsParentsDirectory(t *testing.T) {
+	const (
+		top   = "11111111-1111-4111-8111-111111111111"
+		mid   = "22222222-2222-4222-8222-222222222222"
+		child = "33333333-3333-4333-8333-333333333333"
+	)
+	root := t.TempDir()
+	hist := `{"display":"go","workspace":"/home/me/proj","conversationId":"` + top + `"}` + "\n"
+	if err := os.WriteFile(filepath.Join(root, "history.jsonl"), []byte(hist), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The top conversation hears back from its subagent: a SYSTEM_MESSAGE
+	// with the child as sender, after step 0. It must not make the top a
+	// child of its own subagent.
+	writeAgyTranscript(t, root, top, agyUser(0, "2026-12-09T13:00:00Z", "go")+agyTask(5, "2026-12-09T13:10:00Z", mid))
+	writeAgyTranscript(t, root, mid, agyTask(0, "2026-12-09T13:01:00Z", top))
+	body := agyTask(0, "2026-12-09T13:02:00Z", mid) + agyRespModel(1, "2026-12-09T13:02:10Z", "gemini-4-carbon-high", 3, 1)
+	path := writeAgyTranscript(t, root, child, body)
+
+	res, err := readAgy(strings.NewReader(body), time.UTC, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.buckets) != 1 || res.buckets[0].CWD != "/home/me/proj" {
+		t.Errorf("buckets = %+v, want the work under the top conversation's directory", res.buckets)
+	}
+
+	topBody := agyUser(0, "2026-12-09T13:00:00Z", "go") + agyTask(5, "2026-12-09T13:10:00Z", child) +
+		agyRespModel(6, "2026-12-09T13:11:00Z", "gemini-4-carbon-high", 1, 1)
+	// With no history line for the top, a later message from a conversation
+	// the history does know must not lend the top that conversation's
+	// directory: only step 0 says who started a conversation.
+	if err := os.WriteFile(filepath.Join(root, "history.jsonl"),
+		[]byte(`{"display":"x","workspace":"/elsewhere","conversationId":"`+child+`"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, _ = readAgy(strings.NewReader(topBody), time.UTC, filepath.Join(root, "brain", top, ".system_generated", "logs", agyTranscript))
+	if len(res.buckets) != 1 || res.buckets[0].CWD != "" {
+		t.Errorf("top = %+v, want no directory rather than one borrowed from a later sender", res.buckets)
+	}
+}
