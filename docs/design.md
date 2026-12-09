@@ -918,8 +918,15 @@ An existing mask is now left alone.
 **An instance cannot see another's processes.** The panel starts a session
 with `tmux new-session -e NAME=value`, so the token is on a command line, and
 command lines are world-readable. `ProtectProc=invisible` on the instance unit
-gives the panel, its tmux server and every session a `/proc` with only their
-own user's processes in it, without asking the operator to remount `/proc`.
+gives the panel a `/proc` with only its own user's processes in it, without
+asking the operator to remount `/proc`. It does not reach the sessions, and
+the first version said it did: the tmux server is started by the unit's `+`
+`ExecStartPre`, which systemd runs outside the unit's namespacing, so every
+session had the machine's `/proc`. `service prepare --hide-procs` starts the
+server in a mount namespace of its own (made a slave of the host's before
+anything is mounted, so nothing propagates back) with `/proc` mounted
+`hidepid=invisible`. The check that passed the first version looked inside the
+panel's namespace; it now looks inside the tmux server's as well.
 
 **A firewall change applies to what is already open.** Accepting established
 traffic before the per-instance rules meant a connection opened under `all`

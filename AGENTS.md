@@ -310,6 +310,13 @@ Each of these exists because the alternative broke something real.
      resource at `private`; `TestPresetsStartWherePromisedAndLinesOverride`
      and the isolated preset hold that.
 
+   An instance's processes are hidden from the others in two namespaces, not
+   one: the panel's (`ProtectProc=invisible`) and the tmux server's, which
+   the `+` `ExecStartPre` starts outside the unit's sandbox and which
+   `service prepare --hide-procs` gives a `hidepid` `/proc` of its own. A
+   property added to `vibepanel@.service` for the sessions' sake reaches them
+   only if prepare reproduces it; check it from a session, not the panel.
+
    Root never walks a tree an instance can write by path: `TreeACL`
    (`internal/fleet/acl.go`) opens each level with `O_NOFOLLOW` relative to
    the one above, because `setfacl -R` can be raced onto `/etc` by a writer

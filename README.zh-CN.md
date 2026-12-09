@@ -129,6 +129,8 @@ ls                         哪些在跑、哪些在等
 - **网络。** 整个互联网、完全不能出网、只能访问名单上的域名，或者走另一个出口。
 - **资源。** 给每个实例的会话设内存和 CPU 上限。
 
+`sudo vibepanel host setup` 会问你要共享什么、给谁建面板，先列出要做的事，最后给出每个面板的地址和初始密码。写脚本时用这几条命令，效果一样：
+
 ```sh
 sudo vibepanel host init --domain panel.example.com
 sudo vibepanel host add alice --preset team --login alice --memory 8G

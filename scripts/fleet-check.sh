@@ -294,14 +294,26 @@ echo "$envs" | grep -q '^ANTHROPIC_BASE_URL=http://127.0.0.1:19090/a/team' && ok
 echo "$envs" | grep -q '^HTTPS_PROXY=http://alice:vpf_' && ok "and with the egress proxy" || fail "no HTTPS_PROXY in the session"
 echo "$envs" | grep -q 'sk-team-real' && fail "a session carries the key" || ok "no session carries the key"
 # The token is on a tmux client's command line for a moment at every session
-# start; inside an instance's unit, other instances' processes are not there.
+# start; where an instance's panel and sessions run, other instances'
+# processes are not there. Both namespaces are asked: the panel's, which
+# ProtectProc= makes, and the tmux server's, which is where every session is
+# and which prepare makes. This looked only at the panel's once, and passed
+# while every session could list every other instance's processes.
 seen() { for d in /proc/[0-9]*; do stat -c %U "$d" 2>/dev/null; done | grep -c "^vp-$1\$"; }
 BP=$(systemctl show -p MainPID --value vibepanel@bob)
+BT=$(as bob tmux -L vibepanel display-message -p '#{pid}' 2>/dev/null)
 n_out=$(runuser -u vp-bob -- bash -c "$(declare -f seen); seen alice")
-n_in=$(nsenter -t "$BP" -m runuser -u vp-bob -- bash -c "$(declare -f seen); seen alice")
-n_own=$(nsenter -t "$BP" -m runuser -u vp-bob -- bash -c "$(declare -f seen); seen bob")
-[ "$n_out" -gt 0 ] && [ "$n_in" = 0 ] && [ "$n_own" -gt 0 ] && ok "inside bob's unit, alice's processes are not in /proc ($n_out outside it); bob's own are" \
-  || fail "alice's processes seen from bob's unit: $n_in (outside: $n_out, bob's own: $n_own)"
+for where in "panel:$BP" "sessions:$BT"; do
+  pid=${where#*:}
+  [ -n "$pid" ] || { fail "no ${where%%:*} process for bob"; continue; }
+  n_in=$(nsenter -t "$pid" -m runuser -u vp-bob -- bash -c "$(declare -f seen); seen alice")
+  n_own=$(nsenter -t "$pid" -m runuser -u vp-bob -- bash -c "$(declare -f seen); seen bob")
+  [ "$n_out" -gt 0 ] && [ "$n_in" = 0 ] && [ "$n_own" -gt 0 ] && ok "where bob's ${where%%:*} run, alice's processes are not in /proc ($n_out outside); bob's own are" \
+    || fail "alice's processes seen where bob's ${where%%:*} run: $n_in (outside: $n_out, bob's own: $n_own)"
+done
+# And the host's own /proc is untouched: the namespace prepare mounts in must
+# not have been the machine's.
+grep -q 'hidepid' /proc/self/mountinfo && fail "the host's /proc has hidepid on it" || ok "the host's /proc is as it was"
 
 echo "-- limits"
 AU=$(id -u vp-alice)

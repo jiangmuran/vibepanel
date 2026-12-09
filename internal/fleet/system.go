@@ -19,6 +19,8 @@ import (
 type System interface {
 	// LookupUser returns ok=false for a user that does not exist.
 	LookupUser(name string) (uid, gid int, home string, ok bool, err error)
+	// UserName is the name a uid belongs to; ok=false for a uid nobody has.
+	UserName(uid int) (name string, ok bool)
 	// Run runs a command as root.
 	Run(ctx context.Context, stdin []byte, argv ...string) (string, error)
 	// RunAs runs a command as an instance's user, with a cleared environment.
@@ -51,6 +53,14 @@ func (RealSystem) LookupUser(name string) (int, int, string, bool, error) {
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)
 	return uid, gid, u.HomeDir, true, nil
+}
+
+func (RealSystem) UserName(uid int) (string, bool) {
+	u, err := user.LookupId(strconv.Itoa(uid))
+	if err != nil {
+		return "", false
+	}
+	return u.Username, true
 }
 
 // sysPath is the PATH every command runs with. Root runs nothing found

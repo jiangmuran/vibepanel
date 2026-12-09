@@ -105,6 +105,44 @@ func TestTheTreeWalkNeverLeavesTheTree(t *testing.T) {
 		t.Errorf("a second walk would change something (%v, %v)", again, err)
 	}
 
+	// A file somebody makes in the volume afterwards inherits the entry from
+	// the default ACL -- rwx, a directory's -- under a mask from its own
+	// mode. What that lets uid do is what Write gives, so it is not a change:
+	// a volume in use must not be rewritten by every apply.
+	for name, mode := range map[string]uint32{"made-later": 0o644, "object": 0o444} {
+		fd, err := unix.Open(filepath.Join(vol, "sub", name), unix.O_CREAT|unix.O_WRONLY|unix.O_CLOEXEC, mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unix.Close(fd)
+	}
+	if p, ok := entryFor(t, filepath.Join(vol, "sub", "object"), aclAccess, uid); !ok || p != 7 {
+		t.Fatalf("the new file's inherited entry is %o, %v; this test is about an rwx one", p, ok)
+	}
+	if again, err := TreeACL(vol, uid, Write, false); err != nil || again {
+		t.Errorf("files made under the default ACL are seen as a change (%v, %v)", again, err)
+	}
+
+	// Write to read on a file whose mask already hides write is still a
+	// change: the entry keeps w, and the next chmod g+w would hand it back.
+	narrow := filepath.Join(vol, "sub", "narrow")
+	if err := os.WriteFile(narrow, []byte("n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(narrow, 0o644)
+	if _, err := TreeACL(vol, uid, Write, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TreeACL(vol, uid, Read, true); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := entryFor(t, narrow, aclAccess, uid); p&2 != 0 {
+		t.Errorf("moved to read, the entry on a 0644 file kept write (%o): a chmod g+w gives it back", p)
+	}
+	if _, err := TreeACL(vol, uid, Write, true); err != nil {
+		t.Fatal(err)
+	}
+
 	// Read is narrower and is a change.
 	if need, _ := TreeACL(vol, uid, Read, false); !need {
 		t.Error("going from write to read is not seen as a change")

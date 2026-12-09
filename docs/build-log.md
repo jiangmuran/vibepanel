@@ -30913,3 +30913,86 @@ command: the example `[home]` names a file the guide never said to create, so
 fix, and a failed apply ends with the sentence that it can simply be run
 again.
 
+
+### Setting it up by hand
+
+Then it was set up the slow way: no script, one command at a time, in
+containers standing in for machines — four, two of them reached only over SSH,
+one through `sudo` as an ordinary user, one built from the cloud-init example
+in `fleet-vm.md` with nobody typing. Sessions were started through the panels'
+own API and probed from inside, rather than with `runuser`, because that is
+where an agent runs. It found what 91 passing checks had not:
+
+- **Sessions could see every other instance's processes.** `ProtectProc=` is
+  applied to `ExecStart`, and not to a `+` `ExecStartPre`, which is where
+  `service prepare` starts the tmux server — so the server and everything in
+  it had the machine's `/proc`, and the token was readable from any other
+  instance's session after all. The check had looked inside the panel's
+  namespace. `prepare --hide-procs` now starts the server in a namespace of
+  its own with a `hidepid=invisible` `/proc`, after making `/` a slave so the
+  mount cannot propagate back to the host; it refuses to mount at all if the
+  namespace is not new. `fleet-check` now asks from both namespaces, and that
+  the host's `/proc` is untouched.
+- **`host upgrade` restarted every panel on the old units.** The units are
+  rendered from the binary, and the old binary rendered them, so the fix above
+  would have reached no machine by upgrading. The new binary now writes them,
+  as a child of the old one: the first version handed over with `exec`, and
+  then a new binary that failed could not be trusted to roll itself back.
+  Tested both ways with a binary that breaks while writing the units and one
+  whose panels will not start; both end on the old binary, units included.
+- **The owner of a shared directory was locked out of it.** A file an
+  instance made in a volume carried entries for the instances only, so the
+  person whose checkout it was could not change it. A volume owned by a
+  person now gives its owner an entry too; never when the owner is an
+  instance's own user.
+- **Apply never went quiet on a volume in use.** A file made under the default
+  ACL inherits `rwx` for each sharer, masked by its own mode, and the walk
+  compared entries rather than what they allow, so every new file was a
+  change. It compares effective permissions now.
+- **Making a volume private planned it twice**, once correctly and once as "no
+  longer in host.toml", which it still was; apply did one of them.
+- **An instance's *Settings → Updates* offered to upgrade**, with a sudo
+  password field, a binary every other instance shares. It now says the
+  machine's owner upgrades them all with `host upgrade`.
+- Smaller: `host usage` told the operator to add to `network.allow` a name
+  that was already there (a listed name that resolves to a private address is
+  now reported as that); `fleet run -- host list` printed the whole usage text
+  from every machine (a leading `host` is accepted); `host doctor` called a
+  missing `host.toml` valid; `host init` and `host add` ended on "reload the
+  host daemon" rather than on what to do next; `host list` showed a panel's
+  few megabytes as `0.0G`.
+
+**`host setup`** came out of the same afternoon: every one of those first
+commands needed the docs open. It asks the questions those files would have —
+offering to install what is missing, a domain, AI accounts (the key typed with
+the echo off), directories, the invoking user's own `.gitconfig`, `CLAUDE.md`
+and skills, and each panel's preset, login, internet and memory — checks each
+answer with the parser the files go through, shows the whole plan, writes
+nothing before yes, and does it through the same `apply`. host.toml is edited
+as text (`hostedit.go`) because it is a person's file: a TOML round trip keeps
+the values and drops every comment `init` wrote. It only adds; changing or
+taking away stays an edit and a `plan`, where `!` is.
+
+The review of that round found its own share. The ACL comparison that kept
+volumes quiet was too forgiving: it compared through the mask, so a sharer
+moved from write to read kept `rw-` under an `r--` mask and got write back
+from the next `chmod g+w`; only an x bit the mask hides is forgiven now. The
+owner's entry would have gone to a uid with no name left — what a purged
+instance leaves, and what the next account made may be given — and now needs
+a person's name. `prepare` failed outright where `hidepid=invisible` does not
+exist (before 5.8), which cost the sessions their scope as well; it falls back
+and says so, and `host doctor` lists every instance whose tmux server predates
+the hiding. `host upgrade --finish` checks that someone holds the lock,
+Ctrl-C and a dropped SSH session no longer interrupt an upgrade between the
+rename and the end (a second run would have copied the bad binary over
+`.old`), a rollback restarts every panel already moved and not only the one
+that failed, and a host daemon that restarts badly no longer rolls back a good
+binary.
+
+A tester driving `host setup` the way a newcomer would found that a sign-in
+name was checked one question late, which then refused every memory size with
+the login's error; that an empty key-file path could not be escaped; that a
+directory setup created in the invoker's home was root's and closed to them;
+that a mistyped choice was re-asked without a word; and that `/etc` was
+accepted as a volume. host.toml now refuses system trees and whole top-level
+directories for volumes, whoever writes it.

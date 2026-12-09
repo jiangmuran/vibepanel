@@ -26,6 +26,26 @@ installed the ordinary way neither knows nor cares that this exists.
 
 ## Five minutes
 
+At a terminal, one command asks the rest:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/jiangmuran/vibepanel/main/install.sh | sh -s -- --yes --system --no-enable
+sudo vibepanel host setup
+```
+
+`host setup` offers to install what is missing, then asks, one question at a
+time: a domain or none, AI accounts to share (the key is typed with the echo
+off and kept in `/etc/vibepanel/secrets`), directories to share, which of your
+own `.gitconfig`, `CLAUDE.md`, skills and the like the panels may share, and
+who gets a panel — its preset, sign-in name, internet access and memory cap.
+Every answer is checked as it is typed, against the same rules as the files.
+It shows everything it is about to do and writes nothing until you say yes;
+then it ends with each panel's address, sign-in name and first password. Run
+it again later to add more. It only adds: changing or taking something away is
+an edit to the files below and `host plan`.
+
+The same by hand, which is also what scripts and cloud-init do:
+
 ```sh
 # 1. the binary, without starting a panel for root
 curl -fsSL https://raw.githubusercontent.com/jiangmuran/vibepanel/main/install.sh | sh -s -- --yes --system --no-enable
@@ -276,6 +296,20 @@ others what the creation mode allows, and apply never widens that. The
 volume's top is closed to everybody else (`o-rwx`), whatever mode it was made
 with. Each instance that may see it has a link at `~/volumes/<name>`.
 
+A volume cannot be the system's (`/etc`, `/usr`, `/run` and the like, or
+anything under them), a whole top-level directory such as `/home` or `/srv`,
+or anything under the instances' homes or `home_base`: apply closes the top to
+other users and walks all of it as root, and `/etc` closed to every service
+that is not root is a machine that no longer boots properly. Share a directory
+inside them.
+
+A volume owned by a person rather than root — a checkout in your home,
+shared with the team's panels — gets an entry for its owner too, default
+entries included, so its owner can still change what the panels make in it.
+Without that, a file an instance created there was the instance's and its
+sharers', and the directory's own owner was refused. A volume owned by an
+instance's user never gets one: that would give the instance the whole volume.
+
 Root walks the volume to set those entries, and a writer of the volume could
 try to swap a directory for a link to `/etc` mid-walk. The walk opens every
 level relative to the one above without following links and changes the
@@ -346,13 +380,14 @@ they do on any machine.
 
 | | |
 |---|---|
+| `host setup` | the questions above; adds to the files below and applies them |
 | `host add <name> [--preset p] [--login u] [--memory 8G] [--cpu 400%] [--egress e] [--allow a,b]` | write a profile and apply it |
 | `host plan [name…]` | what `apply` would change. `!` marks a change that takes away something already seen — a volume made private after it was read cannot be unread. |
 | `host apply [name…]` | converge; every instance when none is named. Locked, so cron and a person cannot interleave. |
 | `host list` | name, preset, state, sessions, waiting, memory, egress, address |
 | `host show <name>` | what an instance has, sentence by sentence, private lines included |
 | `host restart [name…]` | one panel at a time, waiting for each to answer on its port; stops at the first that does not. Sessions keep running. |
-| `host upgrade [--version tag \| --binary file]` | download, check against `SHA256SUMS`, run the new binary once, keep the old one as `vibepanel.old`, replace, then restart the host daemon and every panel one at a time. The first panel that does not come back stops it and puts the old binary back. |
+| `host upgrade [--version tag \| --binary file]` | download, check against `SHA256SUMS`, run the new binary once, keep the old one as `vibepanel.old`, replace, have the new binary write the units (they are rendered from the binary, so a property a release adds reaches every instance now and not at some later apply), then restart the host daemon and every panel one at a time. A new binary that cannot write the units, or the first panel that does not come back, stops it and puts the old binary and its units back. An instance's own *Settings → Updates* does not upgrade: the binary is every instance's, and it says to use this. |
 | `host rm <name> --yes [--purge]` | stop the panel, end its sessions, take its shares back, revoke its token, drop its firewall rule and its profile, environment and grants files. The user, home and password file stay unless `--purge`, so the same name declared again comes back with its work. |
 | `host ingress --format caddy\|nginx` | a reverse-proxy config for the published instances |
 | `host usage` | AI use per instance per account; what the egress proxy refused |
@@ -387,10 +422,18 @@ the internet. It is **not** the boundary for strangers who can run arbitrary
 code: a kernel bug, a misconfigured setuid binary or a readable `/proc` is
 shared by every user on the machine. Specifically:
 
-- Inside an instance, other instances' processes are not in `/proc`: each
-  panel's unit has `ProtectProc=invisible`, and its tmux server and sessions
-  inherit it. That matters because a session starts with its environment on a
-  tmux client's command line for a moment, the instance's token among it. A
+- Inside an instance, other instances' processes are not in `/proc`, for the
+  panel and for every session. The panel's unit has `ProtectProc=invisible`;
+  the tmux server is started before the panel, by the unit's root
+  `ExecStartPre`, which systemd runs outside that setting, so `service prepare
+  --hide-procs` starts it in a mount namespace of its own with `/proc` mounted
+  `hidepid=invisible`. That matters because a session starts with its
+  environment on a tmux client's command line for a moment, the instance's
+  token among it. Two things it does not cover, both said by `host doctor`
+  and in the unit's log: a tmux server already running when this arrived
+  keeps the `/proc` it started with until it ends (restarting the panel does
+  not end it, on purpose), and Linux before 5.8 has no `hidepid=invisible`,
+  so there the server starts the ordinary way rather than not at all. A
   process an instance starts outside its panel (a cron job, an ssh login as
   `vp-alice`) sees the machine's ordinary `/proc`; mount it with
   `hidepid=invisible` to close that too.

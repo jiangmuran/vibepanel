@@ -129,6 +129,8 @@ One machine can run a panel per person. Each is a Unix user of its own, with its
 - **The network.** The whole internet, nothing, a list of names, or a different exit.
 - **Room.** A memory and CPU cap on each instance's sessions.
 
+`sudo vibepanel host setup` asks what to share and who gets a panel, shows what it is about to do, and ends with each panel's address and first password. The same by hand, for scripts:
+
 ```sh
 sudo vibepanel host init --domain panel.example.com
 sudo vibepanel host add alice --preset team --login alice --memory 8G

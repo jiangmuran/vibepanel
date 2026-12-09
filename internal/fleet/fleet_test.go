@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -314,8 +316,9 @@ func TestTheTemplateKeepsTheSystemUnitsProperties(t *testing.T) {
 	}
 	// ProtectProc: the instance's token is on a tmux client's command line
 	// for a moment at every session start, and other instances must not
-	// see that process.
-	for _, want := range []string{"User=vp-%i", "ExecStartPre=-+/usr/local/bin/vibepanel service prepare --as vp-%i",
+	// see that process. It covers the panel only; --hide-procs is what
+	// covers the tmux server and the sessions, which prepare starts.
+	for _, want := range []string{"User=vp-%i", "ExecStartPre=-+/usr/local/bin/vibepanel service prepare --as vp-%i --hide-procs",
 		"Environment=VIBEPANEL_SESSIONS_PREPARED=1", "KillMode=process", "ProtectProc=invisible"} {
 		if !strings.Contains(tmpl, want+"\n") {
 			t.Errorf("template lacks %q", want)
@@ -509,6 +512,19 @@ func TestTheAllowListDecidesByNameAndChecksTheAddress(t *testing.T) {
 		if addr, err := e.Check(ctx, d, host, port); err == nil {
 			t.Errorf("%s:%d allowed (dial %s)", host, port, addr)
 		}
+	}
+	// The two refusals an operator fixes differently are told apart: a name
+	// to add, and a listed name whose address needs a prefix.
+	if _, err := e.Check(ctx, d, "example.org", 443); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("an unlisted name: %v", err)
+	}
+	if _, err := e.Check(ctx, d, "rebound.npmjs.org", 443); !errors.Is(err, ErrNotPublic) {
+		t.Errorf("a listed name at a private address: %v", err)
+	}
+	e.refuse(httptest.NewRecorder(), d, "rebound.npmjs.org", fmt.Errorf("x %w", ErrNotPublic))
+	e.refuse(httptest.NewRecorder(), d, "example.org", ErrNotAllowed)
+	if e.Refused[d.Name]["rebound.npmjs.org "+RefusedNotPublic] != 1 || e.Refused[d.Name]["example.org"] != 1 {
+		t.Errorf("the refusals are not recorded by reason: %v", e.Refused)
 	}
 	addr, _ := e.Check(ctx, d, "github.com", 443)
 	if addr != "140.82.112.3:443" {

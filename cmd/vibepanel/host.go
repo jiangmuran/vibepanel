@@ -16,7 +16,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
+	"os/user"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -44,6 +46,8 @@ const hostUsage = `usage: vibepanel host <command> [flags]
 Run several panels on this machine, each in an environment of its own, and
 say for every resource whether it is shared (docs/fleet.md).
 
+  setup                    asks what to share and who gets a panel, then does it:
+                           the way to start, at a terminal
   init                     prepare this machine: directories, units, the host daemon
   add <name> [flags]       declare an instance (--preset isolated|team|personal,
                            --login <user>, --memory 8G, --cpu 400%,
@@ -102,6 +106,8 @@ func cmdHost(args []string) error {
 	// a login shell that put somebody's ~/bin first.
 	os.Setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
 	switch sub {
+	case "setup":
+		return hostSetup(rest)
 	case "init":
 		return hostInit(rest)
 	case "add":
@@ -228,7 +234,17 @@ func hostInit(args []string) error {
 	} else if *domain != "" {
 		fmt.Fprintf(os.Stderr, "%s already exists and is left as it is; --domain was not used. Set domain = %q there.\n", p.HostFile(), *domain)
 	}
-	return hostApply(append([]string{"--json=" + strconv.FormatBool(*asJSON), "--lang=" + *lang}, fs.Args()...), false)
+	if err := hostApply(append([]string{"--json=" + strconv.FormatBool(*asJSON), "--lang=" + *lang}, fs.Args()...), false); err != nil {
+		return err
+	}
+	if names, _ := fleet.ListProfiles(p); len(names) == 0 && !*asJSON {
+		fmt.Println(pick(hostLang(*lang),
+			"\nThe machine is ready and has no panels yet. Next: `sudo vibepanel host setup` asks what to share and who gets one;\n"+
+				"or say what there is to share in "+p.HostFile()+" and `sudo vibepanel host add <name>`.",
+			"\n机器已经准备好，还没有面板。下一步：`sudo vibepanel host setup` 会问你要共享什么、给谁建面板；\n"+
+				"或者在 "+p.HostFile()+" 里写好要共享的东西，再 `sudo vibepanel host add <名字>`。"))
+	}
+	return nil
 }
 
 func hostAdd(args []string) error {
@@ -256,29 +272,54 @@ func hostAdd(args []string) error {
 	if _, err := os.Stat(file); err == nil {
 		return fmt.Errorf("%s already exists; edit it and run `vibepanel host apply %s`", file, name)
 	}
+	text := profileText(name, *preset, *login, *memory, *cpu, *egress, *allow)
+	// Validate before writing: a profile that does not resolve is refused
+	// here, not left on disk for the next apply --all to trip over.
+	h, err := fleet.LoadHost(p)
+	if err != nil {
+		return err
+	}
+	if err := checkProfile(h, name, text); err != nil {
+		return err
+	}
+	if err := fleet.WriteAtomic(file, []byte(text), 0o644); err != nil {
+		return err
+	}
+	if err := hostApply([]string{"--json=" + strconv.FormatBool(*asJSON), "--lang=" + *lang, name}, false); err != nil {
+		return err
+	}
+	if !*asJSON {
+		printSignIn(hostLang(*lang), []string{name}, false)
+	}
+	return nil
+}
+
+// profileText is a new instance's profile, with the lines a person is likely
+// to want next written out as comments.
+func profileText(name, preset, login, memory, cpu, egress, allow string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# The instance %s. docs/fleet.md describes every key; `vibepanel host apply %s` after editing.\n", name, name)
-	fmt.Fprintf(&b, "preset = %q\n", *preset)
-	if *login != "" {
-		fmt.Fprintf(&b, "login = %q\n", *login)
+	fmt.Fprintf(&b, "preset = %q\n", preset)
+	if login != "" {
+		fmt.Fprintf(&b, "login = %q\n", login)
 	}
-	if *memory != "" {
-		fmt.Fprintf(&b, "memory = %q\n", *memory)
+	if memory != "" {
+		fmt.Fprintf(&b, "memory = %q\n", memory)
 	}
-	if *cpu != "" {
-		fmt.Fprintf(&b, "cpu = %q\n", *cpu)
+	if cpu != "" {
+		fmt.Fprintf(&b, "cpu = %q\n", cpu)
 	}
 	b.WriteString("\n# Lines here override the preset, one resource at a time:\n")
 	b.WriteString("# [accounts]\n# anthropic-team = \"use\"\n# [volumes]\n# monorepo = \"write\"\n# [home]\n# \".gitconfig\" = \"read\"\n\n")
 	b.WriteString("[network]\n")
-	if *egress != "" {
-		fmt.Fprintf(&b, "egress = %q\n", *egress)
+	if egress != "" {
+		fmt.Fprintf(&b, "egress = %q\n", egress)
 	} else {
 		b.WriteString("# egress = \"all\"           # none | allow-list | via:<exit>\n")
 	}
-	if *allow != "" {
+	if allow != "" {
 		var q []string
-		for _, a := range strings.Split(*allow, ",") {
+		for _, a := range strings.Split(allow, ",") {
 			if a = strings.TrimSpace(a); a != "" {
 				q = append(q, strconv.Quote(a))
 			}
@@ -287,23 +328,61 @@ func hostAdd(args []string) error {
 	} else {
 		b.WriteString("# allow = [\"github.com\", \"*.githubusercontent.com\", \"registry.npmjs.org\"]\n")
 	}
-	// Validate before writing: a profile that does not resolve is refused
-	// here, not left on disk for the next apply --all to trip over.
-	h, err := fleet.LoadHost(p)
+	return b.String()
+}
+
+// checkProfile refuses a profile that does not resolve against h, before it
+// is on disk for the next apply to trip over.
+func checkProfile(h *fleet.Host, name, text string) error {
+	pr, err := fleet.ParseProfile([]byte(text))
 	if err != nil {
 		return err
 	}
-	pr, err := fleet.ParseProfile([]byte(b.String()))
+	_, err = fleet.Resolve(h, name, pr)
+	return err
+}
+
+// printSignIn ends add and setup with what the person who ran them came
+// for: where each new panel is, and how to get in. It used to end on "reload
+// the host daemon", with the password's path somewhere in the middle.
+//
+// The password itself only when show is true, which is setup's, at a
+// terminal: add runs from scripts and cloud-init too, whose output is kept in
+// logs that are not the password file's 0600.
+func printSignIn(l string, names []string, show bool) {
+	pl, err := newPlanner()
 	if err != nil {
-		return err
+		return
 	}
-	if _, err := fleet.Resolve(h, name, pr); err != nil {
-		return err
+	fmt.Println()
+	for _, n := range names {
+		d, err := pl.Resolve(n)
+		is := pl.State.Instances[n]
+		if err != nil || is == nil {
+			continue
+		}
+		addr := fmt.Sprintf("http://127.0.0.1:%d", is.Port)
+		if pl.H.Domain != "" {
+			addr = "https://" + n + "." + pl.H.Domain
+		}
+		fmt.Printf("%s  %s\n", n, addr)
+		switch {
+		case d.Login != "" && show:
+			pw, _ := os.ReadFile(pl.P.PasswordFile(n))
+			fmt.Printf(pick(l, "    sign in as %s, password %s (also in %s)\n", "    登录名 %s，密码 %s（也在 %s 里）\n"),
+				d.Login, strings.TrimSpace(string(pw)), pl.P.PasswordFile(n))
+		case d.Login != "":
+			fmt.Printf(pick(l, "    sign in as %s; the password is in %s\n", "    登录名 %s；密码在 %s 里\n"), d.Login, pl.P.PasswordFile(n))
+		}
+		if pl.H.Domain == "" {
+			fmt.Printf(pick(l, "    from another computer: ssh -L %d:127.0.0.1:%d <this machine>, then http://127.0.0.1:%d\n",
+				"    从别的电脑访问：ssh -L %d:127.0.0.1:%d <这台机器>，然后打开 http://127.0.0.1:%d\n"), is.Port, is.Port, is.Port)
+		}
 	}
-	if err := fleet.WriteAtomic(file, []byte(b.String()), 0o644); err != nil {
-		return err
+	if pl.H.Domain != "" {
+		fmt.Println(pick(l, "\nPublish them: vibepanel host ingress --format caddy (or nginx) writes the reverse proxy's configuration.",
+			"\n对外发布：vibepanel host ingress --format caddy（或 nginx）会生成反向代理配置。"))
 	}
-	return hostApply([]string{"--json=" + strconv.FormatBool(*asJSON), "--lang=" + *lang, name}, false)
 }
 
 func hostApply(args []string, dry bool) error {
@@ -515,7 +594,12 @@ func hostList(args []string) error {
 	for _, r := range rows {
 		mem := "-"
 		if r.Memory > 0 && r.Memory < 1<<62 {
+			// A few idle shells are tens of megabytes, which "0.0G" said was
+			// nothing at all.
 			mem = fmt.Sprintf("%.1fG", float64(r.Memory)/(1<<30))
+			if r.Memory < 1<<30 {
+				mem = fmt.Sprintf("%dM", r.Memory>>20)
+			}
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%s\t%s\t%d\t%s\n", r.Name, r.Preset, r.Active, r.Sessions, r.Waiting, mem, r.Egress, r.Port, r.URL)
 	}
@@ -650,8 +734,15 @@ func rollingRestart(ctx context.Context, pl *fleet.Planner, names []string, onFa
 			if err := onFail(); err != nil {
 				return fmt.Errorf("%s did not come back, and rolling back failed too: %w", n, err)
 			}
-			if up(n) {
-				fmt.Printf("ok   %s is back on the previous binary\n", n)
+			// Every panel restarted before this one is running the new
+			// binary; the rollback is all of them or it is a machine on two
+			// versions with the old one's units.
+			for _, m := range append(append([]string(nil), names[:i]...), n) {
+				if up(m) {
+					fmt.Printf("ok   %s is back on the previous binary\n", m)
+				} else {
+					fmt.Printf("FAIL %s did not come back on the previous binary either\n", m)
+				}
 			}
 		}
 		return fmt.Errorf("%s did not come back; %d of %d were not restarted", n, len(names)-i-1, len(names))
@@ -789,7 +880,8 @@ func hostUsageCmd(args []string) error {
 		return err
 	}
 	if len(refused) > 0 {
-		fmt.Println("\nRefused by the egress proxy (add to network.allow if they are wanted):")
+		fmt.Println("\nRefused by the egress proxy. A name: add it to network.allow if it is wanted. " +
+			"Marked " + fleet.RefusedNotPublic + ": it is listed already, and allow also needs the address prefix it resolves to.")
 		for _, inst := range sortedStrings(refused) {
 			for _, host := range sortedStrings(refused[inst]) {
 				fmt.Printf("  %-12s %s ×%d\n", inst, host, refused[inst][host])
@@ -797,6 +889,43 @@ func hostUsageCmd(args []string) error {
 		}
 	}
 	return nil
+}
+
+type instanceServer struct {
+	name string
+	pid  int
+}
+
+// instanceServers finds every instance's tmux server: a process of a vp-
+// user whose name tmux gives its server.
+func instanceServers() []instanceServer {
+	var out []instanceServer
+	ents, _ := os.ReadDir("/proc")
+	for _, e := range ents {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		comm, err := os.ReadFile("/proc/" + e.Name() + "/comm")
+		if err != nil || !strings.HasPrefix(string(comm), "tmux: server") {
+			continue
+		}
+		fi, err := os.Stat("/proc/" + e.Name())
+		if err != nil {
+			continue
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok {
+			continue
+		}
+		u, err := user.LookupId(strconv.Itoa(int(st.Uid)))
+		if err != nil || !strings.HasPrefix(u.Username, fleet.UserFor("")) {
+			continue
+		}
+		out = append(out, instanceServer{strings.TrimPrefix(u.Username, fleet.UserFor("")), pid})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
+	return out
 }
 
 func sortedStrings[V any](m map[string]V) []string {
@@ -953,11 +1082,31 @@ func hostDoctor(args []string) error {
 	check(strings.TrimSpace(string(raw)) == "1", "fs.protected_hardlinks is on", "fs.protected_hardlinks 已打开",
 		"sysctl -w fs.protected_hardlinks=1: without it a hard link in a shared volume can carry an ACL onto another user's file",
 		"sysctl -w fs.protected_hardlinks=1：不开的话，共享目录里的硬链接能把 ACL 带到别人的文件上")
+	// Before init there is nothing to check, and "host.toml is valid" about
+	// a file that is not there was the first thing a new machine was told.
+	if _, serr := os.Stat(fleet.DefaultPaths().HostFile()); serr != nil {
+		fmt.Println(pick(l, "note  no host.toml yet: `sudo vibepanel host setup` asks what to share and with whom, and makes it",
+			"note  还没有 host.toml：`sudo vibepanel host setup` 会问你要共享什么、给谁用，然后建好"))
+		if bad > 0 {
+			return errSilentFailure
+		}
+		return nil
+	}
 	pl, err := newPlanner()
 	check(err == nil, "host.toml and every profile are valid", "host.toml 和每个实例声明都有效", fmt.Sprint(err), fmt.Sprint(err))
 	if err == nil {
 		_, err = pl.ResolveAll()
 		check(err == nil, "every profile resolves against host.toml", "每个实例声明都能对上 host.toml", fmt.Sprint(err), fmt.Sprint(err))
+	}
+	// A tmux server keeps the /proc it started with for as long as it runs,
+	// and a restart of its panel does not end it, so one started before its
+	// unit hid processes goes on showing its sessions everybody's.
+	for _, s := range instanceServers() {
+		check(procHidden(s.pid), s.name+"'s sessions see only their own processes", s.name+" 的会话只能看到自己的进程",
+			fmt.Sprintf("its tmux server (pid %d) started before they were hidden; it keeps that until it ends: `runuser -u %s -- tmux -L vibepanel kill-server` ends it and its sessions, and the next restart of vibepanel@%s starts a hidden one",
+				s.pid, fleet.UserFor(s.name), s.name),
+			fmt.Sprintf("它的 tmux 服务器（pid %d）是在隐藏进程之前启动的，结束之前都会保持这样：`runuser -u %s -- tmux -L vibepanel kill-server` 会结束它和它的会话，下次重启 vibepanel@%s 时会启动一个隐藏的",
+				s.pid, fleet.UserFor(s.name), s.name))
 	}
 	if bad > 0 {
 		return errSilentFailure
@@ -972,15 +1121,25 @@ func hostUpgrade(args []string) error {
 	fs := flag.NewFlagSet("vibepanel host upgrade", flag.ContinueOnError)
 	binary := fs.String("binary", "", "install this file instead of downloading")
 	ver := fs.String("version", "", "the release tag to download (default: the latest)")
+	finish := fs.Bool("finish", false, "internal: the host's units, written by the binary just installed")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	ctx := context.Background()
+	if *finish {
+		// The parent holds the lock and is waiting on this, so it takes
+		// none -- but it proves somebody does, or `--finish` typed by hand
+		// would be an apply that skips the lock.
+		if err := lockHeldElsewhere(); err != nil {
+			return err
+		}
+		return upgradeUnits(ctx)
 	}
 	unlock, err := lockHost()
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	ctx := context.Background()
 	var raw []byte
 	if *binary != "" {
 		raw, err = os.ReadFile(*binary)
@@ -1011,22 +1170,17 @@ func hostUpgrade(args []string) error {
 			return err
 		}
 	}
+	// From here to the end, an interrupted run leaves the new binary in place
+	// with the old one in .old, and a second run would copy the new one over
+	// .old: the good binary gone. A dropped SSH session or a Ctrl-C does not
+	// stop it; a rollback that is under way finishes.
+	signal.Ignore(syscall.SIGINT, syscall.SIGHUP)
 	if err := os.Rename(tmp, dest); err != nil {
 		return err
 	}
 	fmt.Printf("installed %s (was %s; the previous binary is %s)\n", strings.TrimSpace(out), version.String(), old)
-	sys := fleet.RealSystem{}
-	if _, err := sys.Run(ctx, nil, "systemctl", "restart", "vibepanel-host"); err != nil {
-		fmt.Printf("FAIL vibepanel-host: %v\n", err)
-	}
-	pl, err := newPlanner()
-	if err != nil {
-		return err
-	}
-	names, err := fleet.ListProfiles(pl.P)
-	if err != nil {
-		return err
-	}
+	// Back to the binary that is running this: put it back, and have it
+	// write the units as it would, since the new one may have rewritten them.
 	rollback := func() error {
 		prev, err := os.ReadFile(old)
 		if err != nil {
@@ -1036,10 +1190,70 @@ func hostUpgrade(args []string) error {
 			return err
 		}
 		fmt.Printf("rolled back to %s\n", old)
-		_, err = sys.Run(ctx, nil, "systemctl", "restart", "vibepanel-host")
+		return upgradeUnits(ctx)
+	}
+	// The units are rendered from the binary, so the new one writes them:
+	// written by this one, a property the new version added to
+	// vibepanel@.service reached no instance until somebody ran apply and
+	// restarted everything a second time. As a child, not an exec: this
+	// process keeps the rollback, which a new binary that fails here could
+	// not be trusted to do.
+	cmd := exec.CommandContext(ctx, dest, "host", "upgrade", "--finish")
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Printf("FAIL the new binary could not write the host's units: %v\n", err)
+		if rerr := rollback(); rerr != nil {
+			return fmt.Errorf("the new binary failed, and rolling back failed too: %w", rerr)
+		}
+		return fmt.Errorf("the new binary failed; nothing was restarted, and %s is the previous binary again", dest)
+	}
+	pl, err := newPlanner()
+	if err != nil {
+		return err
+	}
+	names, err := fleet.ListProfiles(pl.P)
+	if err != nil {
 		return err
 	}
 	return rollingRestart(ctx, pl, names, rollback)
+}
+
+// upgradeUnits writes the host's units and restarts its daemon as the binary
+// running it would: `host upgrade --finish`, run by the binary just installed,
+// and by the old one again when rolling back.
+func upgradeUnits(ctx context.Context) error {
+	pl, err := newPlanner()
+	if err != nil {
+		return err
+	}
+	results, aerr := fleet.Apply(ctx, pl.HostSteps())
+	if err := printSteps(nil, results, false, hostLang(""), false); err != nil {
+		return err
+	}
+	if aerr != nil {
+		return aerr
+	}
+	// Said and not returned: the daemon is the proxies, and a flaky restart
+	// of it is no reason to take a good binary away from every panel.
+	if _, err := (fleet.RealSystem{}).Run(ctx, nil, "systemctl", "restart", "vibepanel-host"); err != nil {
+		fmt.Printf("FAIL vibepanel-host: %v\n", err)
+	}
+	return nil
+}
+
+// lockHeldElsewhere succeeds only while another process holds the apply
+// lock: flock refuses a second open of the same file, even from root.
+func lockHeldElsewhere() error {
+	f, err := os.OpenFile(filepath.Join(fleet.DefaultPaths().State, "apply.lock"), os.O_RDWR, 0)
+	if err != nil {
+		return errors.New("--finish is run by `host upgrade`, which holds the apply lock; there is none")
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		return errors.New("--finish is run by `host upgrade`, which holds the apply lock; nobody does")
+	}
+	return nil
 }
 
 func downloadRelease(ctx context.Context, tag string) ([]byte, error) {

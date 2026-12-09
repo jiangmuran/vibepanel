@@ -54,6 +54,15 @@ func (f *fakeSys) LookupUser(name string) (int, int, string, bool, error) {
 	return u[0], u[1], f.homes[name], ok, nil
 }
 
+func (f *fakeSys) UserName(uid int) (string, bool) {
+	for n, u := range f.users {
+		if u[0] == uid {
+			return n, true
+		}
+	}
+	return "", false
+}
+
 func (f *fakeSys) Run(ctx context.Context, stdin []byte, argv ...string) (string, error) {
 	f.ran = append(f.ran, strings.Join(argv, " "))
 	switch argv[0] {
@@ -456,6 +465,64 @@ func TestAShareRemovedFromTheHostIsTakenBack(t *testing.T) {
 	}
 	if _, ok := fo.sys.links["/var/lib/vibepanel/instances/alice/volumes/mono"]; ok {
 		t.Error("the link to a removed volume is still in the home")
+	}
+}
+
+func TestAVolumeMadePrivateIsTakenBackOnceAndForTheRightReason(t *testing.T) {
+	fo := newFleetOnDisk(t, applyHost, map[string]string{"alice": "preset = \"team\"\n"})
+	fo.mustApply()
+	fo.writeProfile("alice", "preset = \"team\"\n[volumes]\nmono = \"private\"\n")
+	plan := fo.plan()
+	if planHas(plan, "no longer in host.toml") {
+		t.Error("a volume still in host.toml is taken back \"because it is no longer in host.toml\"")
+	}
+	links := 0
+	for _, s := range plan {
+		if strings.Contains(s.EN, "remove the link ~/volumes/mono") {
+			links++
+		}
+	}
+	if links != 1 || !planHas(plan, "take volume mono away") {
+		t.Errorf("the plan removes the link %d times and takes the volume away: %v", links, planHas(plan, "take volume mono away"))
+	}
+	fo.mustApply()
+	fo.mustConverge()
+	if fo.sys.acls["/srv/mono"][fo.sys.users["vp-alice"][0]] != "" {
+		t.Error("the volume is still shared")
+	}
+}
+
+func TestAVolumeSomebodyOwnsStaysTheirsToWorkIn(t *testing.T) {
+	fo := newFleetOnDisk(t, applyHost, map[string]string{"alice": "preset = \"team\"\n"})
+	// dev's checkout, shared from dev's home.
+	fo.sys.users["dev"] = [3]int{1000, 1000, 0}
+	fo.sys.files["/srv/mono"] = fakeFile{mode: 0o750, uid: 1000, gid: 1000, dir: true}
+	fo.mustApply()
+	fo.mustConverge()
+	if fo.sys.acls["/srv/mono"][1000] != Write {
+		t.Error("the owner of a shared directory cannot change what instances make in it")
+	}
+
+	// The same volume made by root, created by an instance's own user, or
+	// left owned by a uid nobody has any more (a purged instance's), gives
+	// its owner nothing: root needs nothing, an instance would be handed the
+	// whole volume, and the next account made may be given that uid.
+	for _, owner := range []string{"root", "instance", "nobody's"} {
+		fo := newFleetOnDisk(t, applyHost, map[string]string{"alice": "preset = \"team\"\n[volumes]\nmono = \"read\"\n"})
+		fo.mustApply()
+		uid := 0
+		switch owner {
+		case "instance":
+			uid = fo.sys.users["vp-alice"][0]
+		case "nobody's":
+			uid = 4242
+		}
+		fo.sys.files["/srv/mono"] = fakeFile{mode: 0o750, uid: uid, gid: uid, dir: true}
+		fo.mustApply()
+		fo.mustConverge()
+		if m := fo.sys.acls["/srv/mono"][uid]; owner == "instance" && m != Read || owner != "instance" && m != "" {
+			t.Errorf("a volume owned by %s gave its owner %q", owner, m)
+		}
 	}
 }
 

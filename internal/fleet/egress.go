@@ -96,6 +96,13 @@ func (e *Egress) who(r *http.Request) *Desired {
 // ErrNotAllowed is a destination the instance's list does not name.
 var ErrNotAllowed = errors.New("not on this instance's allow-list")
 
+// ErrNotPublic is a listed name that resolves only to addresses that are not
+// public. Distinct from ErrNotAllowed because the fix is different: the name
+// is on the list already, and what is missing is a prefix covering where it
+// points. `host usage` said "add to network.allow" for both, which sent the
+// operator to add a name that was already there.
+var ErrNotPublic = errors.New("resolves only to addresses that are not public, and no prefix on the list covers them")
+
 // Check decides a destination and returns the address to dial: the checked
 // one, never the name again, so the answer that was checked is the address
 // that is used (a second lookup is where a rebinding resolver wins).
@@ -143,8 +150,12 @@ func (e *Egress) Check(ctx context.Context, d *Desired, host string, port int) (
 	}
 	// The addresses stay out of the answer: it goes to the instance, and
 	// what an internal name resolves to is the host's to know.
-	return "", fmt.Errorf("%s resolves only to addresses that are not public, and no prefix on the list covers them", host)
+	return "", fmt.Errorf("%s %w", host, ErrNotPublic)
 }
+
+// RefusedNotPublic marks, in the refused counts, a listed name refused for
+// where it resolves rather than for not being listed.
+const RefusedNotPublic = "(listed, but not a public address)"
 
 func (e *Egress) refuse(w http.ResponseWriter, d *Desired, host string, err error) {
 	if d != nil {
@@ -157,8 +168,12 @@ func (e *Egress) refuse(w http.ResponseWriter, d *Desired, host string, err erro
 			m = map[string]int{}
 			e.Refused[d.Name] = m
 		}
-		if _, ok := m[host]; ok || len(m) < 200 {
-			m[host]++
+		key := host
+		if errors.Is(err, ErrNotPublic) {
+			key = host + " " + RefusedNotPublic
+		}
+		if _, ok := m[key]; ok || len(m) < 200 {
+			m[key]++
 		}
 		e.refusedMu.Unlock()
 	}

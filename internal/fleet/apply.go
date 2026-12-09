@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // Step is one change apply would make, in both languages.
@@ -313,6 +314,54 @@ func (pl *Planner) HostSteps() []Step {
 				return err
 			}})
 	}
+	// A volume somebody owns -- a checkout in their home, shared with the
+	// team's panels -- stays theirs to work in. Without this its owner could
+	// not change a file an instance made there, nor make one in a directory
+	// an instance made: those carry the default entries, which name the
+	// instances and not the owner. Measured, with a directory shared by
+	// `host setup` from the home of whoever ran sudo.
+	//
+	// Only for a person: an owner that is a user with a name, and not root (a
+	// volume apply made, or the operator's in /srv), not the host daemon, not
+	// nobody, and never an instance's user, current or removed -- that would
+	// hand an instance write on a whole volume because it happened to create
+	// the top. A uid with no name is refused too: it is what a purged
+	// instance leaves behind, and the next account made may be given it.
+	for _, v := range sortedKeys(pl.H.Volumes) {
+		path := pl.H.Volumes[v].Path
+		owner := func() int {
+			fi, err := pl.Sys.Lstat(path)
+			if err != nil || fi.Mode()&os.ModeSymlink != 0 {
+				return -1 // the volume's own steps say what is wrong with it
+			}
+			st, ok := fi.Sys().(*syscall.Stat_t)
+			if !ok || st.Uid == 0 {
+				return -1
+			}
+			name, ok := pl.Sys.UserName(int(st.Uid))
+			if !ok || name == HostUser || name == "nobody" || strings.HasPrefix(name, UserFor("")) {
+				return -1
+			}
+			return int(st.Uid)
+		}
+		steps = append(steps, Step{EN: "keep the owner of " + path + " able to change what instances make in it",
+			ZH: "让 " + path + " 的所有者仍能修改实例在里面建的东西",
+			check: func(ctx context.Context) (bool, error) {
+				uid := owner()
+				if uid < 0 {
+					return false, nil
+				}
+				return pl.Sys.TreeACL(path, uid, Write, false)
+			},
+			do: func(ctx context.Context) error {
+				uid := owner()
+				if uid < 0 {
+					return nil
+				}
+				_, err := pl.Sys.TreeACL(path, uid, Write, true)
+				return err
+			}})
+	}
 	reload := false
 	steps = append(steps,
 		pl.fileStep("", filepath.Join(pl.P.Units, "vibepanel@.service"),
@@ -447,9 +496,16 @@ func (pl *Planner) InstanceSteps(d *Desired) []Step {
 	// -- which no profile line can name any more -- is taken back too, rather
 	// than left shared by an ACL nothing describes.
 	now := map[string]string{}
+	// Paths a step below already brings to what the profile says, shared or
+	// taken away. The reclaim loop is for what nothing below names; without
+	// this a volume made private in a profile was taken back twice in the
+	// plan, the second time "because it is no longer in host.toml", which it
+	// still was, and apply then did one of the two.
+	handled := map[string]bool{}
 	for _, v := range sortedKeys(d.Volumes) {
 		vol := pl.H.Volumes[v]
 		rel := filepath.Join("volumes", v)
+		handled[vol.Path] = true
 		steps = append(steps, pl.aclStep(d, vol.Path, d.Volumes[v], "volume "+v, "共享目录 "+v, true))
 		steps = append(steps, pl.linkStep(d, is, home, rel, vol.Path, d.Volumes[v] != Private))
 		if d.Volumes[v] != Private {
@@ -459,6 +515,7 @@ func (pl *Planner) InstanceSteps(d *Desired) []Step {
 	for _, rel := range sortedKeys(d.Home) {
 		m := d.Home[rel]
 		base := filepath.Join(pl.H.HomeBase, rel)
+		handled[base] = true
 		aclMode := Private
 		if m == Read {
 			aclMode = Read
@@ -475,7 +532,7 @@ func (pl *Planner) InstanceSteps(d *Desired) []Step {
 		}
 	}
 	for _, path := range sortedKeys(is.Shared) {
-		if _, ok := now[path]; ok {
+		if _, ok := now[path]; ok || handled[path] {
 			continue
 		}
 		rel := is.Shared[path]

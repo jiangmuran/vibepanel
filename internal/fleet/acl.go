@@ -161,6 +161,35 @@ func sameACL(a, b []aclEntry) bool {
 	return true
 }
 
+// sameEffect reports whether uid's entry is perm but for an x bit the mask
+// takes away, which is what every file made under a directory's default ACL
+// carries.
+//
+// This is what keeps a shared volume quiet. A file another instance creates
+// inherits every sharer's entry from the directory's default ACL, which has
+// x because a directory needs it; the file's mask is its creation mode's
+// group bits, rw- or r--. Compared entry for entry, each such file was
+// "changed" again by the next apply, so `apply` twice did something the
+// second time on any volume somebody was working in.
+//
+// Only x is forgiven, and only where the mask hides it. The first version
+// compared what the entry allows through the mask, and that hid a narrowing:
+// a sharer moved from write to read kept rw- on a file whose mask was r--,
+// equal through the mask, and got write back from the next chmod g+w.
+func sameEffect(es []aclEntry, uid uint32, perm uint16) bool {
+	var mask, have uint16
+	hasMask, hasEntry := false, false
+	for _, e := range es {
+		switch {
+		case e.tag == aclMask:
+			mask, hasMask = e.perm, true
+		case e.tag == aclUser && e.id == uid:
+			have, hasEntry = e.perm, true
+		}
+	}
+	return hasMask && hasEntry && have&^1 == perm&^1 && (have&1 == perm&1 || mask&1 == 0)
+}
+
 // treePerm is the entry a mode gives on one inode: what setfacl's rX / rwX
 // would, so a directory is entered and a file is executable only if somebody
 // may already execute it.
@@ -213,7 +242,7 @@ func fixInode(fd int, st *unix.Stat_t, uid uint32, m Mode, apply bool) (bool, er
 		base = fromMode(st.Mode)
 	}
 	want := withUser(base, uid, perm, remove, false)
-	if !(remove && !ok) && !sameACL(base, want) {
+	if !(remove && !ok) && !sameACL(base, want) && !(ok && !remove && sameEffect(have, uid, perm)) {
 		changed = true
 		if apply {
 			if err := unix.Setxattr(fdPath(fd), aclAccess, encodeACL(want), 0); err != nil {

@@ -123,7 +123,17 @@ func cmdFleet(args []string) error {
 		if fs.NArg() == 0 {
 			return errors.New("usage: vibepanel fleet run [--host h] -- <host command> [args]")
 		}
-		return fleetRun(ctx, o, fs.Args())
+		args := fs.Args()
+		// `fleet run -- host list` is what a hand used to `vibepanel host
+		// list` types, and every machine answered it with the whole usage
+		// text. There is no host command called host.
+		if args[0] == "host" {
+			args = args[1:]
+		}
+		if len(args) == 0 {
+			return errors.New("usage: vibepanel fleet run [--host h] -- <host command> [args]")
+		}
+		return fleetRun(ctx, o, args)
 	case "upgrade":
 		// One machine at a time, and the first that fails stops the rest: a
 		// release that breaks one machine's panels breaks the next one's the

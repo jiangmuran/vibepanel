@@ -196,19 +196,27 @@ func ValidName(s string) bool { return nameRe.MatchString(s) && !strings.HasSuff
 // LoadHost reads host.toml. A missing file is an empty host, which is a host
 // that can run isolated instances and nothing else.
 func LoadHost(p Paths) (*Host, error) {
-	h := &Host{}
 	raw, err := os.ReadFile(p.HostFile())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	if err == nil {
-		if err := strictDecode(raw, h); err != nil {
-			return nil, fmt.Errorf("%s: %w", p.HostFile(), err)
-		}
+	h, err := ParseHost(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", p.HostFile(), err)
+	}
+	return h, nil
+}
+
+// ParseHost is LoadHost for text in hand: how `host setup` checks an edit
+// before it is written.
+func ParseHost(raw []byte) (*Host, error) {
+	h := &Host{}
+	if err := strictDecode(raw, h); err != nil {
+		return nil, err
 	}
 	h.applyDefaults()
 	if err := h.Validate(); err != nil {
-		return nil, fmt.Errorf("%s: %w", p.HostFile(), err)
+		return nil, err
 	}
 	return h, nil
 }
@@ -271,6 +279,9 @@ func (h *Host) Validate() error {
 		if err := checkAbs(v.Path); err != nil {
 			return fmt.Errorf("volume %s: %w", name, err)
 		}
+		if err := h.checkVolumePath(v.Path); err != nil {
+			return fmt.Errorf("volume %s: %w", name, err)
+		}
 		if err := checkMode(KindVolume, v.Team); err != nil {
 			return fmt.Errorf("volume %s: team: %w", name, err)
 		}
@@ -330,6 +341,36 @@ func (h *Host) Validate() error {
 		}
 		if err := checkHomeShareable(rel, m); err != nil {
 			return fmt.Errorf("home %q: %w", rel, err)
+		}
+	}
+	return nil
+}
+
+// Where a volume may not be. Apply closes a volume's top to other users
+// (chmod o-rwx) and walks everything under it as root: "/etc" as a volume,
+// which `host setup` accepted when asked, was the machine's /etc closed to
+// every service that is not root.
+var (
+	systemTrees = []string{"/etc", "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32",
+		"/boot", "/dev", "/proc", "/sys", "/run", "/var/lib/vibepanel-host"}
+	tooWide = []string{"/home", "/root", "/var", "/var/lib", "/srv", "/opt", "/tmp", "/var/tmp", "/mnt", "/media"}
+)
+
+func (h *Host) checkVolumePath(p string) error {
+	under := func(root string) bool { return p == root || strings.HasPrefix(p, root+"/") }
+	for _, t := range systemTrees {
+		if under(t) {
+			return fmt.Errorf("%s is the system's (%s); share a directory of your own", p, t)
+		}
+	}
+	for _, t := range tooWide {
+		if p == t {
+			return fmt.Errorf("%s is too wide to share: everything under it would be walked and closed to other users; share a directory inside it", p)
+		}
+	}
+	for _, t := range []string{h.InstancesRoot, h.HomeBase} {
+		if t != "" && under(t) {
+			return fmt.Errorf("%s is inside %s, which apply manages", p, t)
 		}
 	}
 	return nil

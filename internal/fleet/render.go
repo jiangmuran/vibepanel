@@ -164,7 +164,7 @@ Type=exec
 User=vp-%%i
 Environment=HOME=%[2]s/%%i
 EnvironmentFile=%[3]s/instances/%%i.env
-ExecStartPre=-+%[1]s service prepare --as vp-%%i
+ExecStartPre=-+%[1]s service prepare --as vp-%%i --hide-procs
 Environment=VIBEPANEL_SESSIONS_PREPARED=1
 ExecStart=%[1]s serve
 WorkingDirectory=%[2]s/%%i
@@ -185,8 +185,9 @@ OOMPolicy=continue
 # sessions with "tmux new-session -e NAME=value", so a session's environment
 # -- the instance's token among it -- is on a command line for the moment
 # that tmux client runs, and a command line is readable by every user who can
-# see the process. Inherited by the tmux server and every session, since they
-# are forked inside this unit's mount namespace.
+# see the process. This covers the panel; the tmux server, and so every
+# session, is started by the "+" ExecStartPre above, which systemd runs
+# outside this namespace -- --hide-procs gives it a /proc of the same kind.
 ProtectProc=invisible
 
 [Install]
