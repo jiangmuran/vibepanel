@@ -188,6 +188,32 @@ panel's database file, like everything else there.
 A session remembers which profile started it, so a restore after a reboot brings
 back the endpoint as well as the command.
 
+## A session, with one other person
+
+Click a session's title in the header. The card that opens says who else can
+see the session, holds their suggestions, and has **Invite**.
+
+An invite is for one person and one session, at one of four levels:
+
+| Level | They can |
+|---|---|
+| View | watch the terminal as it is |
+| Keys | also answer the agent's menus (arrows, Enter, 1–9, y, n) while it is waiting for an answer, and press Stop at any time |
+| Suggest | also write a line, which waits on your card until you send or reject it |
+| Co-drive | also write a line that goes straight to the agent; a day at most, and by default only while you have the panel open |
+
+The invite is a link and, if you ask for one, a six-digit code; both are shown
+once. The link opens on one device: whoever opens it first has the seat, and
+it does nothing afterwards. The person needs no account. What they see is the
+terminal, the session's name and whether you are there — not the panel, not
+other sessions, not files, not your name.
+
+From the card you can change someone's level or remove them, and their page
+ends within seconds. The **Sharing** page lists everyone any session is
+shared with and has **Take all back**. Seats end when they expire (an hour, a
+day or a week; co-drive a day), and when the session ends. `docs/collab.md` is
+the design.
+
 ## Screens for other people
 
 A **share link** is a URL for a second screen: `https://<panel>/share/<token>/`.

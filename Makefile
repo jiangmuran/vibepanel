@@ -75,6 +75,10 @@ drag-check: build     ## Dragging in the sidebar: projects and sessions, mouse, 
 temp-check: build     ## Temporary sessions: the picker, the group, the header chip and its card, end, keep and delete, a phone
 	cd web && npm run check:temp
 
+.PHONY: collab-check
+collab-check: build   ## Sharing a session with a person: invite, code, the guest page, suggest, keys, co-drive, take back, phones
+	cd web && npm run check:collab
+
 .PHONY: motion-check
 motion-check: build   ## Motion: the card, the sliding pill, a re-sort, a dialog leaving, a drawer and a sheet under a drag
 	cd web && npm run check:motion

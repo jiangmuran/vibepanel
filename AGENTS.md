@@ -214,6 +214,33 @@ Each of these exists because the alternative broke something real.
    poll takes what the background refresh has already produced and reports its
    age, and "not counted yet" is a distinct answer from zero.
 
+   **A seat is a third capability of the same shape** (`docs/collab.md`): a
+   session shared with one person at one of four levels. Its cookie,
+   `vibepanel_seat`, is pathed to `/api/c/v1/<seat>` and is in
+   `collab_seats`, which `currentUser` does not consult; the level is applied
+   per route by `seatCan` from the table in `internal/collab/caps.go`, never
+   read by a handler. `TestACollabSeatReachesOnlyTheseRoutes` is its list and
+   `TestASeatIsNotACredentialAnywhereElse` presents it everywhere else. It is
+   the one place the panel takes terminal input from someone who is not the
+   owner, which `docs/writable-links.md` refuses for a URL; it is not a URL.
+   The invite is single-use and its token is in the fragment; the seat is one
+   browser. Keys are a fixed set and, but for Stop, only while the session
+   waits; text is cleaned of every control character but newline and tab;
+   co-drive is a day at most and by default only while the owner has a page
+   open. Co-drive is a keyboard: the guest's screen socket takes its
+   keystrokes, every key, as one more device of the owner's would, which is
+   a shell handed over and is said so in the dialog. The socket is the one
+   route every level shares, so its frames are checked against the same
+   table per frame (`collab.Can(level, CapType)`, the level re-read as it
+   changes); any other level's first frame closes it. It is a background
+   viewer, so it never resizes the owner's window -- except by a takeover,
+   which the guest asks for over the socket and only the owner's session
+   can allow (`POST /api/collab/seats/{seat}/takeover`), and which ends with
+   the grid handed back to the owner's window (`Live.HandBack`), not frozen
+   at the guest's. What may not be added: a route under `/api/c/v1/` that
+   names a session, a level that reads a flag in a handler, and anything a
+   guest sends that answers its own takeover.
+
    **The chat bridge has two more doors of the same shape.**
    `POST /api/chat/hooks/{kind}` is where an IM calls back; it is
    unauthenticated at the panel and the adapter verifies every request itself
@@ -324,7 +351,8 @@ Each of these exists because the alternative broke something real.
   | `make archive-check` | archiving a project: the row, the archived list, the picker's shelf and restore-by-directory, the idle setting, a phone in both themes, and tmux asked that the session is still alive |
   | `make drag-check` | dragging in the sidebar: a project by its grip and by its name, a session into another project, Escape, a temporary session that does not lift, a click still a click; the keyboard (Enter on a grip, Alt+Shift+arrows on a row); a finger that scrolls, one that holds and carries, one that holds and lets go (a rename), a grip, the list scrolling under a finger at its edge; a phone and a desktop in both themes. Every result asked of the server and of a reload |
   | `make temp-check` | temporary sessions: the sidebar button's picker and its explanation, no switch in a project's picker, the group at the top, the header's chip and its card (opens by itself once per browser, takes no row from the terminal, keep and delete now in it), ending the last session keeping the directory as an ended row that says when it goes, opening it again in the same directory, delete now behind a confirm naming the path, keep making it a project, the pasted-files setting, the storage section (a directory with files in it refused on screen, a new one taken over and the next temporary session made there), a phone in both themes and both languages |
-  | `make monitor-check` | many disks and many cores, from made-up samples: the corner shows the fullest disk and names a pinned core the total hides, the monitor lists every disk with what is on it and draws every core of 64 on two sockets, one disk and eight cores look as they did; the real server's disk list has the data directory and counts the project |
+  | `make collab-check` | sharing a session with a person (`docs/collab.md`), in two browsers: the title's card, the invite dialog and its link and code shown once, the guest page asking for the code and taking the invite out of the address bar, the owner's screen and nothing of the panel, a suggestion approved into the terminal and one rejected out of it, keys only while the agent waits, co-drive typing straight into the terminal (Ctrl included) and stopping when the owner's last page closes, a takeover asked for, put in front of the owner, allowed, following the guest's window, taken back and refused, taking a seat back ending the guest's page, a used invite dead, the Sharing page's list and take-all-back; phones on both sides, both themes and languages. What reached the terminal is read from the guest's screen |
+| `make monitor-check` | many disks and many cores, from made-up samples: the corner shows the fullest disk and names a pinned core the total hides, the monitor lists every disk with what is on it and draws every core of 64 on two sockets, one disk and eight cores look as they did; the real server's disk list has the data directory and counts the project |
   | `make render-check` | the largest: layout, states, arbitration, panels, mobile, clipboard, passkeys |
   | `make stress-check` | wide characters, full-screen programs, scrollback, floods, dropped sockets |
   | `make preview-check` | the file viewer (`docs/file-preview.md`): every kind of file it shows, from `web/scripts/fixtures/preview/`, at three widths in both themes; every key; the sandboxed page; a 50,000-line file's first paint and scroll rate. About ten minutes; `PREVIEW_QUICK=1 PREVIEW_SHAPE=…` runs one shape while iterating |
@@ -415,6 +443,9 @@ internal/id/        opaque id generation
 internal/cgroup/    cgroup v2 files and the systemd scope the sessions live in
 internal/resources/ placement, budget and the memory question (docs/design.md,
                     "Sessions run in a scope of their own")
+internal/collab/    sharing a session with a person: the four levels, what
+                    each may do, the keys and the text a seat may send
+                    (docs/collab.md)
 internal/chat/      the chat bridge: sessions on a phone. One package per IM
                     under it (telegram, feishu, weixin), the PNG renderer
                     (shot) and the advanced mode's runner (assistant)

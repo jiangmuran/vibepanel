@@ -1303,6 +1303,22 @@ export const api = {
 
   deleteSession: (id: string) => request<void>(`/api/sessions/${id}`, { method: 'DELETE' }),
 
+  /** Sharing a session with a person (docs/collab.md); see collab/store.ts. */
+  collabList: <T>() => request<T>('/api/collab'),
+  collabInvite: <T>(sessionId: string, body: unknown) =>
+    request<T>(`/api/sessions/${encodeURIComponent(sessionId)}/collab`, { method: 'POST', body: JSON.stringify(body) }),
+  collabPatchSeat: <T>(seatId: string, body: unknown) =>
+    request<T>(`/api/collab/seats/${encodeURIComponent(seatId)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  collabRevoke: (seatId: string) => request<void>(`/api/collab/seats/${encodeURIComponent(seatId)}`, { method: 'DELETE' }),
+  collabRevokeAll: () => request<{ revoked: number }>('/api/collab', { method: 'DELETE' }),
+  collabDecide: <T>(proposalId: string, how: 'approve' | 'reject') =>
+    request<T>(`/api/collab/proposals/${encodeURIComponent(proposalId)}/${how}`, { method: 'POST' }),
+  collabTakeover: (seatId: string, action: 'allow' | 'deny' | 'end') =>
+    request<void>(`/api/collab/seats/${encodeURIComponent(seatId)}/takeover`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
+
   /**
    * A directory served as a page.
    *

@@ -157,6 +157,24 @@ curl -sX POST https://panel.example.com:18443/api/sessions \
 
 Every flag has a `VIBEPANEL_*` environment variable, and a misspelled one is reported at startup rather than ignored.
 
+## Sharing a session
+
+Send someone a link to one session. They open it in a browser, with no account, and see the terminal live. You choose how much they can do, and you can change or take it back at any time:
+
+| | |
+|---|---|
+| **View** | watch the terminal |
+| **Keys** | answer the agent's menus, or stop it |
+| **Propose** | write a line for the agent; it is sent when you approve it |
+| **Drive** | type and click in the terminal like another of your devices, and ask to take over the window size, which you allow each time |
+
+A link opens on one device and then on nothing else; it can carry a six-digit code, and lasts a week at most, a day for drive. By default a guest can type only while you have the panel open. See [docs/collab.md](docs/collab.md).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/collab-dark.png">
+  <img src="docs/images/collab-light.png" width="100%" alt="What a guest sees: the shared session's terminal with the agent asking a question, and below it the keys to answer and a box to propose a line">
+</picture>
+
 ## Documentation
 
 | | |

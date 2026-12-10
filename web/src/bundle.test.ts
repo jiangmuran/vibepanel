@@ -50,7 +50,15 @@ describe('the bundle', () => {
     // 16 KB across the bilingual dictionary, ARIA keyboard wiring, confirm
     // gates, socket backpressure and single-flight plugin prompts, all on
     // primary routes that mount synchronously.
-    expect(main!.bytes, `${main!.name}`).toBeLessThanOrEqual(1_450_000)
+    // Sharing a session with a person (docs/collab.md) added about 23 KB:
+    // the header card, the invite dialog, the Sharing page's list, their
+    // store, and both languages of the guest page's strings, which share
+    // the one dictionary. The card is what a click on the session's title
+    // opens, so a fetch there would be a card that opens late. The guest
+    // page itself is a build of its own and adds nothing here. Each raised
+    // the limit from the same base on its own branch, so the two met in a
+    // merge at 1.468 MB.
+    expect(main!.bytes, `${main!.name}`).toBeLessThanOrEqual(1_475_000)
     // 48 KB in batch 1; Prism's core joined it in batch 2, about 22 KB; 7a's
     // page keys, footer and the PDF view's wiring, about 2 KB; 7b's notebook
     // parser -- needed here, to know a notebook is one before drawing it --

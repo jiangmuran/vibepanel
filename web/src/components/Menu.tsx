@@ -211,6 +211,8 @@ export function Menu({ items, label, testid }: { items: MenuItem[]; label?: stri
                 <>
                   {Icon && <Icon size={13} className="shrink-0 opacity-80" />}
                   <span className="min-w-0 flex-1 truncate">{safeText(item.label)}</span>
+                  {/* A toggle that is on says so where the eye ends the line;
+                      aria-checked alone drew nothing. */}
                   {item.href === undefined && item.checked && (
                     <Check size={13} aria-hidden="true" className="shrink-0 text-accent" />
                   )}

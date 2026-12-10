@@ -128,6 +128,8 @@ export interface ServerMessage {
     // A session spoke up (`vibepanel me say|notify`): a toast, and a
     // browser notification when the page is not in front.
     | 'notice'
+    // Something about sharing a session changed: refetch /api/collab.
+    | 'collab'
   sessionId?: string
   ref?: number
   cols?: number
@@ -2745,4 +2747,19 @@ export interface PluginModule {
   name: PluginText
   tested: string
   within: boolean
+}
+
+/** What a `collab` event says: see internal/httpapi/collab.go. */
+/**
+ * What a collab event can say happened. The socket drops any other kind, so
+ * this list is the one the server's must match: collabKind in
+ * internal/httpapi/collab.go, compared by TestCollabKindsMatchTheClient.
+ */
+export const COLLAB_KINDS = ['changed', 'joined', 'proposal', 'sent', 'typing', 'takeover'] as const
+
+export interface CollabEvent {
+  kind: (typeof COLLAB_KINDS)[number]
+  sessionId: string
+  label: string
+  text: string
 }

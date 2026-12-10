@@ -30890,3 +30890,202 @@ disks; `SlideShow` deduplicates touch swipes from synthetic clicks and wakes
 its exit bar on tap; and `spend.scannedAgo` (`"前前"` / `"ago ago"`),
 `plg.unsandboxed.back` (`vibepanel plugin disable --all`) and remaining
 untranslated badges and audit labels are localized in both languages.
+
+## Sharing a session with a person: the design
+
+"分享会话，接受共同对话/监督/仅查看" is designed in `docs/collab.md` and
+demoed on `feat/collab-demo`; nothing behind the demo exists yet.
+
+Two things changed between the first design and the one written down. The
+first had a "conversation" view and permission cards built from structured
+agent output; there is no session-to-transcript connector, only Claude
+reports menus through hooks, and a parser per agent would never be finished.
+So the levels are four, and each is built from tmux and the state enum only:
+view, keys (gated on `waiting`, Esc always), propose, drive. And the first
+mock-ups invented their own visuals; they read as a different product. The
+demo is the panel's own components and motion classes, and the entry is the
+session title rather than another header button, because the header is full.
+
+`writable-links.md` refused terminal input on a URL at any setting. That
+still holds. `drive` is on a seat: the URL is a single-use invite, and the
+credential after the claim is a cookie on one browser, for one session, for
+at most a day, refused unless the owner has a tab open by default. No `!` or
+`/` filter: every agent spells those differently, and a filter that is always
+one agent short would make the level look safe when it is a shell.
+
+## 2026-12-09 — Sharing a session with a person: built
+
+All four levels, at once rather than in the four phases planned: the
+security surface is the seat and its route table, and `keys`, `propose` and
+`drive` are rows in `internal/collab/caps.go` plus one handler each. The
+design doc now says what was built (`docs/collab.md`); what moved from the
+design:
+
+- **One table, not two.** An invite is a `collab_seats` row with
+  `invite_hash` set and no `cookie_hash`. Claiming is one guarded `UPDATE`
+  swapping the one for the other, so two browsers racing one link cannot both
+  win, and there is no row to move between tables.
+- **The invite in the fragment** (`/c/#token`), POSTed in a body, and taken
+  out of the address bar on load. The design had it in the path, where it
+  would sit in every access log and Referer.
+- **The seat cookie is pathed to its seat**, `/api/c/v1/<seat>`, so two seats
+  in one browser never send each other's cookie, and the seat id in the path
+  must equal the cookie's.
+- **Stop is the agent's interrupt key**, from the chat bridge's tool profiles,
+  not a hard-coded Escape: for a plain shell that is C-c. The Go test found
+  that the hard way: its `cat` died on the first Stop.
+- **The guest page is its own build.** As a second input of the panel's vite
+  build, rollup split React, the dictionary and xterm into shared chunks, and
+  the panel's first paint became three files under new names. A page the
+  owner never loads should not change the one they do; `vite.collab.config.ts`
+  builds it alone into the same directory.
+
+The panel's main chunk grew 23 KB (the card, the invite dialog, the Sharing
+page's list, the store, and both languages of the guest page's strings, which
+share the dictionary); `bundle.test.ts` says so where its limit moved.
+
+Things the browser check found that the Go tests could not:
+
+- A guest who mistyped the code and pasted the right one at once was told
+  "too many tries": the address throttle's first backoff is half a second.
+  The guest page now waits out a Retry-After of up to three seconds itself.
+- Two measurements in the check itself were wrong, which is worth recording
+  because both passed: a folded key reports its own 40px box even while its
+  fold is 0px tall, and a terminal that pans sideways on a phone is wider than
+  the screen by design. The check now measures the fold and the scroll box.
+
+The source test that refuses bidi characters in source caught the code that
+refuses bidi characters in text: they are escapes now.
+
+Every guard was removed and watched fail (`docs/collab.md` §9). The first
+run of that reported sixteen kills with no failing test named, because
+`systemd-run --user` had no bus in the runner's environment and every
+"failure" was the scope not starting. A kill without a failing test's name is
+not a kill.
+
+Then four audits, three reading and one acting as both people on a test
+panel. What they found and what changed:
+
+- **The wrong reason, and a flaky test.** Revoke and sweep deleted the row
+  and then signalled the screens; a screen that looked in between said
+  "ended". The reason is now recorded first, and the sweep asks what is due
+  before deleting it. `TestTheSweepEndsExpiredSeatsAndTheirScreens` had been
+  passing four times in five on exactly this.
+- **Five tries were five plus a burst.** A wrong code was counted after the
+  argon2 check, so parallel guesses were all checked before any was counted.
+  A try is now spent before the check.
+- **Invisible text.** `CleanText` refused control and bidi characters but
+  passed the tag block (U+E0000), which a model reads as ASCII and a person
+  sees as nothing: "run the tests" with an instruction behind it, approved as
+  the first. Format characters are refused now, the emoji joiner excepted.
+- **Ids to the guest.** The guest's own proposals came back as the store's
+  row, with the session's real id and the owner's label for the guest.
+- **Typed twice.** A paste that worked followed by a submit that failed put
+  the proposal back to pending, and approving it again pasted it again.
+- **A link lost to Escape.** The invite dialog ignored a click outside once
+  the link was shown, but not Escape; it ignores both now, and Cancel while
+  the request is out.
+- **A dead-link page for a live link.** The invite page took the token out
+  of the address bar and then treated any failure, a phone's network
+  included, as "this link no longer works". Only the server saying no does
+  that now; anything else offers to try again.
+- Smaller: a seat could reopen the screen in a loop (each a tmux capture);
+  the guest's screen re-attached without a pause after an exit; a database
+  error mid-loop replaced the seat with a zero one; buckets of seats deleted
+  with their session stayed in memory; StrictMode built the terminal twice
+  and the second came up blank; phone keys were 30px wide.
+
+## 2026-12-09 — Co-drive is a keyboard, and a takeover
+
+The first question after trying co-drive was "why can I not just type in
+the terminal". It had been built as a line pasted at once, which is a chat
+box next to a terminal, not co-driving. Now a drive seat's terminal takes
+keys the way the owner's other devices do: xterm's own handling, Ctrl, Alt
+and the mouse, written into the pane's PTY through `Live.Write`. The dialog
+says plainly that this hands over a shell.
+
+The second request was a takeover: a guest's window sizing the session, the
+way take-control works between the owner's own devices. The guest asks on
+its socket, the owner gets a prompt and answers it, and nothing a guest
+sends can answer it. The ending needed a new call, `Live.HandBack`.
+Unsubscribe treats the guest like a driver who stepped away, and freezes
+the grid at the guest's size for the grace period while the owner is
+sitting right there.
+
+What went wrong on the way:
+
+- **A diagnosis that was wrong.** A test timed out waiting for "too
+  fast", and I put it down to `Live.Write` blocking on a full tty and moved
+  the writes behind a queue. Mutation testing said otherwise: writing from
+  the loop again still passed. The write goes to the attached tmux client,
+  which keeps reading; 800 KB into a pane running `sleep` went straight
+  through. The real cause was that "away" and "too fast" shared one
+  once-a-second timer, so the second note was swallowed; each reason has
+  its own now. The queue stays as a precaution and is described as one.
+- **The two new event kinds went nowhere.** The owner's socket rebuilds each
+  collab event from a list of kinds it knows and drops the rest silently.
+  `typing` and `takeover` were added on the server only, so the owner was
+  never asked about a takeover. The list is now `COLLAB_KINDS` in `wire.ts`
+  and `allCollabKinds` in Go, compared by a test that was seen red against
+  the old list.
+- **A rule that swallowed news.** A toast about the session whose card is
+  open was suppressed on the grounds that the card shows it. The card shows
+  who joined and what is waiting; it does not show "started typing", so that
+  toast never appeared while the card was open. The rule now covers only
+  what the card shows.
+- **A terminal answering its program is not a person typing.** A replay is
+  full of questions to the terminal (device attributes, colours, cursor
+  position). A guest terminal that forwarded its answers would type
+  `[?1;2c` at the owner's prompt on every reconnect. The page forwards only
+  data that follows the person's own input and is not a terminal report.
+
+## 2026-12-09 — The guest page is a place
+
+The page a guest reaches from an invite was the panel's chrome around a grey
+field, and the first reaction was that it looked empty. It now stands on a
+wallpaper: three slow-drifting fields of the theme's own accent, done and
+waiting colours at low alpha, over a fine dot grid that fades towards the
+edges. All of it is `color-mix` over the tokens, so it is green on the light
+theme and coral on the dark one without a rule under `[data-theme]`.
+
+- The terminal on a desktop is a window: a title bar with the session's name
+  and the grid in cells, a deep shadow, and an edge that breathes in the
+  waiting colour while the agent asks. Under reduced motion the edge is lit
+  and still, since it is the signal and the breathing only emphasis.
+- The mark and name sit top left and link to the repository; the foot of
+  every page says "Shared with vibepanel · jiangmuran/vibepanel ↗".
+- A theme switch (system, light, dark). The terminal reads its colours once,
+  so a theme change, here or from the system at sunset, re-applies them.
+- Pages assemble rather than appear: a staggered rise on the panel's spring.
+  Connecting shows a window skeleton instead of a word; the ended page has
+  rings going out from its mark three times and then stops.
+- The owner-is-here dot pings: shape and motion, never only the hue.
+
+
+## 2026-12-09 — The guest page, redone on a neutral ground
+
+The owner's verdict on the page above was "ugly": crowded header, a small
+window in a field of nothing, a dock crammed into the window's foot, a phone
+whose output hung from the bottom under an empty block, and a dark wallpaper
+that read brown. Coral at 16-20% over near-black is brown whatever the
+alpha, so the fix was to drop hue from the ground entirely, not to tune it.
+
+- Ground: the theme's bg with a lift toward the surface colour and four
+  ink-at-11% rings that breathe out of step, masked towards the edges. The
+  rings sit on a full-size masked box: the first version masked a 0x0
+  element and drew nothing, which no unit test would have said.
+- Seat header: mark, state dot and name over the owner's presence on the
+  left; takeover, level and theme on the right. The wordmark text and the
+  divider went. The title bar went with it, since it repeated the name.
+- Desktop: the font size is bounded by width and by height (the dock's
+  height is reserved per level), up to 15px, so the window is the page.
+  The dock is a card under the window, taking `w-0 min-w-full` so its
+  content cannot widen the window. A takeover fills the same shape.
+- Phone: output starts at the top; a 40px strip carries the grid size and
+  fit/actual instead of a button floating over the first line. The strip
+  and dock are `relative z-[1]`: the wall is a positioned fixed layer and
+  paints over non-positioned siblings, which hid the strip's text at first.
+- Invite: the project mark, the session name large, the level as a row with
+  an accent-tinted badge, a 48px Join. The compose box re-measures when its
+  width changes; it was measured before the window had a width and stayed
+  five lines tall.

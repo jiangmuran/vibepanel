@@ -49,7 +49,13 @@ the argument, and it does not get weaker because the feature would be useful.
    panel would be executing something on behalf of a URL.
 5. **Terminal input.** A URL that is a shell on somebody's machine.
 
-(4) and (5) are refusals at any setting. Not "off by default": there should be
+(4) and (5) are refusals at any setting, for a URL. (5) is now designed for a
+*seat* instead ([collab.md](collab.md)): the URL is a one-time invite that
+stops resolving once claimed, and what types is a cookie bound to the browser
+that claimed it, scoped to one session, at most 24 hours. Nothing below about
+URLs changes.
+
+(4) and (5) on a URL are refusals at any setting. Not "off by default": there should be
 no setting that turns them on, because a bearer token in a URL is a credential
 that ends up in chat logs, screenshots, browser history, a television's
 "recently visited", and the referer header of anything the page links to. A

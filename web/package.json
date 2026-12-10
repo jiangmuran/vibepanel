@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && vite build --config vite.collab.config.ts",
     "preview": "vite preview",
     "lint": "eslint .",
     "test": "vitest run",
@@ -22,6 +22,7 @@
     "check:archive": "node scripts/archive-check.mjs",
     "check:drag": "node scripts/drag-check.mjs",
     "check:temp": "node scripts/temp-check.mjs",
+    "check:collab": "node scripts/collab-check.mjs",
     "check:motion": "node scripts/motion-check.mjs",
     "check:monitor": "node scripts/monitor-check.mjs",
     "check:plugins": "node scripts/plugins-check.mjs"

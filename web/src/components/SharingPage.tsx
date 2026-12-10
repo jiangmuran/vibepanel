@@ -9,6 +9,7 @@ import { ConfirmDialog } from './ConfirmDialog'
 import { LanguageSwitch } from './LanguageSwitch'
 import { ThemeToggle } from './ThemeToggle'
 import { Sharing } from './pages/Sharing'
+import { PeopleList } from './collab/PeopleList'
 import { safeText } from './text'
 import { applyTheme, loadTheme } from './theme'
 import type { ThemeChoice } from './theme'
@@ -94,6 +95,9 @@ export function SharingPage({ auth, onSignOut }: { auth: AuthState; onSignOut: (
         {/* The heading is the list's own: it belongs with the description and
             the two buttons beside it, and drawing it here left the three of
             them stacked in three different places. */}
+        {/* Sessions shared with people (docs/collab.md), above the pages:
+            it is the shorter list, and the one with something to take back. */}
+        <PeopleList />
         <Sharing onOpenPage={(page, fresh) => location.assign(panelOpeningPage(page.id, fresh))} />
       </main>
       <ConfirmDialog />

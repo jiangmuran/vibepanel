@@ -664,6 +664,71 @@ its archive was taken, or `0` when there is none.
 
 `DELETE` kills the tmux session and its scratch terminals, then removes the row.
 
+## Sharing a session with a person
+
+[collab.md](collab.md) is the design. One session, one named person, one of
+four levels: `view` (watch), `keys` (answer the agent's menus, stop it),
+`propose` (write lines the owner approves) and `drive` (type into the
+terminal as another device of the owner's, ask to take the session over; a
+day at most).
+
+### `GET /api/collab`
+### `DELETE /api/collab`
+### `POST /api/sessions/{id}/collab`
+### `PATCH /api/collab/seats/{seat}`
+### `DELETE /api/collab/seats/{seat}`
+### `POST /api/collab/seats/{seat}/takeover`
+### `POST /api/collab/proposals/{proposal}/approve`
+### `POST /api/collab/proposals/{proposal}/reject`
+
+The owner's side, under the session. `POST /api/sessions/{id}/collab` takes
+`{level, expiry, label, code, onlyOnline}`: `expiry` is `hour`, `day` or
+`week`, and `drive` with `week` is a `400`. It answers `201` with `{seat, path,
+code}`; `path` is `/c/#<token>` (the token is in the fragment, so it never
+reaches a server log) and `code` is six digits when `code` was asked for.
+Neither is stored or shown again. `onlyOnline` applies to `drive` and defaults
+on: the guest's lines are refused while no signed-in page is open.
+
+`GET /api/collab` is `{seats, proposals}`: every live seat and unclaimed
+invite (`claimedAt` is `0` until it is opened, `here` says the guest has the
+screen open now, `asking` that it has asked to take the session over and
+`driving` that it has), and every proposal waiting for an answer.
+`POST .../takeover` takes `{action}`: `allow` or `deny` a waiting request,
+or `end` a takeover, which gives the grid back to the owner's window; `409`
+when there is nothing to answer or end. `PATCH` takes
+`{level, onlyOnline}`; becoming `drive` moves the expiry to a day from now at
+most and turns `onlyOnline` on. `DELETE /api/collab/seats/{seat}` takes a seat
+back and closes the guest's screen at once; `DELETE /api/collab` takes all of
+them back. Approving types the proposal into the session with the agent's own
+submit keys (the chat bridge's tool profiles); a second approval of the same
+proposal is a `409` and types nothing.
+
+### `POST /api/c/v1/invite`
+### `POST /api/c/v1/claim`
+### `GET /api/c/v1/{seat}`
+### `GET /api/c/v1/{seat}/screen`
+### `POST /api/c/v1/{seat}/keys`
+### `POST /api/c/v1/{seat}/proposals`
+### `POST /api/c/v1/{seat}/send`
+
+The guest's side, for the guest page at `/c/`. Not for scripts: a seat is a
+cookie in one browser. `invite` and `claim` take `{invite, code}` in the body,
+answer `410` for an invite that is used, expired or never existed, and are
+throttled per address; five wrong codes delete the invite. A claim sets
+`vibepanel_seat` (`HttpOnly`, `SameSite=Strict`, `Path=/api/c/v1/<seat>`).
+
+The rest need that cookie and answer `401` without it, whichever of
+"revoked", "expired" or "wrong seat" is true. `GET` is the seat's status;
+`screen` is a WebSocket that sends the pane's bytes (binary) and `status`,
+`reset`, `size`, `takeover`, `refused` and `ended` (JSON). A `drive` seat may
+send keystrokes (binary, at most 64 KiB a frame and rate-limited),
+`{"t":"size","cols","rows"}`, `{"t":"takeover"}` and `{"t":"release"}`; any
+other seat's first frame closes it with a policy violation.
+`keys` takes `{key}`: `up down left right enter tab 1-9 y n` while the session
+is waiting, `stop` at any time. `proposals` and `send` take `{text}` (at most
+2,000 characters, no control characters but newline and tab). A level without
+the route answers `403`. Every action is audited under `collab.`.
+
 ## Launch profiles
 
 A launch profile is a name, an argv, and the environment to start it in. It

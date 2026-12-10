@@ -14,7 +14,7 @@ export default defineConfig({
   server: {
     port: 5273,
     proxy: {
-      '/api': 'http://127.0.0.1:7788',
+      '/api': { target: 'http://127.0.0.1:7788', ws: true },
       // ws:true is what makes the terminal work under `npm run dev`; without
       // it the upgrade request is proxied as plain HTTP and every session
       // silently fails to connect.
