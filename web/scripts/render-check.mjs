@@ -6012,8 +6012,10 @@ browser = await chromium.launch({ headless: true })
     await page.screenshot({ path: join(SHOTS, 'settings-update.png') })
 
     await settingsGroup(page, 'account')
-    const audit = await page.locator('[data-testid="settings-audit"]').innerText().catch(() => '')
-    if (!audit.includes('login')) {
+    // The rows say what happened in the reader's language, so the raw event
+    // name is looked for where the row keeps it, in its title.
+    const signIns = await page.locator('[data-testid="settings-audit"] [title="login"]').count().catch(() => 0)
+    if (signIns === 0) {
       note('WARN', 'settings', 'the activity log shows no sign-in')
     }
 

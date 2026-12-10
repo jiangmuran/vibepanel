@@ -243,12 +243,17 @@ try {
   await sleep(2500)
   await select('wide')
 
-  const grid = await page.locator('[data-testid="grid-size"]').innerText().catch(() => '')
-  // Split on anything that is not a digit. The separator is a multiplication
-  // sign now and was an ASCII "x" when this was written, and `split('x')` on
-  // "79\u00d7133" gives NaN -- a check reporting that it could not read the
-  // grid, about a change to the typography of the chip that displays it.
-  const cols = Number(grid.split(/\D+/).filter(Boolean)[0])
+  // The grid size is in the session card since sharing moved it out of the
+  // header (docs/collab.md section 6), so the card is opened to read it and
+  // closed again before anything is typed.
+  await page.locator('[data-testid="session-title"]').first().click()
+  const grid = await page.locator('[data-testid="grid-size"]').innerText({ timeout: 5000 }).catch(() => '')
+  await page.keyboard.press('Escape')
+  // "<cwd> · 79×133": the pair, not the first run of digits, which may be in
+  // the directory. Either separator: it was an ASCII "x" when this was
+  // written, and a check that cannot read the grid after a change to the
+  // typography reports the wrong thing.
+  const cols = Number(/(\d+)\s*[×x]\s*\d+/.exec(grid)?.[1])
   // Focus the terminal here rather than inside the branch below. It used to be
   // in the else, so a failure to read the grid also silently disabled the two
   // measurements after it: they typed into a page with no focus in the
