@@ -35,6 +35,8 @@ type collabState struct {
 	// a screen promptly is seen to be the server saying so (endSeat) and not
 	// the next look at the seat.
 	recheck time.Duration
+	// awayGrace overrides takeoverAwayGrace, for tests.
+	awayGrace time.Duration
 	// asks is a takeover waiting for the owner, by seat: one at a time, from
 	// the socket that asked, and only for takeoverAskFor.
 	asks map[string]takeoverAsk
@@ -100,6 +102,20 @@ func (c *collabState) endingWhy(seatID string) string {
 		return n.why
 	}
 	return ""
+}
+
+// takeoverAwayGrace is how long the owner may be gone before a takeover on a
+// seat that types only while they are here is handed back. Without it, the
+// owner's page reconnecting -- a laptop lid, a network change, the panel
+// restarting -- took the grid back from a guest mid-sentence, and the
+// owner, back a second later, had to be asked again.
+const takeoverAwayGrace = 15 * time.Second
+
+func (c *collabState) awayGraceFor() time.Duration {
+	if c.awayGrace > 0 {
+		return c.awayGrace
+	}
+	return takeoverAwayGrace
 }
 
 func (c *collabState) recheckEvery() time.Duration {

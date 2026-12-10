@@ -1599,10 +1599,7 @@ func (l *Live) broadcastLocked(ev Event) {
 		// viewer under the event count can still be holding megabytes.
 		n := int64(ev.byteLen())
 		if sub.queued.Load()+n > subscriberBytes {
-			sub.dropped.Store(true)
-			delete(l.subs, sub)
-			close(sub.Events)
-			l.releaseControlLocked(sub)
+			l.dropLocked(sub)
 			continue
 		}
 		select {
@@ -1614,10 +1611,31 @@ func (l *Live) broadcastLocked(ev Event) {
 		default:
 			// Full queue: this viewer cannot keep up. Cut it loose rather than
 			// slowing the pump; it will reconnect and replay.
-			sub.dropped.Store(true)
-			delete(l.subs, sub)
-			close(sub.Events)
-			l.releaseControlLocked(sub)
+			l.dropLocked(sub)
+		}
+	}
+}
+
+// dropLocked cuts a viewer loose for falling behind: its queue closes with
+// Dropped set, and a grid it held is released as when it leaves.
+func (l *Live) dropLocked(sub *Subscriber) {
+	sub.dropped.Store(true)
+	delete(l.subs, sub)
+	close(sub.Events)
+	l.releaseControlLocked(sub)
+}
+
+// FallBehindForTest drops every subscription of clientID exactly as falling
+// behind does. Another package's tests need it: whether a viewer falls behind
+// depends on how fast tmux hands the pump output, and under -race tmux
+// discards most of a flood before it reaches anybody's queue. Nothing in the
+// panel calls it.
+func (l *Live) FallBehindForTest(clientID string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for sub := range l.subs {
+		if sub.ClientID == clientID {
+			l.dropLocked(sub)
 		}
 	}
 }

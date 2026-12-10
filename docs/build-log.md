@@ -31609,3 +31609,40 @@ Each of the three server lines was removed and the tests went red: no
 record before `TakeControl`, a switch while driving ignored, `HandBack`
 without the palette.
 
+## 2026-12-10 — A takeover that outlasts the owner, and a guest screen that keeps up
+
+Two reports from use, the same afternoon as the palette.
+
+"With every permission on and the session taken over, the takeover is gone
+as soon as I go offline." The log showed a drive seat changed to type while
+the owner is away (`onlyOnline=false`), a takeover allowed, and `keepGrid`
+handing the grid back on the next look because the owner had no page open
+-- whatever the seat said. The test pinned exactly that, on a seat created
+with `onlyOnline:false`. Now a seat that types alone keeps the grid; a seat
+that types only while the owner is here gives it back once the owner has
+been gone fifteen seconds, so a laptop lid or a reconnect is not the owner
+leaving. Falling behind was a third way to lose it: the drop handed the grid
+back. It is kept and taken again on resubscribing, and that found a second
+bug: a size still queued when the subscription closed was read after the
+drop had released the grid, looked like the owner taking it, and told the
+guest "taken". Only somebody else holding the grid is that now.
+
+"The guest page often freezes." Nothing in the log; measured instead. The
+guest's screen sent one websocket frame per chunk the pane produced, where
+the owner's socket gathers them (`readOutputBatch`). 40,000 one-line
+redraws, two seconds of output, reached a reader that spends a millisecond
+a frame in 9,600 frames over twelve seconds: the screen stood still and
+jumped. Gathering only what was already queued halved it, because the
+backlog sits in the socket's buffers, not the queue. A frame per 16 ms at
+most, the first after a quiet spell sent at once, a TUI frame never cut in
+two, and 32 KiB at most per frame: 11 frames, on time.
+
+`TestAGuestInControlWhoFallsBehindKeepsTheGrid` could not make a guest fall
+behind under `-race`: tmux discards what a slow pump cannot take, so a
+flood never reaches the queue. `Live.FallBehindForTest` drops a viewer the
+way the pump does (both go through `dropLocked`).
+
+Each new line was removed once and its test went red: the seat's choice,
+the grace, the retake, "nobody" read as taken, the owner taking it
+meanwhile, the throttle.
+

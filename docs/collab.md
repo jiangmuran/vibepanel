@@ -101,8 +101,14 @@ answer it (`POST /api/collab/seats/{seat}/takeover`, `allow` or `deny`).
 Allowed, the guest's viewer becomes the grid's controller (`Live.TakeControl`)
 and its window, in cells, sizes the session until the takeover ends: the
 owner presses take-control on their own terminal or "take back" on the
-card, the guest gives it back or leaves, the owner's last page closes, or
-the seat stops being `drive`. However it ends, the grid goes to the owner's
+card, the guest gives it back or leaves, the seat stops being `drive`, or
+-- only on a seat that types while the owner is here, the default -- the
+owner's last page has been closed for fifteen seconds (a reconnect is not
+leaving). A seat the owner let type while they are away keeps the grid
+while they are away; handing it back then took the session from the one
+guest the owner had trusted with it alone. A guest whose screen falls
+behind and is subscribed again keeps the grid too: that is its network,
+not the guest letting go. However it ends, the grid goes to the owner's
 window that held it before, or another of the owner's in front, at once
 (`Live.HandBack`): ending it the way a viewer leaving does would freeze the
 session at the guest's size for the grace period, with the owner sitting
@@ -424,6 +430,10 @@ Each of these was removed and the named test watched fail, then restored:
 | the grid handed back on every ending | `TestATakeover…` (both) |
 | the guest's palette taken with the grid, followed while it drives, given back | `TestATakeoverTakesTheGuestsPaletteAndGivesItBack` |
 | `HandBack` gives the next holder's palette back | `TestHandingTheGridBackHandsThePaletteBack` |
+| a seat that types alone keeps a takeover with the owner away | `TestATakeoverOnASeatThatTypesAloneOutlastsTheOwner` |
+| the owner's page reconnecting does not end a takeover | `TestATakeoverEndsWhenTheOwnerLeavesOrTheLevelDrops` |
+| falling behind keeps the grid; a size read after the drop is not "taken"; the owner taking it meanwhile is | `TestAGuestInControlWhoFallsBehindKeepsTheGrid` |
+| a guest's output gathered to a frame per 16 ms | `TestAGuestScreenKeepsUpWithAChattyPane` |
 | a drive seat says its theme, another never does | `collab-check` (the frames the guest page sends) |
 | `HandBack`: only by the holder, never to a guest or a tab behind | `TestHandingBackABorrowedGridGivesItToTheOwnerAtOnce` |
 | the event kinds the page knows | `TestCollabKindsMatchTheClient` |
