@@ -761,7 +761,16 @@ try {
       await page.keyboard.press('s')
       await v.locator('[data-testid="viewer-text"]').waitFor({ timeout: 5000 })
       if ((await v.locator('[data-testid="viewer-text"]').getAttribute('data-wrap')) === 'on') await page.keyboard.press('w')
-      const src = await reach('[data-testid="viewer-text"]')
+      // Measured once the unwrapped lines are laid out, not on the keypress:
+      // read straight after `w`, a busy machine still had the wrapped layout,
+      // nothing wider than the box, and this failed about one run in two
+      // under `make verify` while the viewer scrolled fine by hand.
+      await v.locator('[data-testid="viewer-text"]:not([data-wrap="on"])').waitFor({ timeout: 5000 }).catch(() => {})
+      let src = await reach('[data-testid="viewer-text"]')
+      for (const until = Date.now() + 3000; !src.across && Date.now() < until;) {
+        await page.waitForTimeout(100)
+        src = await reach('[data-testid="viewer-text"]')
+      }
       // Eleven lines, so only across: down is the tree's, above.
       if (!src.across) note('FAIL', 'scroll', 'config.json as source, unwrapped: its 500-number line does not scroll across')
     }
@@ -1473,7 +1482,14 @@ try {
     // The full screen is granted asynchronously.
     const full = await page.waitForFunction(() => document.fullscreenElement?.dataset.testid === 'slide-show', null, { timeout: 3000 }).then(() => true, () => false)
     if (!full) note('WARN', 'slides', 'presenting did not take the full screen')
-    const shown = await show.locator('.vp-slide').boundingBox()
+    // Measured until the slide has grown into the screen: it is scaled to fit
+    // after the full screen arrives and springs in, and one reading taken on
+    // the first frame saw 931px under load while the show filled the screen.
+    let shown = await show.locator('.vp-slide').boundingBox()
+    for (const until = Date.now() + 3000; (!shown || shown.width < 1000) && Date.now() < until;) {
+      await page.waitForTimeout(100)
+      shown = await show.locator('.vp-slide').boundingBox()
+    }
     if (!shown || shown.width < 1000) note('FAIL', 'slides', `presenting draws the slide ${shown?.width}px wide on a 1280 screen`)
     await page.keyboard.press('ArrowRight')
     if ((await at()) !== '8') note('FAIL', 'slides', `presenting went from 6 to ${await at()}, want 8: past the hidden slide`)
@@ -2159,6 +2175,13 @@ try {
 
 const fails = findings.filter((f) => f.sev === 'FAIL').length
 const warns = findings.filter((f) => f.sev === 'WARN').length
+// The server's side of a failure. A save that came back as an error said
+// nothing more on screen, and the log that would have said why went with the
+// process.
+if (fails) {
+  writeFileSync(join(SHOTS, 'server.log'), serverLog)
+  console.log(`server log: ${join(SHOTS, 'server.log')}`)
+}
 console.log(`=== preview check: ${fails} FAIL, ${warns} WARN ===`)
 for (const f of findings) console.log(`[${f.sev}] ${f.area}: ${f.msg}`)
 process.exit(fails ? 1 : 0)

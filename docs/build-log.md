@@ -31413,3 +31413,24 @@ response field, the share cache key, the share totals for days, buckets and
 models, the frontend flag and its "no field means on" reading each turn a test
 red when removed. `render-check` unticks the switch in the settings page and
 reads the total card and the breakdown.
+## The viewer check measured before the page had moved
+
+`make verify` failed `preview-check` about one run in two with "config.json as
+source, unwrapped: its 500-number line does not scroll across", on main and on
+the branch under review alike, while the viewer scrolled fine by hand. The
+check pressed `w` to unwrap and read the scroll width on the next line: on a
+busy machine the wrapped layout was still the one there, nothing was wider
+than the box, and the reading was true of a moment ago. The same shape made
+"presenting draws the slide 931px wide" fail once, read on the first frame of
+the slide springing into the full screen. Both now wait for the state they
+measure and then poll for up to three seconds. Removing `w-max` and the
+unwrapped `whitespace-pre` from TextBody still fails the check, so the wait
+did not make it blind. The scrim mutation that motivated the scroll check no
+longer reaches it: that guard is `scrim.test.ts`.
+
+Two other failures seen alongside it were races #62 had already fixed (a block
+folding back before its rows were selected, Ctrl+F's late select eating typed
+text); the comparison that blamed main for them was run on the commit before
+#62. One more, an editor save answered with an error in one run of three, did
+not come back in four more runs; the check now writes the server's log next
+to its screenshots when anything fails, because that run left nothing to read.
