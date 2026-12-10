@@ -110,6 +110,15 @@ right there. A request waits a minute; asking is limited to one per ten
 seconds; there is nothing to ask while the owner is away. One request per
 seat, from the socket that asked.
 
+The palette goes with the grid, both ways. The agent in the pane asks the
+terminal what colour it is and draws for the answer, and the session answers
+for whoever drives (`Live.SetScheme`). A drive seat's page says whether it is
+light or dark on every connection and every theme change (`{"t":"scheme"}`);
+the server keeps it and hands it to the session with the grid, and
+`HandBack` gives the next holder's back. Before, the page never said, so a
+guest on the light theme who took over a session the owner drives in dark
+got an agent drawing for dark, and kept it after handing back.
+
 ## 3. Seats, not links
 
 [writable-links.md](writable-links.md) refuses terminal input on a URL at any
@@ -173,7 +182,8 @@ session is the seat's, never an id in a request.
 
 The screen socket has an input side for `drive` only, checked per frame
 against the table (the level can change while it is open): keystrokes as
-binary frames, and three JSON frames, `size`, `takeover`, `release`. Any
+binary frames, and four JSON frames, `size`, `takeover`, `release`,
+`scheme`. Any
 other level's first frame, or a frame `drive` may not send, closes it with a
 policy violation; a socket that opened as `drive` and was lowered is told
 its keys went nowhere instead. It subscribes to the session as a background
@@ -412,6 +422,9 @@ Each of these was removed and the named test watched fail, then restored:
 | the owner's take-control ends a takeover | `TestATakeoverIsAllowedByTheOwnerAndEndsWithTheGridBack` |
 | one answer per request | `TestATakeoverIsAllowedByTheOwnerAndEndsWithTheGridBack` |
 | the grid handed back on every ending | `TestATakeover…` (both) |
+| the guest's palette taken with the grid, followed while it drives, given back | `TestATakeoverTakesTheGuestsPaletteAndGivesItBack` |
+| `HandBack` gives the next holder's palette back | `TestHandingTheGridBackHandsThePaletteBack` |
+| a drive seat says its theme, another never does | `collab-check` (the frames the guest page sends) |
 | `HandBack`: only by the holder, never to a guest or a tab behind | `TestHandingBackABorrowedGridGivesItToTheOwnerAtOnce` |
 | the event kinds the page knows | `TestCollabKindsMatchTheClient` |
 

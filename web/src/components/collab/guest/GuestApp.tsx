@@ -23,7 +23,7 @@ import {
 import { StateDot } from '../../StateDot'
 import { isEnter } from '../../enter'
 import { safeText } from '../../text'
-import { terminalMinContrast, terminalTheme } from '../../theme'
+import { pageIsDark, terminalMinContrast, terminalTheme } from '../../theme'
 import { t, useLang } from '../../../i18n'
 import type { Key } from '../../../i18n'
 import { STATE_ORDER } from '../../../protocol/wire'
@@ -397,6 +397,19 @@ function SeatPage({ transport, seat, onEnded }: { transport: GuestTransport; sea
     const timer = window.setTimeout(() => setTakeover('none'), 60_000)
     return () => clearTimeout(timer)
   }, [takeover])
+
+  // A drive seat says which theme this page is in, so that when the grid is
+  // its own the agent in the pane draws for this page and not the owner's:
+  // the server hands the palette over with the grid, as between two of the
+  // owner's own windows. Again on every connection, because the server's
+  // record goes with the socket, and on every theme change. Never from
+  // another seat: the server closes any other seat's socket on its first
+  // frame.
+  const themeTick = useThemeTick()
+  const driveSeat = status?.level === 'drive'
+  useEffect(() => {
+    if (driveSeat && link === 'open') linkRef.current?.scheme(pageIsDark())
+  }, [driveSeat, link, themeTick])
 
   // The tab says what it is, so a guest with several open can tell them apart.
   useEffect(() => {

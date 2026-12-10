@@ -311,6 +311,23 @@ try {
   const guestCtx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 }, colorScheme: 'dark', locale: 'zh-CN' })
   const guest = await guestCtx.newPage()
   watch(guest)
+  // What the guest page says about its theme, on the screen socket. A drive
+  // seat says it so a takeover hands the agent the guest's palette; any other
+  // seat must never say it, because the server closes a socket that sends a
+  // frame its seat may not.
+  const schemes = []
+  guest.on('websocket', (ws) => {
+    if (!ws.url().endsWith('/screen')) return
+    ws.on('framesent', (f) => {
+      if (typeof f.payload !== 'string') return
+      try {
+        const m = JSON.parse(f.payload)
+        if (m.t === 'scheme') schemes.push(m.dark)
+      } catch {
+        // Not JSON: typing, which is binary anyway.
+      }
+    })
+  })
   {
     const area = 'guest-desktop'
     await claimAs(guest, area, ana, { wrongFirst: true })
@@ -383,10 +400,14 @@ try {
     await guest.locator('[data-testid="guest-key-y"]').click()
     await until(area, 'a key from the guest never reached the pane', async () => /^y\s*$/m.test(await screenText(guest)))
 
+    if (schemes.length) note('FAIL', area, `a seat that may not drive sent its theme (${schemes}); the server closes it for that`)
     // Co-drive: the terminal is a keyboard, as on another device of the
     // owner's, while the owner is here; a desktop has no box to type into.
     await setLevel(owner, ana.seat, 'drive')
     await until(area, 'the guest page did not follow the level change', async () => (await guest.locator('[data-testid="guest-seat"]').getAttribute('data-level')) === 'drive')
+    // The guest is on dark and the owner on light: a takeover would leave the
+    // agent drawing for the owner's light unless the page says which it is.
+    await until(area, 'a drive seat on the dark theme never said so', async () => schemes.at(-1) === true)
     if ((await guest.locator('[data-testid="guest-input"]').count()) > 0) note('FAIL', area, 'a co-drive desktop still has a box to type into')
     await until(area, 'the terminal never took keys for co-drive', async () => (await guest.locator('[data-testid="guest-screen"]').getAttribute('data-typing')) === 'true')
     // Watched from before the first key: the toast says it once and goes.
@@ -438,6 +459,22 @@ try {
     await until(area, 'taking it back did not reach the guest', async () => (await guest.locator('[data-testid="guest-takeover"]').getAttribute('data-state')) === 'none')
     await until(area, 'the guest was not told it was taken back', () => guest.locator('[data-testid="guest-flash"]').isVisible())
     await until('owner-desktop', 'the grid did not come back to the owner window', async () => !(await owner.locator('[data-testid="take-control"]').isVisible()))
+    // A theme switched on the guest's page is said again: system (dark here),
+    // then light.
+    {
+      const before = schemes.length
+      const themeBtn = guest.locator('[data-testid="guest-theme"]')
+      for (let i = 0; i < 3 && schemes.at(-1) !== false; i++) {
+        await themeBtn.click()
+        await sleep(200)
+      }
+      if (schemes.length === before || schemes.at(-1) !== false) note('FAIL', area, `switching the guest page to light was not said to the server (${schemes.slice(before)})`)
+      while ((await guest.evaluate(() => document.documentElement.dataset.theme ?? '')) !== 'dark') {
+        await themeBtn.click()
+        await sleep(200)
+      }
+      await until(area, 'switching back to dark was not said', async () => schemes.at(-1) === true)
+    }
     await owner.keyboard.press('Escape')
     // Asked again and refused.
     await sleep(400)

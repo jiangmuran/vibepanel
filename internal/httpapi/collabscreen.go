@@ -36,6 +36,8 @@ import (
 //	                             while the guest holds the grid
 //	{"t":"takeover"}             ask the owner for the grid (CapTakeover)
 //	{"t":"release"}              give it back, or withdraw the request
+//	{"t":"scheme","dark"}        the page's light or dark; the session's
+//	                             palette only while the guest holds the grid
 //
 // Server to guest, text frames are JSON:
 //
@@ -55,7 +57,8 @@ import (
 // palette the pane is told about. TestAGuestNeverTakesTheGrid holds that.
 // The one way a guest's window becomes the grid is a takeover the owner
 // allowed, and it ends with the grid handed back to the owner (Live.HandBack)
-// rather than frozen at the guest's size.
+// rather than frozen at the guest's size. The palette travels with the grid
+// both ways.
 
 // collabRecheck is how often an open screen looks at its seat again: expiry,
 // a level change made in another process, the owner coming or going. The
@@ -181,6 +184,12 @@ type guestScreen struct {
 	// leave; handTo is the viewer that held it before, to give it back to.
 	controlling bool
 	handTo      string
+	// dark is which way round the guest's palette is, as it last said; nil
+	// until it has. Kept here and given to the session when the grid is
+	// handed over, because the session's own record goes with the
+	// subscription (Live.forgetSchemeLocked) and a guest dropped for falling
+	// behind is subscribed again without saying it twice.
+	dark *bool
 	// refusedAt rate-limits telling the guest its keys were dropped, per
 	// reason: one note a second is information, one per key is a flood, and
 	// "away" a moment ago is no reason to keep quiet about "slow" now.
@@ -459,6 +468,7 @@ func (g *guestScreen) frame(ctx context.Context, seat store.CollabSeat, f guestF
 		T    string `json:"t"`
 		Cols int    `json:"cols"`
 		Rows int    `json:"rows"`
+		Dark *bool  `json:"dark"`
 	}
 	if json.Unmarshal(f.data, &msg) != nil {
 		g.violation = true
@@ -477,6 +487,24 @@ func (g *guestScreen) frame(ctx context.Context, seat store.CollabSeat, f guestF
 			if err := g.live.Resize(g.clientID, msg.Cols, msg.Rows); err != nil {
 				g.s.Log.Debug("guest resize", "err", err)
 			}
+		}
+		return true
+	case "scheme":
+		// The guest's light or dark, for when the grid is theirs: the agent
+		// in the pane asks the terminal its colours and draws for the
+		// answer, and a guest who took control of a session the owner drives
+		// in light got dark-theme text on a light page. Kept, and the
+		// session's only while this socket drives (see "allow"). Not through
+		// Manager.SetScheme, which also makes it the default for the next
+		// session the owner attaches.
+		if msg.Dark == nil {
+			g.violation = true
+			return false
+		}
+		d := *msg.Dark
+		g.dark = &d
+		if g.controlling && g.live != nil {
+			g.live.SetScheme(g.clientID, d)
 		}
 		return true
 	case "takeover":
@@ -585,6 +613,11 @@ func (g *guestScreen) takeover(ctx context.Context, seat store.CollabSeat, verdi
 		}
 		g.controlling = true
 		g.s.collab.setDriving(g.seatID, g.conn)
+		// Recorded first so that TakeControl adopts it with the grid, the
+		// way it adopts a window of the owner's.
+		if g.dark != nil {
+			g.live.SetScheme(g.clientID, *g.dark)
+		}
 		if err := g.live.TakeControl(g.clientID, cols, rows); err != nil {
 			g.controlling = false
 			g.s.collab.setDriving(g.seatID, nil)

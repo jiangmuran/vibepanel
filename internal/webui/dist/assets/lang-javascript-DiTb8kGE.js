@@ -1,0 +1,1 @@
+export{t as javascript}from"./dist-BYAK8iF6.js";

@@ -31581,3 +31581,31 @@ that the tests had not:
 Not changed: on omp, and on a pi's first turn before it has shown it sends
 `agent_settled`, done follows `agent_end` by 250 ms, so a retry that takes
 longer shows done and then working again.
+
+## 2026-12-10 — A guest who takes over gets its own light or dark
+
+Reported from use: with a guest in control, the agent in the pane still drew
+for the owner's theme. The panel already moves the palette with the grid
+between the owner's own windows (`Live.SetScheme`, `TakeControl`): each tab
+says light or dark on subscribe, and the session answers the agent's colour
+query for whoever drives. The guest's page never said, so `TakeControl`
+found nothing to adopt; and `HandBack` moved only the grid, so once a guest
+had set a palette the owner would have been left with it.
+
+The guest's screen socket takes a fourth frame, `{"t":"scheme","dark"}`,
+from drive seats only (any other seat's frame still closes the socket; the
+page sends it only when the seat is drive, and `collab-check` fails if a
+seat below that does). The server keeps it on the socket rather than on the
+session, because the session forgets a palette with its subscription and a
+guest dropped for falling behind is subscribed again without saying it
+twice; it is given to the session just before `TakeControl`, and while
+driving on every change. Not through `Manager.SetScheme`: that also makes
+it the default for the next session the owner attaches. `HandBack` now
+adopts the next holder's recorded palette. The owner's dark-reading moved
+from the socket class into `theme.pageIsDark` so both pages answer with the
+same expression.
+
+Each of the three server lines was removed and the tests went red: no
+record before `TakeControl`, a switch while driving ignored, `HandBack`
+without the palette.
+

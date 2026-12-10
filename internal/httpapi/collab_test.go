@@ -1161,6 +1161,82 @@ func TestATakeoverIsAllowedByTheOwnerAndEndsWithTheGridBack(t *testing.T) {
 	waitFor(t, "the grid to go back when the guest left", 3000, func() bool { return live.Controller() == "owner-desk" })
 }
 
+// The agent in the pane draws for the palette of whoever drives the grid, and
+// a guest given the grid is the one driving. The guest's page never said
+// which theme it was in, so a guest on the light theme took over a session
+// the owner drives in dark and got an agent drawing for dark on a light page.
+func TestATakeoverTakesTheGuestsPaletteAndGivesItBack(t *testing.T) {
+	ts, srv := newTestServer(t)
+	sess := collabSession(t, ts)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	owner := ownerOnline(t, ctx, ts, srv)
+	defer owner.CloseNow()
+
+	g := seated(t, ts, sess.ID, "drive")
+	c, err := g.screen(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	readUntil(t, ctx, c, "reset")
+	live, ok := srv.Manager.Get(sess.ID)
+	if !ok {
+		t.Fatal("not attached")
+	}
+	desk, _ := live.Subscribe("owner-desk")
+	defer live.Unsubscribe(desk)
+	if err := live.TakeControl("owner-desk", 120, 40); err != nil {
+		t.Fatal(err)
+	}
+	live.SetScheme("owner-desk", true)
+	send := func(v string) {
+		t.Helper()
+		if err := c.Write(ctx, websocket.MessageText, []byte(v)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answer := func(action string) {
+		t.Helper()
+		if st, _ := doJSON(t, ts, http.MethodPost, "/api/collab/seats/"+g.seat+"/takeover", `{"action":"`+action+`"}`); st != http.StatusNoContent {
+			t.Fatalf("%s = %d", action, st)
+		}
+	}
+
+	send(`{"t":"scheme","dark":false}`)
+	// Watching, the guest's palette is nobody's business but its own.
+	time.Sleep(200 * time.Millisecond)
+	if !live.Dark() {
+		t.Fatal("a guest who only watches repainted the owner's session light")
+	}
+
+	send(`{"t":"takeover"}`)
+	if st := readTakeover(t, ctx, c); st != "asked" {
+		t.Fatalf("state %q, want asked", st)
+	}
+	answer("allow")
+	if st := readTakeover(t, ctx, c); st != "on" {
+		t.Fatalf("state %q, want on", st)
+	}
+	if live.Dark() {
+		t.Error("the guest on the light theme took the grid and the agent still draws for dark")
+	}
+
+	// A theme switched on the guest's page while it drives.
+	send(`{"t":"scheme","dark":true}`)
+	waitFor(t, "the guest's switch to dark", 2000, live.Dark)
+	send(`{"t":"scheme","dark":false}`)
+	waitFor(t, "the guest's switch back to light", 2000, func() bool { return !live.Dark() })
+
+	answer("end")
+	if st := readTakeover(t, ctx, c); st != "taken" {
+		t.Fatalf("state %q, want taken", st)
+	}
+	if !live.Dark() {
+		t.Error("the owner took the grid back and the session kept the guest's light palette")
+	}
+}
+
 // A takeover holds only while its reasons do: the owner here, the seat drive.
 func TestATakeoverEndsWhenTheOwnerLeavesOrTheLevelDrops(t *testing.T) {
 	ts, srv := newTestServer(t)
