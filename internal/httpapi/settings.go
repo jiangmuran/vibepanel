@@ -451,7 +451,7 @@ func (s *Server) withCodexReports(ctx context.Context, st hooks.Status) hooks.St
 // names, the error message and the "which of these do I want to see" setting
 // were each going to grow their own copy of it, and the fifth one added in a
 // hurry is how a panel ends up offering an agent it cannot install.
-var hookAgents = []string{"claude", "codex", "kimi", "zcode", "opencode", "agy"}
+var hookAgents = []string{"claude", "codex", "kimi", "zcode", "opencode", "agy", "pi", "omp"}
 
 // hookAgentsShownDefault is what the reporting section lists on a panel nobody
 // has configured.
@@ -527,6 +527,12 @@ func (s *Server) handleHooksInstall(w http.ResponseWriter, r *http.Request) {
 		st, err = hooks.InstallZcode(script)
 	case "agy":
 		st, err = hooks.InstallAgy(script)
+	case "pi", "omp":
+		// opencode's arrangement: a file of ours in a directory the agent
+		// loads every file from.
+		if err = hooks.InstallPiExtension(agent); err == nil {
+			st, err = hooks.Inspect(script)
+		}
 	case "opencode":
 		if err = hooks.InstallOpencode(); err == nil {
 			st, err = hooks.Inspect(script)
@@ -569,6 +575,10 @@ func (s *Server) handleHooksUninstall(w http.ResponseWriter, r *http.Request) {
 		st, err = hooks.UninstallZcode(script)
 	case "agy":
 		st, err = hooks.UninstallAgy(script)
+	case "pi", "omp":
+		if err = hooks.UninstallPiExtension(agent); err == nil {
+			st, err = hooks.Inspect(script)
+		}
 	case "opencode":
 		if err = hooks.UninstallOpencode(); err == nil {
 			st, err = hooks.Inspect(script)
@@ -679,6 +689,10 @@ func hookTarget(agent string, st hooks.Status) string {
 		return st.ZcodePath
 	case "agy":
 		return st.AgyPath
+	case "pi":
+		return st.PiPath
+	case "omp":
+		return st.OmpPath
 	case "opencode":
 		return st.OpencodePath
 	default:

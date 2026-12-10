@@ -1002,7 +1002,7 @@ export interface FleetInfo {
 /** Which agent an install request is about. The server accepts exactly these
  *  and refuses anything else; it is not a free-text field because it chooses a
  *  file in the user's home directory to edit. */
-export type HookAgent = 'claude' | 'codex' | 'opencode' | 'kimi' | 'zcode' | 'agy'
+export type HookAgent = 'claude' | 'codex' | 'opencode' | 'kimi' | 'zcode' | 'agy' | 'pi' | 'omp'
 
 export interface HookStatus {
   settingsPath: string
@@ -1057,6 +1057,10 @@ export interface HookStatus {
   agyInstalled: boolean
   agyEvents: string[]
   agySnippet: string
+  piPath: string
+  piInstalled: boolean
+  ompPath: string
+  ompInstalled: boolean
 }
 
 /** One coding-agent harness that supports the optional vibepanel-share skill/plugin. */

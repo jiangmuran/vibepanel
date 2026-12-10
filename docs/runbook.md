@@ -274,9 +274,9 @@ What each symptom was, when it was measured:
   until PostToolUse. A question dialog (AskUserQuestion) is not released by
   keys at all; it reports itself when the last question is answered.
 
-## Kimi Code, zcode and agy sessions never report their state
+## Kimi Code, zcode, agy, pi and omp sessions never report their state
 
-All three are wired through Settings → State reporting like the other agents,
+Each is wired through Settings → State reporting like the other agents,
 each into its own file, and each fails separately:
 
 - Kimi Code: `[[hooks]]` blocks appended to `~/.kimi-code/config.toml`
@@ -294,11 +294,14 @@ each into its own file, and each fails separately:
   plugin hooks. If your workspace hooks went quiet, that marker is the file
   that answers whether the panel is responsible.
 - agy (Antigravity CLI): one named hook, `vibepanel`, in
-  `~/.gemini/config/hooks.json` (SessionStart/Stop → done, PreInvocation and
-  PreToolUse/PostToolUse → working). It reports only working and done: agy
-  has no permission-request event, so waiting is read off the screen as for an
-  agent with no hook. Removal deletes that one key, and only if its commands
-  are the panel's.
+  `~/.gemini/config/hooks.json` (Stop → done; SessionStart, PreInvocation and
+  PreToolUse/PostToolUse → working -- SessionStart fires on a conversation's
+  first prompt, and builds before 2026-12-10 installed it as done, which the
+  server now reads as working). It reports only working and done: agy fires
+  nothing for its permission and question dialogs, so waiting is read off the
+  screen, with or without the hook. Reports from a subagent (a
+  `conversationId` other than the main conversation's) never end the turn.
+  Removal deletes that one key, and only if its commands are the panel's.
 
 ```sh
 grep -A2 '\[\[hooks\]\]' ~/.kimi-code/config.toml   # are the blocks there?
@@ -306,6 +309,25 @@ grep -A6 '"hooks"' ~/.zcode/cli/config.json         # enabled, and whose events?
 ls ~/.zcode/cli/config.json.vibepanel-enabled       # did the panel turn enabled on?
 grep -A3 '"vibepanel"' ~/.gemini/config/hooks.json  # agy: is the named hook there?
 ```
+
+pi and omp report through one extension file, `vibepanel.ts`, in
+`~/.pi/agent/extensions/` and `~/.omp/agent/extensions/` (or
+`$PI_CODING_AGENT_DIR/extensions/` when the panel's environment sets it, in
+which case pi and omp share one file and their two rows move together). A
+`vibepanel.ts` that is not the panel's -- its first line is not
+`// vibepanel session state reporter for pi and omp.` -- is neither
+overwritten nor removed; the button says so. An
+agent already running loads extensions only at start, so it reports after its
+next start; `/reload` in pi does it sooner. Without the file, the panel reads
+pi's screen and omp's title, which covers working and done but not a pi
+extension's own dialogs. An omp whose title is turned off, or replaced by its
+session name, has only the extension.
+
+If agy, pi or omp show a state their screen plainly contradicts, the screen
+reader did not recognise what was drawn -- a new release moved something.
+`vibepanel session screen <id>` prints what the panel captured; the patterns
+are in `internal/session/agentscreen.go`, and a new capture belongs in
+`internal/session/testdata/screens/`.
 
 If an agent has no row on that page at all, it is not turned off -- it is not
 being offered. Settings → State reporting has a tick per agent below the rows,

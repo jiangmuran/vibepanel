@@ -34,6 +34,10 @@ function status(over: Partial<HookStatus> = {}): HookStatus {
     agyInstalled: false,
     agyEvents: [],
     agySnippet: '',
+    piPath: '/h/.pi/agent/extensions/vibepanel.ts',
+    piInstalled: false,
+    ompPath: '/h/.omp/agent/extensions/vibepanel.ts',
+    ompInstalled: false,
     ...over,
   }
 }
@@ -65,5 +69,8 @@ describe('which agents the reporting section offers', () => {
     expect(hookAgentInstalled(status({ zcodeInstalled: true }), 'zcode')).toBe(true)
     expect(hookAgentInstalled(status({ opencodeInstalled: true }), 'opencode')).toBe(true)
     expect(hookAgentInstalled(status({ agyInstalled: true }), 'agy')).toBe(true)
+    expect(hookAgentInstalled(status({ piInstalled: true }), 'pi')).toBe(true)
+    expect(hookAgentInstalled(status({ ompInstalled: true }), 'omp')).toBe(true)
+    expect(hookAgentInstalled(status({ piInstalled: true }), 'omp')).toBe(false)
   })
 })

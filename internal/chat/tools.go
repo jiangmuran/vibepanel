@@ -51,6 +51,11 @@ func DefaultTools() map[string]ToolProfile {
 		"kimi":     claudeLike,
 		"zcode":    claudeLike,
 		"agy":      claudeLike,
+		// pi has no permission prompt of its own; omp's ask dialog takes
+		// Enter on the highlighted answer. Escape ends a turn in both,
+		// measured.
+		"pi":  claudeLike,
+		"omp": claudeLike,
 		// A shell has no prompt; Interrupt and Submit are all it needs.
 		"shell": {Interrupt: []string{"C-c"}, Submit: []string{"Enter"}},
 	}
@@ -179,7 +184,7 @@ func AgentFor(launch []string, current string) string {
 
 func agentName(cmd string) string {
 	switch filepath.Base(strings.TrimSpace(cmd)) {
-	case "claude", "codex", "opencode", "kimi", "zcode", "agy":
+	case "claude", "codex", "opencode", "kimi", "zcode", "agy", "pi", "omp":
 		return filepath.Base(strings.TrimSpace(cmd))
 	}
 	return ""

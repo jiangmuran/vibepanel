@@ -19,6 +19,8 @@ export const HOOK_AGENTS: { id: HookAgent; nameKey: DictKey }[] = [
   { id: 'zcode', nameKey: 'set.zcode' },
   { id: 'opencode', nameKey: 'set.opencode' },
   { id: 'agy', nameKey: 'set.agy' },
+  { id: 'pi', nameKey: 'set.pi' },
+  { id: 'omp', nameKey: 'set.omp' },
 ]
 
 export function hookAgentName(id: HookAgent): string {
@@ -43,6 +45,10 @@ export function hookAgentInstalled(st: HookStatus, id: HookAgent): boolean {
       return st.opencodeInstalled
     case 'agy':
       return st.agyInstalled
+    case 'pi':
+      return st.piInstalled
+    case 'omp':
+      return st.ompInstalled
   }
 }
 
