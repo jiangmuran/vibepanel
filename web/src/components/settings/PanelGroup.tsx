@@ -3,6 +3,7 @@ import { TimeZone } from './TimeZone'
 import { StorageSettings } from './StorageSettings'
 import { RestartPanel } from './RestartPanel'
 import type { SettingsInfo } from '../../protocol/wire'
+import { FleetSection } from './FleetSection'
 import { t } from '../../i18n'
 import { safeText } from '../text'
 import { formatBytes } from '../bytes'
@@ -114,6 +115,7 @@ export function PanelGroup({ info }: { info: SettingsInfo | null }) {
           </div>
         </Section>
       )}
+      {info?.fleet && <FleetSection fleet={info.fleet} />}
       <StorageSettings />
       <Fold id="startup" title={t('set.foldStartup')} sections={['timezone', 'env', 'restart']}>
         <TimeZone info={info} />

@@ -183,6 +183,14 @@ sudo-check:           ## The elevated upgrade against real sudo and sudo-rs, eve
 isolation-check:      ## Sessions moved into their own scope, against real systemd in containers
 	scripts/isolation-check.sh
 
+# A minute or two, and docker: several panels on one machine against real
+# systemd, users, ACLs and nftables, with a second container as the internet.
+# Run it whenever internal/fleet, cmd/vibepanel/host.go, fleetcmd.go or the
+# panel's reading of the grants file changes.
+.PHONY: fleet-check
+fleet-check:          ## Several panels on one machine: users, shares, firewall, proxies, in containers
+	scripts/fleet-check.sh
+
 .PHONY: head-check
 head-check:           ## Build and test a clean worktree at HEAD, not this tree
 	scripts/head-check.sh

@@ -1395,6 +1395,12 @@ const DICT = {
   'set.hide': { zh: '收起', en: 'Hide' },
 
   'set.status': { zh: '状态', en: 'Status' },
+  'set.fleet': { zh: '这台机器给的', en: 'From this machine' },
+  'set.fleetWho': { zh: '实例 {name} · 预设 {preset}', en: 'Instance {name} · preset {preset}' },
+  'set.fleetError': {
+    zh: '读不了这台机器给的授权文件，新会话不会带上主机的 AI 账号和代理：{why}',
+    en: "This machine's grants file cannot be read, so new sessions start without the host's AI accounts and proxy: {why}",
+  },
 
   'acct.title': { zh: 'Claude 账号', en: 'Claude accounts' },
   'acct.why': {

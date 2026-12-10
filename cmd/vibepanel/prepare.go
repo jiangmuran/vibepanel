@@ -17,9 +17,11 @@ import (
 
 	"github.com/jiangmuran/vibepanel/internal/cgroup"
 	"github.com/jiangmuran/vibepanel/internal/config"
+	"github.com/jiangmuran/vibepanel/internal/fleet"
 	"github.com/jiangmuran/vibepanel/internal/resources"
 	"github.com/jiangmuran/vibepanel/internal/sysmon"
 	"github.com/jiangmuran/vibepanel/internal/tmux"
+	"golang.org/x/sys/unix"
 )
 
 // `vibepanel service prepare` is the system unit's ExecStartPre=-+, and the
@@ -63,11 +65,18 @@ func servicePrepare(args []string) error {
 	as := fs.String("as", "", "the account the panel runs as")
 	startServer := fs.Bool("start-server", false, "internal: start the tmux server as the calling user")
 	serverPID := fs.Bool("server-pid", false, "internal: print the tmux server pid as the calling user")
+	hideProcs := fs.Bool("hide-procs", false, "start the tmux server where other users' processes are not in /proc (vibepanel@.service)")
+	hidden := fs.Bool("start-server-hidden", false, "internal: the root half of --hide-procs, in a mount namespace of its own")
+	noResolver := fs.Bool("no-resolver", false, "internal: with --start-server-hidden, mask the machine's resolver (fleet.ResolverPaths)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+
+	if *hidden {
+		return startServerHidden(ctx, *as, *noResolver)
+	}
 
 	if *startServer {
 		// The child half, already running as the account.
@@ -98,7 +107,7 @@ func servicePrepare(args []string) error {
 		return nil
 	}
 
-	if err := prepare(ctx, *as); err != nil {
+	if err := prepare(ctx, *as, *hideProcs); err != nil {
 		fmt.Fprintf(os.Stderr, "vibepanel: sessions were not moved into their own scope: %v\n", err)
 	}
 	return nil
@@ -116,7 +125,7 @@ func serviceAnchor() error {
 	return nil
 }
 
-func prepare(ctx context.Context, as string) error {
+func prepare(ctx context.Context, as string, hideProcs bool) error {
 	if os.Geteuid() != 0 {
 		return errors.New("prepare runs as root, from the system unit; a user unit does this itself")
 	}
@@ -130,6 +139,10 @@ func prepare(ctx context.Context, as string) error {
 	unitEnv := os.Environ()
 	os.Clearenv()
 	_ = os.Setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+	// A fleet instance whose egress is none or allow-list (the host wrote
+	// it into the instance's environment file, which is root's). Only ever
+	// takes something away.
+	noResolver := envValue(unitEnv, "VIBEPANEL_FLEET_NO_RESOLVER") == "1"
 	if envValue(unitEnv, "VIBEPANEL_ISOLATION") == "off" {
 		// Turning isolation off only takes something away, so the account
 		// may.
@@ -167,16 +180,65 @@ func prepare(ctx context.Context, as string) error {
 	if err != nil {
 		return err
 	}
-	server := serverPIDAs(ctx, self, u, uid, gid, env)
+	// The pid is asked of the account's own tmux, found on its own PATH. The
+	// child reads the socket from its environment; it is passed explicitly
+	// so that it cannot disagree with the socket used for the scope's name.
+	pidEnv := append(append([]string(nil), env...), "VIBEPANEL_TMUX_SOCKET="+socket)
+	server := serverPIDAs(ctx, self, u, uid, gid, pidEnv)
+	if server != 0 && hideProcs && !procHidden(server) {
+		// Started before --hide-procs, and it keeps the /proc it started
+		// with for as long as it runs: restarting the panel does not end it,
+		// on purpose (red line 2). Said here, in the unit's log, and by
+		// `host doctor`, rather than ended for the person using it.
+		fmt.Fprintf(os.Stderr, "vibepanel: %s's tmux server (pid %d) was started before its processes were hidden; "+
+			"its sessions can see other users' processes until it ends (its last session, or `tmux -L %s kill-server` as %s)\n",
+			as, server, socket, as)
+	}
 	if server == 0 {
-		cmd := exec.CommandContext(ctx, self, "service", "prepare", "--start-server")
-		cmd.Env, cmd.Dir = env, u.HomeDir
-		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-		cmd.SysProcAttr = asAccount(u, uid, gid)
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("starting tmux as %s: %w", as, err)
+		started := false
+		if hideProcs {
+			// The account's environment goes over stdin, not into this
+			// root child's own: see "What it will not do" above. Its
+			// directory is /, not the account's home, which the unit's
+			// WorkingDirectory made the current one.
+			hargs := []string{"service", "prepare", "--start-server-hidden", "--as", as}
+			if noResolver {
+				hargs = append(hargs, "--no-resolver")
+			}
+			hidden := exec.CommandContext(ctx, self, hargs...)
+			hidden.Env, hidden.Dir = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin"}, "/"
+			hidden.Stdin = strings.NewReader(strings.Join(env, "\x00"))
+			hidden.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS}
+			hidden.Stdout, hidden.Stderr = os.Stderr, os.Stderr
+			if err := hidden.Run(); err != nil {
+				// Linux before 5.8 has no hidepid=invisible, and there
+				// ProtectProc= on the unit is a no-op as well. Starting the
+				// server the ordinary way keeps the sessions' scope (red
+				// line 9), which failing here would cost on top.
+				fmt.Fprintf(os.Stderr, "vibepanel: %s's sessions will see other users' processes: %v\n", as, err)
+			} else {
+				started = true
+			}
 		}
-		if server = serverPIDAs(ctx, self, u, uid, gid, env); server == 0 {
+		if !started && noResolver {
+			// The ordinary start would give the sessions the machine's
+			// resolver, which this instance's egress takes away. Left to the
+			// panel instead, which starts tmux itself inside its own unit's
+			// namespace, where the drop-in has masked the same paths: the
+			// sessions are then outside their scope (red line 9's cost)
+			// rather than able to resolve names out of the machine.
+			return errors.New("the machine's resolver could not be masked for the sessions; the panel will start tmux in its own namespace")
+		}
+		if !started {
+			cmd := exec.CommandContext(ctx, self, "service", "prepare", "--start-server")
+			cmd.Env, cmd.Dir = env, u.HomeDir
+			cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+			cmd.SysProcAttr = asAccount(u, uid, gid)
+			if err := cmd.Run(); err != nil {
+				return fmt.Errorf("starting tmux as %s: %w", as, err)
+			}
+		}
+		if server = serverPIDAs(ctx, self, u, uid, gid, pidEnv); server == 0 {
 			return errors.New("tmux did not start")
 		}
 	}
@@ -205,6 +267,105 @@ func prepare(ctx context.Context, as string) error {
 	}
 	fmt.Fprintf(os.Stderr, "vibepanel: sessions are in %s (%d processes moved)\n", a.Scope, len(left))
 	return nil
+}
+
+// startServerHidden starts the account's tmux server in a mount namespace
+// whose /proc shows other users' processes to nobody (hidepid=invisible), for
+// `--hide-procs`. It runs as root, in the namespace prepare cloned for it.
+//
+// ProtectProc=invisible on vibepanel@.service does not reach the sessions on
+// its own, which is why this exists. systemd applies a unit's namespacing to
+// ExecStart and not to a "+" ExecStartPre, and the tmux server is started
+// here, in the "+" one: every session was in a mount namespace with an
+// ordinary /proc. Measured in a container: a session of one instance listed
+// another's tmux server and could read the command lines its panel's tmux
+// clients ran, which carry that instance's token for the moment a session
+// starts. The check that should have caught it looked inside the panel's
+// namespace, where the panel is, rather than the sessions'.
+func startServerHidden(ctx context.Context, as string, noResolver bool) error {
+	if os.Geteuid() != 0 {
+		return errors.New("--start-server-hidden runs as root, from prepare")
+	}
+	// Mounting over /proc in the namespace this was started in would cover
+	// the whole machine's /proc. Refuse unless the namespace is new.
+	mine, err1 := os.Readlink("/proc/self/ns/mnt")
+	parent, err2 := os.Readlink("/proc/" + strconv.Itoa(os.Getppid()) + "/ns/mnt")
+	host, err3 := os.Readlink("/proc/1/ns/mnt")
+	if err1 != nil || err2 != nil || err3 != nil || mine == parent || mine == host {
+		return fmt.Errorf("not in a mount namespace of its own (%s, %s, %s)", mine, parent, host)
+	}
+	// Slave before anything is mounted: the namespace starts as a copy whose
+	// mounts may be shared with the host's, and a mount on a shared one
+	// propagates back. Slave still lets the host's later mounts (a volume
+	// mounted under /srv next week) arrive here, which private would not.
+	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_SLAVE, ""); err != nil {
+		return fmt.Errorf("making / a slave mount: %w", err)
+	}
+	if err := unix.Mount("proc", "/proc", "proc", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "hidepid=invisible"); err != nil {
+		return fmt.Errorf("mounting /proc with hidepid=invisible (Linux 5.8 or newer): %w", err)
+	}
+	if noResolver {
+		// An empty, read-only directory over each of the resolver's doors
+		// that this machine has. The firewall refuses the instance a
+		// resolver on port 53; these are root daemons that resolve for
+		// whoever connects to a socket, which no rule on the uid sees.
+		for _, p := range fleet.ResolverPaths {
+			if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
+				continue
+			}
+			if err := unix.Mount("tmpfs", p, "tmpfs", unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "mode=0555,size=4k"); err != nil {
+				return fmt.Errorf("masking %s: %w", p, err)
+			}
+		}
+	}
+	raw, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return err
+	}
+	var env []string
+	for _, kv := range strings.Split(string(raw), "\x00") {
+		if kv != "" {
+			env = append(env, kv)
+		}
+	}
+	u, err := user.Lookup(as)
+	if err != nil {
+		return err
+	}
+	uid, err1 := strconv.Atoi(u.Uid)
+	gid, err2 := strconv.Atoi(u.Gid)
+	if err1 != nil || err2 != nil || uid == 0 {
+		return fmt.Errorf("refusing account %q", as)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, self, "service", "prepare", "--start-server")
+	cmd.Env, cmd.Dir = env, u.HomeDir
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	cmd.SysProcAttr = asAccount(u, uid, gid)
+	return cmd.Run()
+}
+
+// procHidden reports whether pid's /proc hides other users' processes: the
+// topmost mount on /proc in its namespace has hidepid=invisible (or 2, its
+// older spelling).
+func procHidden(pid int) bool {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/mountinfo")
+	if err != nil {
+		return false
+	}
+	hidden := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 5 || f[4] != "/proc" {
+			continue
+		}
+		// Later lines are mounted over earlier ones; the last is what is seen.
+		hidden = strings.Contains(line, "hidepid=invisible") || strings.Contains(line, "hidepid=2")
+	}
+	return hidden
 }
 
 func envValue(env []string, key string) string {

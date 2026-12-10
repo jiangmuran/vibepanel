@@ -43,6 +43,8 @@ const Commands = `  serve      run the panel (the default with no command)
   page       make, check, screenshot and publish share pages
   plugin     list, check, add, install, enable, disable, remove and export plugins
   mcp        serve the chat assistant's read-only tools over stdio (started by the panel)
+  host       run several panels on this machine, each in an environment of its own
+  fleet      drive ` + "`vibepanel host`" + ` on many machines over SSH
   doctor     check tmux, the database, disk and isolation
   version    print the version`
 

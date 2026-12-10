@@ -717,3 +717,32 @@ Automatic certificates use DNS-01, since HTTP-01 needs port 80. Cloudflare is
 the provider that is wired up. Leaving TLS off anywhere but loopback is warned
 about at startup.
 
+
+## Many panels on one machine
+
+A machine's owner can run one panel per person, each a Unix user of its own,
+and say per resource what is shared: AI accounts used through a proxy that
+holds the key, directories, files from a shared home, the way out to the
+internet, and a memory and CPU cap. [fleet.md](fleet.md) is the operator's
+guide; [fleet-vm.md](fleet-vm.md) does the same across many machines.
+
+Inside such a panel nothing works differently. *Settings → This panel → From
+this machine* lists what the machine gave it, one sentence a line:
+
+- *Can use the Anthropic account anthropic-team. Requests go through this
+  machine's key proxy; the key itself is never given to this instance.*
+- *Can read and change the shared directory monorepo at ~/volumes/monorepo.
+  Every instance that shares it sees the change, and code put there runs as
+  whoever uses it: share it for writing only between instances that trust
+  each other.*
+- *Can reach only github.com, registry.npmjs.org, through this machine's proxy
+  (HTTPS_PROXY is set in every session).*
+- *Sessions may use at most 8GB of memory between them.*
+
+Every new session starts with what those lines need: the proxy's address in
+`ANTHROPIC_BASE_URL`, `HTTPS_PROXY` where the internet is a list, git told to
+trust the shared repositories. A launch profile overrides any of it, the same
+way it overrides anything else. Changing what an instance has is the machine
+owner's to do, in the instance's profile; the next session starts with the
+change. No session is restarted; the panel itself restarts, a blink, only
+when the change touched its own environment (its address, its egress proxy).

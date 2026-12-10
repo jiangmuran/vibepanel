@@ -1896,7 +1896,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		// hook token attached. store.LaunchEnv is the one place that knows it.
 		// The account between the two: after the profile, so it cannot be
 		// overridden by a variable validation missed; before the panel's own.
-		Env:    store.LaunchEnv(profile, append(accountEnv, s.hookEnv(ctx, sid, p.ID)...)),
+		Env:    s.launchEnv(profile, append(accountEnv, s.hookEnv(ctx, sid, p.ID)...)),
 		Width:  req.Cols,
 		Height: req.Rows,
 	})

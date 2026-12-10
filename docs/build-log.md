@@ -31089,3 +31089,258 @@ alpha, so the fix was to drop hue from the ground entirely, not to tune it.
   an accent-tinted badge, a 48px Join. The compose box re-measures when its
   width changes; it was measured before the window had a width and stayed
   five lines tall.
+
+## 2026-12-09 — Several panels on one machine, and on many
+
+Asked for: a SaaS-shaped way to run the panel — batch deployment, unattended
+installs, several instances on one device each in its own environment, managed
+in bulk — with AI accounts, the network, the filesystem and individual files
+each shareable or isolated. Built as `vibepanel host` (one machine) and
+`vibepanel fleet` (many, over SSH); `docs/fleet.md` is the design and the
+operator's guide, `docs/fleet-vm.md` the guide for KVM, Proxmox and cloud-init,
+and `docs/design.md` has the decisions.
+
+The shape, briefly: an instance is a `vp-<name>` user running an ordinary panel
+under `vibepanel@<name>.service`; host.toml says what the machine has, a profile
+per instance says what it gets, with private as the default for every line;
+`apply` converges and a second apply does nothing. The panel's whole part is to
+read the grants file, put its environment at the bottom of every session's, and
+draw its sentences on *Settings → This panel*.
+
+What the first run of `make fleet-check` found, against real systemd 252:
+
+- **A file shared read-only was compared against the wrong ACL.** `rX` gives a
+  directory `r-x` and a file `r--`; the check wanted `r-x` for both, so every
+  apply re-applied the .gitconfig share and "a second apply changes nothing"
+  failed. The check that caught it is the idempotency one, which is why it runs
+  twice in the script.
+- **An instance not given a file could read it anyway**, because the operator
+  had made it 0644 and the home base is traversable. Apply now closes every
+  shared path to others; private was the default only on paper before that.
+- **The host daemon failed its first start**: systemd's `ReadWritePaths=` named
+  the usage directory, whose owner is the daemon's user, which was created two
+  steps after the directory step that needed it. The user is made first now.
+- **Git in a shared volume**: Debian 12's git 2.39 does not understand
+  `safe.directory = path/*`. The volume's top is trusted on every version; the
+  settings sentence for a volume now says what trusting a shared repository
+  means, because the refusal git gave was protecting something real.
+- **Refusals were invisible for half a minute** — written on a 30-second tick.
+  Ten now, and the check restarts the daemon before reading them.
+
+Mutation testing, unit level: sixteen guards removed one at a time (the account
+check, the token stripped before the provider, the resolved-address check, the
+name on the proxy credential, panel-written files refused, keys refused,
+unknown keys refused, the private lines kept off the instance's page, the
+host's layer at the bottom, the reject rule, among others); all sixteen failed
+a test. End to end: four guards that only the kernel can show (shared paths
+closed to others, the grants file's mode, the default ACL entries, the reject
+rules). The default-entry mutation **survived** the first time — the test wrote
+its file 0644, so the defaults were never needed. The test now writes under
+umask 077 and has a second writer create files in a directory the first made;
+the mutation fails two assertions.
+
+Also: `internal/netguard` now holds the "is this address public" list that
+share-page sources had alone, so the egress proxy and the sources cannot
+disagree about 100.64.0.0/10.
+
+Done in a worktree of its own: the main checkout had another session's
+uncommitted UI work in it, including a `Settings.tsx` that did not compile, and
+this change touches four of the same files.
+
+### The audit after it
+
+Four reviews ran on the finished work: security, apply's correctness, the
+documentation against the code, and somebody following the guide in a fresh
+container. Each found things the end-to-end check did not:
+
+- **Root's recursive `setfacl` could be raced onto `/etc`** by a writer of a
+  volume swapping a directory for a link mid-walk. `-P` does not help, because
+  setfacl works by path. Replaced with a walk by descriptor (`acl.go`); the
+  mutation that drops `O_NOFOLLOW` from it fails the test that plants links.
+- **A session's token was readable by every other instance** for the moment a
+  tmux client held it on its command line. `ProtectProc=invisible` on the unit;
+  `fleet-check` counts the processes bob's unit can see of alice's.
+- **Egress `none` still had two ways out**: Docker's resolver, like
+  systemd-resolved's, is on loopback, which was accepted for everybody; and a
+  connection opened before the change outlived it, because established
+  traffic was accepted ahead of the instance rules.
+- **The key proxy appended `..`** to an account's base URL.
+- Apply did not converge in four places: a revoked token was replaced by
+  another (so `rm` listed it forever), `read` then `seed` left a link the copy
+  could not replace, a restart lost to a crash was never made up (now a
+  marker file), and a volume removed from host.toml stayed shared (now
+  remembered in the state and taken back). `plan` on a fresh machine printed
+  errors for the volumes apply was about to make, and left out the restarts
+  and reloads apply would do.
+- `restart` and `upgrade` walked the state, which keeps removed instances, so
+  they started units with no environment. `upgrade` went on after a panel
+  failed to come back; it now stops and puts the old binary back.
+- A profile that no longer parsed stopped the host daemon at its next start,
+  taking every instance's AI and egress proxy with it.
+
+None of the apply engine had tests: everything was proved in the container,
+which is slow to run and cannot easily stage "the restart failed". An
+in-memory `System` now runs whole scenarios (`apply_test.go`); 24 new guards
+were each removed once and every removal failed a test.
+
+The person following the guide hit the first missing step on their first
+command: the example `[home]` names a file the guide never said to create, so
+`host add` failed halfway. The quick start says so now, the error names the
+fix, and a failed apply ends with the sentence that it can simply be run
+again.
+
+
+### Setting it up by hand
+
+Then it was set up the slow way: no script, one command at a time, in
+containers standing in for machines — four, two of them reached only over SSH,
+one through `sudo` as an ordinary user, one built from the cloud-init example
+in `fleet-vm.md` with nobody typing. Sessions were started through the panels'
+own API and probed from inside, rather than with `runuser`, because that is
+where an agent runs. It found what 91 passing checks had not:
+
+- **Sessions could see every other instance's processes.** `ProtectProc=` is
+  applied to `ExecStart`, and not to a `+` `ExecStartPre`, which is where
+  `service prepare` starts the tmux server — so the server and everything in
+  it had the machine's `/proc`, and the token was readable from any other
+  instance's session after all. The check had looked inside the panel's
+  namespace. `prepare --hide-procs` now starts the server in a namespace of
+  its own with a `hidepid=invisible` `/proc`, after making `/` a slave so the
+  mount cannot propagate back to the host; it refuses to mount at all if the
+  namespace is not new. `fleet-check` now asks from both namespaces, and that
+  the host's `/proc` is untouched.
+- **`host upgrade` restarted every panel on the old units.** The units are
+  rendered from the binary, and the old binary rendered them, so the fix above
+  would have reached no machine by upgrading. The new binary now writes them,
+  as a child of the old one: the first version handed over with `exec`, and
+  then a new binary that failed could not be trusted to roll itself back.
+  Tested both ways with a binary that breaks while writing the units and one
+  whose panels will not start; both end on the old binary, units included.
+- **The owner of a shared directory was locked out of it.** A file an
+  instance made in a volume carried entries for the instances only, so the
+  person whose checkout it was could not change it. A volume owned by a
+  person now gives its owner an entry too; never when the owner is an
+  instance's own user.
+- **Apply never went quiet on a volume in use.** A file made under the default
+  ACL inherits `rwx` for each sharer, masked by its own mode, and the walk
+  compared entries rather than what they allow, so every new file was a
+  change. It compares effective permissions now.
+- **Making a volume private planned it twice**, once correctly and once as "no
+  longer in host.toml", which it still was; apply did one of them.
+- **An instance's *Settings → Updates* offered to upgrade**, with a sudo
+  password field, a binary every other instance shares. It now says the
+  machine's owner upgrades them all with `host upgrade`.
+- Smaller: `host usage` told the operator to add to `network.allow` a name
+  that was already there (a listed name that resolves to a private address is
+  now reported as that); `fleet run -- host list` printed the whole usage text
+  from every machine (a leading `host` is accepted); `host doctor` called a
+  missing `host.toml` valid; `host init` and `host add` ended on "reload the
+  host daemon" rather than on what to do next; `host list` showed a panel's
+  few megabytes as `0.0G`.
+
+**`host setup`** came out of the same afternoon: every one of those first
+commands needed the docs open. It asks the questions those files would have —
+offering to install what is missing, a domain, AI accounts (the key typed with
+the echo off), directories, the invoking user's own `.gitconfig`, `CLAUDE.md`
+and skills, and each panel's preset, login, internet and memory — checks each
+answer with the parser the files go through, shows the whole plan, writes
+nothing before yes, and does it through the same `apply`. host.toml is edited
+as text (`hostedit.go`) because it is a person's file: a TOML round trip keeps
+the values and drops every comment `init` wrote. It only adds; changing or
+taking away stays an edit and a `plan`, where `!` is.
+
+The review of that round found its own share. The ACL comparison that kept
+volumes quiet was too forgiving: it compared through the mask, so a sharer
+moved from write to read kept `rw-` under an `r--` mask and got write back
+from the next `chmod g+w`; only an x bit the mask hides is forgiven now. The
+owner's entry would have gone to a uid with no name left — what a purged
+instance leaves, and what the next account made may be given — and now needs
+a person's name. `prepare` failed outright where `hidepid=invisible` does not
+exist (before 5.8), which cost the sessions their scope as well; it falls back
+and says so, and `host doctor` lists every instance whose tmux server predates
+the hiding. `host upgrade --finish` checks that someone holds the lock,
+Ctrl-C and a dropped SSH session no longer interrupt an upgrade between the
+rename and the end (a second run would have copied the bad binary over
+`.old`), a rollback restarts every panel already moved and not only the one
+that failed, and a host daemon that restarts badly no longer rolls back a good
+binary.
+
+A tester driving `host setup` the way a newcomer would found that a sign-in
+name was checked one question late, which then refused every memory size with
+the login's error; that an empty key-file path could not be escaped; that a
+directory setup created in the invoker's home was root's and closed to them;
+that a mistyped choice was re-asked without a word; and that `/etc` was
+accepted as a volume. host.toml now refuses system trees and whole top-level
+directories for volumes, whoever writes it.
+
+### Three audits of the merge
+
+Three independent audits read the fleet before it merged, and ten of what they
+found blocked it. Most share one shape: something checked by path, or by what
+root can do, that is decided by somebody else, or by what another user can do.
+
+**The key proxy could not read a key the wizard saved.** `setup` makes
+`/etc/vibepanel/secrets` `0700 root:root`, `apply` made the key `0640
+root:vibepanel-host` inside it, and the proxy's user could not pass the
+directory: every session got 503 while `plan` said nothing to do and `doctor`
+said ok, because both asked as root. `apply` now gives the group traverse
+(`g:vibepanel-host:--x`, nothing listable) on each ancestor others cannot pass,
+asks `test -r` as `vibepanel-host` itself, and fails naming the user if that
+still does not open it; `doctor` asks the same way. The proxy reads a key that
+was unreadable at its load again on a request, at most every two seconds, and
+counts each 503. `fleet-check` had made the directory with `mkdir -p`, `0755`,
+which is why it never saw this; it makes it `0700` now.
+
+**Root followed links an instance could plant.** `home_base` inside a volume an
+instance could write, and the next apply's ACL walk and seed went wherever that
+instance pointed it. Every path root manages (volumes, `home_base`,
+`instances_root`, key files, the state directory) is now refused if it is
+inside another or under a scratch tree, when host.toml is read; before each
+change, `apply` checks that the directories above are writable by root alone
+(one person's own directories above a volume in their home are allowed — that
+is how `setup` makes them), following each link on the way with the same rule,
+and says `x` in the plan. A key is opened `O_NOFOLLOW` and must be a regular
+file; a volume's top is closed to others through a descriptor rather than
+`chmod` by path.
+
+**The firewall.** Three things, one table. Every instance's sessions connect
+from 127.0.0.1, which a published panel trusts for `X-Forwarded-For`, so an
+instance could log in to another's panel from any address it liked; an
+instance's uid now reaches its own panel port and no other in the instance
+range, and the reverse proxy, another user, reaches them all. The cloud's
+metadata service (169.254.0.0/16, `fe80::/10`, `fd00:ec2::254`,
+100.100.100.200) is refused to every instance whatever its egress — and the
+cloud-init example in fleet-vm.md, which put the key in user-data, served it
+there to anyone who asked; it no longer does. `none` and `allow-list` matched
+only connections the instance opened, so a listener on `0.0.0.0` answered the
+internet; they now refuse every non-loopback packet of the uid.
+
+**The firewall failed open.** It was loaded by the host daemon's
+`ExecStartPre`, which nothing else waited on, after the panels had already been
+started on the first apply; and `systemctl restart nftables` flushed it until
+the next apply. It is a oneshot unit of its own now, `Requires=` by every
+instance, `PartOf=` and `ReloadPropagatedFrom=` nftables, and `apply` loads it
+before it starts anything. The cost, said in fleet.md: restarting nftables
+restarts the panels too. Sessions do not notice.
+
+**A resolver over a socket.** The loopback DNS refusal did nothing against
+systemd-resolved's varlink socket, its D-Bus API or nscd. Masked, not
+documented: an `InaccessiblePaths=` drop-in for the panel and, in the mount
+namespace `service prepare` already makes for the tmux server, an empty
+read-only tmpfs over each. Both, because a session can walk into its own
+user's panel's namespace through `/proc/<pid>/root`; `fleet-check` tries that
+door too.
+
+**And the rest.** The units ran, as root, whatever binary `host` was started
+from, so a binary in a user's `~/go/bin` was one `go install` away from root; it
+must now be root's and under root-only directories. A grants file's
+environment could set any variable, `VIBEPANEL_*` included, and was read
+without a size limit; a grants file that did not parse made the settings page
+say nothing at all rather than that it was unreadable, which it now says.
+`host rm` without `--purge` left the kept user on the machine's network.
+
+**What testing the fixes taught.** The first `fleet-check` with the new rules
+failed `doctor` on a fresh machine, before `host init` had made the proxy's
+user to ask as; and a `/srv/open` volume showed `+` in the plan and `x` only
+at apply, because the trust check was in the step's `do` and not its `check`.
+Both are where an operator reads first.

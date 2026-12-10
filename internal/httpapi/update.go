@@ -684,11 +684,23 @@ func restartCommandFor(supervisor string) (*exec.Cmd, error) {
 
 // canInstall is Installable, or whatever a test put in its place.
 func (s *Server) canInstall() error {
+	if s.Cfg.FleetGrants != "" {
+		return errFleetManaged
+	}
 	if s.installable != nil {
 		return s.installable()
 	}
 	return selfupdate.Installable()
 }
+
+// errFleetManaged: an instance of `vibepanel host` shares its binary with
+// every other instance on the machine, so the machine's owner upgrades them
+// together. Checked before anything else, sudo included: the page offered an
+// instance's user the button and a password field, for a binary that user
+// has no business replacing even if sudo let them, since it would restart
+// nobody else onto it.
+var errFleetManaged = errors.New("this panel is one of several on this machine, which share one binary; " +
+	"the machine's owner upgrades them all at once with `sudo vibepanel host upgrade`")
 
 // updateByHand turns "cannot write there" into the command that can.
 //
