@@ -204,6 +204,11 @@ func LoadHost(p Paths) (*Host, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", p.HostFile(), err)
 	}
+	if p.State != DefaultPaths().State {
+		if err := h.checkApart(p.State); err != nil {
+			return nil, fmt.Errorf("%s: %w", p.HostFile(), err)
+		}
+	}
 	return h, nil
 }
 
@@ -261,11 +266,16 @@ func (h *Host) Validate() error {
 			return fmt.Errorf("port %d is outside 1024-65000", p)
 		}
 	}
-	if h.BrokerPort >= h.ListenBase && h.BrokerPort < h.ListenBase+1000 ||
-		h.ProxyPort >= h.ListenBase && h.ProxyPort < h.ListenBase+1000 {
+	if h.ListenBase+PanelPortSpan-1 > 65535 {
+		// The firewall names the whole span; nft refuses a port past 65535.
+		return fmt.Errorf("listen_base %d leaves no room for %d panel ports below 65536", h.ListenBase, PanelPortSpan)
+	}
+	if h.BrokerPort >= h.ListenBase && h.BrokerPort < h.ListenBase+PanelPortSpan ||
+		h.ProxyPort >= h.ListenBase && h.ProxyPort < h.ListenBase+PanelPortSpan {
 		// Instances are numbered upward from listen_base; a daemon port in
-		// that range is the port the 12th instance is given one day.
-		return fmt.Errorf("broker_port and proxy_port must be outside listen_base..listen_base+999")
+		// that range is the port the 12th instance is given one day, and
+		// the firewall refuses every instance every panel port but its own.
+		return fmt.Errorf("broker_port and proxy_port must be outside listen_base..listen_base+%d", PanelPortSpan-1)
 	}
 	for _, d := range []struct{ key, val string }{{"instances_root", h.InstancesRoot}, {"home_base", h.HomeBase}} {
 		if err := checkAbs(d.val); err != nil {
@@ -332,6 +342,9 @@ func (h *Host) Validate() error {
 			return fmt.Errorf("exit %s: table must be a routing table you made (not 0, 253, 254 or 255)", name)
 		}
 	}
+	if err := h.checkApart(DefaultPaths().State); err != nil {
+		return err
+	}
 	for rel, m := range h.Home {
 		if err := checkHomePath(rel); err != nil {
 			return fmt.Errorf("home %q: %w", rel, err)
@@ -371,6 +384,58 @@ func (h *Host) checkVolumePath(p string) error {
 	for _, t := range []string{h.InstancesRoot, h.HomeBase} {
 		if t != "" && under(t) {
 			return fmt.Errorf("%s is inside %s, which apply manages", p, t)
+		}
+	}
+	return nil
+}
+
+// scratchTrees are writable by every user. A path below one is a path
+// anybody could have made first, as a link to wherever they liked: a
+// key_file in /tmp planted as a link to /etc/shadow was chowned by apply to
+// the daemon's group and sent upstream as the key. Apply checks every
+// directory above what it changes (trust.go) and would refuse these too;
+// refusing them here says so when host.toml is written.
+var scratchTrees = []string{"/tmp", "/var/tmp", "/dev/shm", "/run/user", "/run/lock"}
+
+// checkApart refuses any of the paths root manages inside another.
+//
+// Each of them is somewhere root acts by path -- makes, chmods, ACLs,
+// chowns, walks -- and a volume is somewhere an instance writes. home_base
+// inside a writable volume was the case found: the instance swapped
+// home_base's directory for a link to another instance's home, and the next
+// apply gave it that home's files. Nested volumes are refused for the same
+// reason, and because two volumes' ACLs on one tree say two things.
+func (h *Host) checkApart(stateDir string) error {
+	type named struct{ what, path string }
+	var all []named
+	for _, n := range sortedKeys(h.Volumes) {
+		all = append(all, named{"volume " + n, h.Volumes[n].Path})
+	}
+	all = append(all, named{"home_base", h.HomeBase}, named{"instances_root", h.InstancesRoot})
+	if stateDir != "" {
+		all = append(all, named{"the host's state directory", stateDir})
+	}
+	for _, n := range sortedKeys(h.Accounts) {
+		all = append(all, named{"account " + n + "'s key_file", h.Accounts[n].KeyFile})
+	}
+	within := func(p, root string) bool { return p == root || strings.HasPrefix(p, root+"/") }
+	for i, a := range all {
+		for _, t := range scratchTrees {
+			if within(a.path, t) {
+				return fmt.Errorf("%s %s is under %s, where any user can make a path first; keep it under directories only root can change", a.what, a.path, t)
+			}
+		}
+		for _, b := range all[i+1:] {
+			if a.path == "" || b.path == "" {
+				continue
+			}
+			// Two accounts may name one key file: it is the same key.
+			if strings.HasSuffix(a.what, "key_file") && strings.HasSuffix(b.what, "key_file") && a.path == b.path {
+				continue
+			}
+			if within(a.path, b.path) || within(b.path, a.path) {
+				return fmt.Errorf("%s (%s) and %s (%s) overlap: each is somewhere apply changes by path, and one inside the other lets whoever writes the outer one decide what the inner one is", a.what, a.path, b.what, b.path)
+			}
 		}
 	}
 	return nil

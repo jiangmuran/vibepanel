@@ -12,6 +12,10 @@ type NftInstance struct {
 	UID    int
 	Egress string
 	Mark   uint32 // for via:<exit>
+	// Port is the instance's own panel port: the one port in the panels'
+	// range its user may connect to. 0 for a user with no panel (removed
+	// and kept), which may connect to none of them.
+	Port int
 }
 
 // NftTable is the one table the fleet owns. Nothing else in the ruleset is
@@ -19,6 +23,25 @@ type NftInstance struct {
 // operator's), and a tool that flushes the ruleset to apply its own is a tool
 // that took a production host off the network once already somewhere.
 const NftTable = "vibepanel_fleet"
+
+// PanelPortSpan is how many ports above listen_base are the panels'.
+// Validate keeps the daemon's two ports out of it.
+const PanelPortSpan = 1000
+
+// Metadata endpoints every instance is refused, whatever its egress.
+//
+// A cloud VM's instance metadata service answers anything on the machine,
+// with no credential: the machine's role credentials, and the user-data the
+// VM was booted with -- which is where docs/fleet-vm.md used to suggest the
+// AI key could go. "all" egress means the internet, not the host's own
+// cloud account. 169.254.0.0/16 and fe80::/10 are link-local as a whole
+// (AWS, GCP, Azure, OpenStack, DigitalOcean all answer at 169.254.169.254;
+// AWS's IPv6 one is fd00:ec2::254); 100.100.100.200 is Alibaba Cloud's, which
+// is outside both.
+var (
+	metadata4 = []string{"169.254.0.0/16", "100.100.100.200"}
+	metadata6 = []string{"fe80::/10", "fd00:ec2::254"}
+)
 
 // RenderNft is the whole table, replaced in one transaction.
 //
@@ -31,10 +54,36 @@ const NftTable = "vibepanel_fleet"
 // its tmux server, every agent, every child of every agent -- is that user,
 // and a uid survives everything a cgroup path does not (a restart, a scope
 // recreated with another name, a process that double-forks out of tmux).
-func RenderNft(insts []NftInstance) string {
+//
+// listenBase is host.toml's listen_base: listenBase..+PanelPortSpan-1 is
+// where every panel listens, now and later.
+func RenderNft(insts []NftInstance, listenBase int) string {
 	sort.Slice(insts, func(i, j int) bool { return insts[i].Name < insts[j].Name })
-	var dns, filter, route []string
+	var early, dns, filter, route []string
 	for _, in := range insts {
+		early = append(early,
+			fmt.Sprintf("\t\tmeta skuid %d ip daddr { %s } counter reject with icmpx type admin-prohibited comment \"%s: cloud metadata\"",
+				in.UID, strings.Join(metadata4, ", "), in.Name),
+			fmt.Sprintf("\t\tmeta skuid %d ip6 daddr { %s } counter reject with icmpx type admin-prohibited comment \"%s: cloud metadata\"",
+				in.UID, strings.Join(metadata6, ", "), in.Name))
+		// Its own panel and nobody else's. Every instance's sessions
+		// connect from 127.0.0.1, which every panel behind a reverse proxy
+		// trusts for X-Forwarded-For (VIBEPANEL_TRUSTED_PROXIES): from
+		// another instance's port, a session could be any address it liked
+		// to that panel's login throttle, its --allow-from and its audit
+		// log. The reverse proxy is another user and is not matched here.
+		// The whole span, not the ports assigned today: the next instance
+		// gets a port in it before this ruleset is written again.
+		// "ct direction original": a reply from this instance's own panel
+		// to a client whose ephemeral port happens to fall in the span is
+		// not a connection it opened.
+		own := ""
+		if in.Port > 0 {
+			own = fmt.Sprintf(" tcp dport != %d", in.Port)
+		}
+		early = append(early, fmt.Sprintf(
+			"\t\tmeta skuid %d oifname \"lo\" ct direction original tcp dport %d-%d%s counter reject with tcp reset comment \"%s: other panels\"",
+			in.UID, listenBase, listenBase+PanelPortSpan-1, own, in.Name))
 		switch {
 		case in.Egress == EgressNone || in.Egress == EgressAllowList:
 			// A resolver on loopback (systemd-resolved's 127.0.0.53, a local
@@ -49,14 +98,18 @@ func RenderNft(insts []NftInstance) string {
 			dns = append(dns, fmt.Sprintf(
 				"\t\tmeta skuid %d oifname \"lo\" meta l4proto { tcp, udp } ct original proto-dst { 53, 853 } counter reject comment \"%s: no resolver\"",
 				in.UID, in.Name))
-			// "ct direction original": every packet of a connection the
-			// instance opened, not just the first. A connection opened while
-			// its egress was still "all" -- an ssh tunnel, a reverse shell --
-			// would otherwise outlive the change, because established
-			// traffic was accepted before any instance rule. Replies on
-			// connections that came *in* are the reply direction and pass.
+			// Every packet that is not loopback, in both directions. It
+			// said "ct direction original" once, which let through the
+			// replies on a connection that came in: a listener the
+			// instance opened on 0.0.0.0 answered whoever connected, and
+			// an answer carries data out as well as a request does. And
+			// nothing accepts established traffic ahead of this, so a
+			// connection opened while the egress was still "all" -- an
+			// ssh tunnel, a reverse shell -- does not outlive the change.
+			// An allow-list instance's way out is the egress proxy, on
+			// loopback and running as another user.
 			filter = append(filter, fmt.Sprintf(
-				"\t\tmeta skuid %d ct direction original counter reject with icmpx type admin-prohibited comment \"%s: egress %s\"",
+				"\t\tmeta skuid %d counter reject with icmpx type admin-prohibited comment \"%s: egress %s\"",
 				in.UID, in.Name, in.Egress))
 		case strings.HasPrefix(in.Egress, egressVia):
 			route = append(route, fmt.Sprintf(
@@ -68,13 +121,14 @@ func RenderNft(insts []NftInstance) string {
 	fmt.Fprintf(&b, "table inet %s\ndelete table inet %s\n", NftTable, NftTable)
 	fmt.Fprintf(&b, "table inet %s {\n", NftTable)
 	b.WriteString("\tchain output {\n\t\ttype filter hook output priority filter; policy accept;\n")
-	for _, l := range dns {
+	for _, l := range append(early, dns...) {
 		b.WriteString(l + "\n")
 	}
 	// Loopback is the host's: the instance's own panel, its hooks, the key
 	// proxy and the egress proxy all live there. docs/fleet.md says what
 	// this costs (a service bound to 127.0.0.1 is reachable from every
-	// instance) and why it is the line drawn.
+	// instance) and why it is the line drawn. The panels themselves are the
+	// exception, refused above.
 	b.WriteString("\t\toifname \"lo\" accept\n")
 	for _, l := range filter {
 		b.WriteString(l + "\n")
@@ -156,7 +210,13 @@ func UnitTemplate(bin, instancesRoot, etc string) string {
 [Unit]
 Description=vibepanel instance %%i
 Documentation=https://github.com/jiangmuran/vibepanel/blob/main/docs/fleet.md
-After=network-online.target vibepanel-host.service
+# The firewall is what makes an instance's egress, its panel port and the
+# cloud metadata closed. Requires=, not After= alone: with only an ordering, a
+# "host firewall" that failed (a ruleset nft refuses) left every instance
+# starting with no rules at all. A firewall unit that is not active is an
+# instance that does not start.
+Requires=vibepanel-firewall.service
+After=network-online.target vibepanel-firewall.service vibepanel-host.service
 Wants=network-online.target
 
 [Service]
@@ -197,25 +257,21 @@ WantedBy=multi-user.target
 
 // HostUnit is vibepanel-host.service: the key proxy and the egress proxy.
 //
-// It runs as its own user, not root. The two things it needs root for --
-// loading the firewall and the routing rules -- are the ExecStartPre and
-// ExecReload lines marked "+", which run `host firewall` and exit; the
-// long-running process that parses requests from every instance holds no
-// privilege beyond reading the key files.
+// It runs as its own user, not root, and holds no privilege beyond reading
+// the key files. Loading the firewall is FirewallUnit's, which this requires.
 func HostUnit(bin, stateDir string) string {
 	return fmt.Sprintf(`# Written by `+"`vibepanel host init`"+`.
 [Unit]
 Description=vibepanel host: the AI key proxy and the egress proxy for instances
 Documentation=https://github.com/jiangmuran/vibepanel/blob/main/docs/fleet.md
-After=network-online.target
+Requires=vibepanel-firewall.service
+After=network-online.target vibepanel-firewall.service
 Wants=network-online.target
 
 [Service]
 Type=exec
 User=vibepanel-host
-ExecStartPre=+%[1]s host firewall
 ExecStart=%[1]s host serve
-ExecReload=+%[1]s host firewall
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=2
@@ -228,4 +284,40 @@ ReadWritePaths=%[2]s/usage
 [Install]
 WantedBy=multi-user.target
 `, bin, stateDir)
+}
+
+// FirewallUnit is vibepanel-firewall.service: the applied ruleset and the
+// exits' routing rules, loaded as root, before any instance starts.
+//
+// A unit of its own because three things have to hold and none of them did
+// while it was an ExecStartPre of the host daemon:
+//
+//   - An instance does not start without it (vibepanel@.service Requires=
+//     it). The ExecStartPre failing failed the daemon, and instances were
+//     ordered after the daemon but did not need it, so they started open.
+//   - `systemctl restart nftables` (or reload) runs a configuration that
+//     begins with "flush ruleset" on most distributions, which takes this
+//     table with it. PartOf= and ReloadPropagatedFrom= load it again after
+//     either; without them the instances ran with no rules until the next
+//     apply.
+//   - Restarting the proxies, which apply and upgrade do, is not a reason to
+//     reload the firewall, nor the firewall a reason to restart the proxies.
+func FirewallUnit(bin string) string {
+	return fmt.Sprintf(`# Written by `+"`vibepanel host init`"+`.
+[Unit]
+Description=vibepanel host: the instances' firewall table and exit routes
+Documentation=https://github.com/jiangmuran/vibepanel/blob/main/docs/fleet.md
+After=nftables.service network-pre.target
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=%[1]s host firewall
+ExecReload=%[1]s host firewall
+
+[Install]
+WantedBy=multi-user.target
+`, bin)
 }

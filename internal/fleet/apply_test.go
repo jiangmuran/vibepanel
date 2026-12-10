@@ -30,7 +30,13 @@ type fakeSys struct {
 	acls        map[string]map[int]Mode
 	ran         []string
 	failRestart bool
-	nextUID     int
+	// untrusted are paths whose directories above are not root's alone:
+	// Trusted refuses any path under one.
+	untrusted map[string]bool
+	// unreadable are key files the host daemon's user cannot open, until a
+	// setfacl gives its group traverse on a directory above them.
+	unreadable map[string]bool
+	nextUID    int
 	// real is a directory read from disk, not memory: the host's shared
 	// files, which seeding tars straight off the disk.
 	real string
@@ -46,7 +52,36 @@ type fakeFile struct {
 func newFake() *fakeSys {
 	return &fakeSys{users: map[string][3]int{}, homes: map[string]string{}, files: map[string]fakeFile{},
 		links: map[string]string{}, units: map[string]string{}, enabled: map[string]bool{},
-		acls: map[string]map[int]Mode{}, nextUID: 900}
+		acls: map[string]map[int]Mode{}, nextUID: 900, untrusted: map[string]bool{}, unreadable: map[string]bool{}}
+}
+
+func (f *fakeSys) Trusted(p string, also int) error {
+	for u := range f.untrusted {
+		if strings.HasPrefix(p, u+"/") {
+			return errors.New(u + " can be written by users other than root")
+		}
+	}
+	return nil
+}
+
+func (f *fakeSys) CloseOthers(p string) error {
+	f.ran = append(f.ran, "closeOthers "+p)
+	if ff, ok := f.files[p]; ok {
+		ff.mode &^= 0o007
+		f.files[p] = ff
+	}
+	return nil
+}
+
+func (f *fakeSys) PrepareKey(p string, gid int) error {
+	f.ran = append(f.ran, "prepareKey "+p)
+	ff, ok := f.files[p]
+	if !ok {
+		return fs.ErrNotExist
+	}
+	ff.mode, ff.uid, ff.gid = 0o640, 0, gid
+	f.files[p] = ff
+	return nil
 }
 
 func (f *fakeSys) LookupUser(name string) (int, int, string, bool, error) {
@@ -77,6 +112,15 @@ func (f *fakeSys) Run(ctx context.Context, stdin []byte, argv ...string) (string
 		}
 	case "userdel":
 		delete(f.users, argv[len(argv)-1])
+	case "setfacl":
+		dir := argv[len(argv)-1]
+		if strings.HasPrefix(argv[2], "g:"+HostUser+":") {
+			for k := range f.unreadable {
+				if strings.HasPrefix(k, dir+"/") {
+					delete(f.unreadable, k)
+				}
+			}
+		}
 	case "systemctl":
 		unit := argv[len(argv)-1]
 		switch argv[1] {
@@ -112,6 +156,12 @@ func (f *fakeSys) Run(ctx context.Context, stdin []byte, argv ...string) (string
 
 func (f *fakeSys) RunAs(ctx context.Context, user, home string, stdin []byte, argv ...string) (string, error) {
 	f.ran = append(f.ran, user+": "+strings.Join(argv, " "))
+	if argv[0] == "test" {
+		if f.unreadable[argv[len(argv)-1]] {
+			return "", errors.New("exit status 1")
+		}
+		return "", nil
+	}
 	if len(argv) < 3 || argv[1] != "host" {
 		return "", nil
 	}
@@ -174,7 +224,7 @@ func (f *fakeSys) Remove(p string) error {
 }
 
 func (f *fakeSys) Lstat(p string) (os.FileInfo, error) {
-	if f.isReal(p) {
+	if _, ok := f.files[p]; !ok && f.isReal(p) {
 		return os.Lstat(p)
 	}
 	if _, ok := f.links[p]; ok {
@@ -545,6 +595,12 @@ func TestRemovingConvergesAndDeclaringAgainGetsAFreshToken(t *testing.T) {
 	if fo.sys.acls["/srv/mono"][fo.sys.users["vp-alice"][0]] != "" {
 		t.Error("rm left the volume shared")
 	}
+	// Kept for a re-declaration, the user is still a user: it reaches
+	// nothing rather than whatever this machine reaches.
+	rs, _ := fo.sys.ReadFile(fo.p.RulesetFile())
+	if !strings.Contains(string(rs), "skuid "+strconv.Itoa(fo.sys.users["vp-alice"][0])+" counter reject") {
+		t.Errorf("a removed instance's kept user has its egress open:\n%s", rs)
+	}
 	fo.writeProfile("alice", "preset = \"team\"\n")
 	fo.mustApply()
 	if tok := fo.pl.State.Instances["alice"].Token; tok == "" || tok == old {
@@ -563,10 +619,140 @@ func TestAnInstanceWhoseProfileVanishedIsShutOut(t *testing.T) {
 	fo.pl.Warnings = nil
 	fo.mustApply()
 	rs, _ := fo.sys.ReadFile(fo.p.RulesetFile())
-	if !strings.Contains(string(rs), "skuid "+strconv.Itoa(bob)+" ct direction original") {
+	if !strings.Contains(string(rs), "skuid "+strconv.Itoa(bob)+" counter reject") {
 		t.Errorf("an instance with no profile is not shut out:\n%s", rs)
 	}
 	if len(fo.pl.Warnings) == 0 {
 		t.Error("nothing tells the operator about the instance with no profile")
 	}
+}
+
+// A panel starts after the firewall that holds it is loaded, on the first
+// apply as on every other: started first, an instance whose egress is none
+// was on the internet for as long as the rest of apply took.
+func TestTheFirewallIsLoadedBeforeAnyPanelStarts(t *testing.T) {
+	fo := newFleetOnDisk(t, applyHost, map[string]string{"alice": "preset = \"team\"\n[network]\negress = \"none\"\n"})
+	fo.mustApply()
+	load, start := -1, -1
+	for i, r := range fo.sys.ran {
+		if r == "systemctl reload-or-restart "+FirewallUnitName && load < 0 {
+			load = i
+		}
+		if r == "systemctl enable --now vibepanel@alice" && start < 0 {
+			start = i
+		}
+	}
+	if load < 0 || start < 0 || load > start {
+		t.Errorf("the firewall is loaded at %d and the panel started at %d:\n%s", load, start, strings.Join(fo.sys.ran, "\n"))
+	}
+	fo.mustConverge()
+}
+
+// A key the daemon's own user cannot open is not a key it has: the step that
+// prepares it checks as that user, gives its group traverse on the way, and
+// says so when that is not enough.
+func TestTheKeyProxyCanOpenTheKeyItIsGiven(t *testing.T) {
+	host := applyHost + "\n[accounts.team]\nkind = \"anthropic\"\nkey_file = \"/etc/vp/secrets/team.key\"\n"
+	fo := newFleetOnDisk(t, host, map[string]string{"alice": "preset = \"team\"\n"})
+	key := "/etc/vp/secrets/team.key"
+	fo.sys.files["/etc/vp/secrets"] = fakeFile{mode: 0o700, dir: true}
+	fo.sys.files[key] = fakeFile{data: []byte("sk\n"), mode: 0o600}
+	fo.sys.unreadable[key] = true
+	fo.mustApply()
+	if fo.sys.unreadable[key] {
+		t.Errorf("the daemon still cannot open the key:\n%s", strings.Join(fo.sys.ran, "\n"))
+	}
+	fo.mustConverge()
+	// A second apply, where the file is right and the daemon still cannot
+	// open it, is a plan with the step in it rather than "nothing to do".
+	fo.sys.unreadable[key] = true
+	pl := fo.plan()
+	if !planHas(pl, "let the key proxy read") {
+		t.Error("plan says nothing to change while the daemon cannot open the key")
+	}
+	// The daemon loaded while it could not read the key; it is told to
+	// load again rather than waiting for a request to find out.
+	if !planHas(pl, "reload the host daemon") {
+		t.Error("fixing the key does not reload the host daemon")
+	}
+	// And when traverse does not fix it, apply fails, saying who cannot.
+	fo.sys.files["/etc/vp/secrets"] = fakeFile{mode: 0o701, dir: true} // already passable: no setfacl to run
+	res, err := fo.apply()
+	if err == nil {
+		t.Fatal("apply succeeded while the daemon cannot open the key")
+	}
+	said := false
+	for _, r := range res {
+		said = said || strings.Contains(r.Err, "cannot open "+key)
+	}
+	if !said {
+		t.Errorf("the failure does not say the daemon cannot open the key: %+v", res)
+	}
+}
+
+// Root does nothing by path below a directory somebody else can write.
+func TestRootActsByPathOnlyBelowItsOwnDirectories(t *testing.T) {
+	fo := newFleetOnDisk(t, applyHost, map[string]string{"alice": "preset = \"team\"\n"})
+	fo.sys.untrusted["/srv"] = true
+	// Said in the plan as something that cannot be done, not as a change.
+	for _, st := range fo.plan() {
+		if strings.Contains(st.EN, "/srv/mono") && !strings.HasPrefix(st.EN, "link ") && st.Err == "" {
+			t.Errorf("the plan offers to do it: %s", st.EN)
+		}
+	}
+	res, err := fo.apply()
+	if err == nil {
+		t.Fatal("apply made a volume under a directory others can write")
+	}
+	for _, r := range res {
+		// The link is made as the instance, never as root.
+		if strings.Contains(r.EN, "/srv/mono") && r.Done && !strings.HasPrefix(r.EN, "link ") {
+			t.Errorf("done anyway: %s", r.EN)
+		}
+	}
+	if _, ok := fo.sys.files["/srv/mono"]; ok {
+		t.Error("the volume was made")
+	}
+	if len(fo.sys.acls["/srv/mono"]) > 0 {
+		t.Error("an ACL was set")
+	}
+}
+
+// Egress none and allow-list take the machine's resolver away from the
+// panel's namespace (a drop-in) and from the sessions' (the environment
+// prepare reads); egress all keeps it.
+func TestARestrictedInstanceHasNoResolver(t *testing.T) {
+	fo := newFleetOnDisk(t, applyHost, map[string]string{
+		"alice": "preset = \"team\"\n[network]\negress = \"none\"\n",
+		"bob":   "preset = \"team\"\n",
+	})
+	fo.mustApply()
+	dropin := func(n string) string {
+		raw, _ := fo.sys.ReadFile(filepath.Join(fo.p.Units, "vibepanel@"+n+".service.d", "50-fleet.conf"))
+		return string(raw)
+	}
+	env := func(n string) string { raw, _ := fo.sys.ReadFile(fo.p.EnvFile(n)); return string(raw) }
+	for _, p := range ResolverPaths {
+		if !strings.Contains(dropin("alice"), "-"+p) {
+			t.Errorf("alice's panel can reach %s", p)
+		}
+	}
+	if !strings.Contains(env("alice"), "VIBEPANEL_FLEET_NO_RESOLVER=1\n") {
+		t.Error("alice's sessions are not told to mask the resolver")
+	}
+	if dropin("bob") != "" || strings.Contains(env("bob"), "NO_RESOLVER") {
+		t.Error("bob, with egress all, lost the resolver")
+	}
+	fo.mustConverge()
+	// Opened up again: the drop-in goes and the panel restarts to lose it.
+	fo.writeProfile("alice", "preset = \"team\"\n")
+	fo.sys.ran = nil
+	fo.mustApply()
+	if dropin("alice") != "" {
+		t.Error("the drop-in stayed after egress went back to all")
+	}
+	if !strings.Contains(strings.Join(fo.sys.ran, "\n"), "systemctl restart vibepanel@alice") {
+		t.Error("alice's panel was not restarted to lose its mask")
+	}
+	fo.mustConverge()
 }

@@ -20,7 +20,16 @@
 #              git works in a repository another instance owns; a read home file
 #              follows the host, a seeded one does not, a private one is not
 #              readable at all.
-#   isolation  one instance cannot read another's home, grants file or token.
+#   isolation  one instance cannot read another's home, grants file or token,
+#              nor connect to another's panel; no instance reaches the cloud
+#              metadata address; a restricted instance's sessions and panel
+#              cannot reach the machine's resolver by a socket.
+#   root       a key in a 0700 directory is made readable to the key proxy and
+#              doctor asks as the proxy's user; a key that is a link, and a
+#              volume under a directory anyone can write, are refused and not
+#              touched; a binary others can change is not put in a unit.
+#   firewall   instances do not start without it; restarting nftables, which
+#              flushes it, loads it again.
 #   limits     the sessions' scope carries the memory and CPU caps; the panel's
 #              unit does not (red line 9).
 #   lifecycle  a restart keeps the sessions; taking a share away is marked as
@@ -75,7 +84,7 @@ docker network create --subnet 172.29.0.0/24 "$NET" >/dev/null
 docker run -d --name "$OUTC" --network "$NET" --ip 172.29.0.50 \
   --network-alias ok.test --network-alias no.test --network-alias rebind.test \
   -v "$WORK:/w:ro" "$TAG" /w/fake -addr 0.0.0.0:80,0.0.0.0:443 >/dev/null
-docker run -d --name "$HOSTC" --hostname fleethost --network "$NET" --privileged --cgroupns=private \
+docker run -d --name "$HOSTC" --hostname fleethost --network "$NET" --ip 172.29.0.10 --privileged --cgroupns=private \
   --tmpfs /run --tmpfs /run/lock -v "$WORK:/w:ro" "$TAG" >/dev/null
 for _ in $(seq 1 60); do
   docker exec "$HOSTC" systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && break
@@ -108,8 +117,12 @@ ExecStart=/usr/local/bin/vibepanel-fake -addr 127.0.0.1:9999
 U
 systemctl start fake-provider
 
-mkdir -p /etc/vibepanel/instances /etc/vibepanel/secrets /etc/vibepanel/home/.ssh /etc/vibepanel/home/.claude/skills/review
-echo "sk-team-real" > /etc/vibepanel/secrets/team.key
+mkdir -p /etc/vibepanel/instances /etc/vibepanel/home/.ssh /etc/vibepanel/home/.claude/skills/review
+# 0700, as setup makes it and as `install -d -m 0700` would: the key proxy's
+# user cannot pass it until apply gives its group traverse, and every session
+# got 503 while doctor and plan said all was well.
+install -d -m 0700 /etc/vibepanel/secrets
+( umask 077; echo "sk-team-real" > /etc/vibepanel/secrets/team.key )
 printf '[user]\n\tname = Shared\n' > /etc/vibepanel/home/.gitconfig
 printf 'Host *\n  ServerAliveInterval 30\n' > /etc/vibepanel/home/.ssh/config
 echo "review skill" > /etc/vibepanel/home/.claude/skills/review/SKILL.md
@@ -191,10 +204,24 @@ asenv() { local n=$1; shift
   runuser -u "vp-$n" -- env -i HOME="$(H $n)" PATH=/usr/local/bin:/usr/bin:/bin "${envs[@]}" "$@"; }
 
 echo "-- isolation"
+# Every instance's sessions connect from 127.0.0.1, which a published panel
+# trusts for X-Forwarded-For: from another instance's port they could be
+# anybody to that panel's login throttle and audit log.
+refuse "bob cannot connect to alice's panel" as bob curl -s --max-time 5 "http://127.0.0.1:$(port alice)/api/health"
+expect "bob reaches his own panel" as bob curl -sf --max-time 5 "http://127.0.0.1:$(port bob)/api/health"
+expect "root (the reverse proxy's side) reaches alice's panel" curl -sf --max-time 5 "http://127.0.0.1:$(port alice)/api/health"
+# The cloud's metadata service answers anything on the machine; "all" is the
+# internet, not the host's cloud account. Asked of the rule's counter, since
+# this container has no metadata service to fail to reach.
+as carol curl -s --max-time 3 http://169.254.169.254/ >/dev/null 2>&1
+nft list table inet vibepanel_fleet | grep 'carol: cloud metadata' | grep -q 'ip daddr.*packets [1-9]' \
+  && ok "carol (egress all) is refused the cloud metadata address" || fail "carol's metadata request was not refused by the fleet table"
 refuse "bob cannot list alice's home" as bob ls "$(H alice)"
 refuse "bob cannot read alice's grants file (her token)" as bob cat /etc/vibepanel/instances/alice.grants.json
 expect "alice can read her own grants file" as alice cat /etc/vibepanel/instances/alice.grants.json
 refuse "alice cannot read the key" as alice cat /etc/vibepanel/secrets/team.key
+refuse "alice cannot list the secrets directory" as alice ls /etc/vibepanel/secrets
+expect "the key proxy's user can open the key" runuser -u vibepanel-host -- test -r /etc/vibepanel/secrets/team.key
 refuse "alice cannot read the host's state (every token)" as alice cat /var/lib/vibepanel-host/state.json
 [ "$(stat -c %a "$(H alice)")" = 700 ] && ok "alice's home is 0700" || fail "alice's home is $(stat -c %a "$(H alice)")"
 
@@ -238,6 +265,10 @@ expect "erin still reaches the internet through the exit" as erin curl -sf --max
 # loopback is accepted.
 expect "carol (all) resolves names" as carol getent hosts ok.test
 refuse "bob (none) cannot ask the loopback resolver" as bob getent hosts ok.test
+# A listener the instance opens answers whoever connects, and an answer
+# carries data out as well as a request does: the outside tries both below.
+runuser -u vp-bob -- setsid /usr/local/bin/vibepanel-fake -addr 0.0.0.0:7777 >/dev/null 2>&1 < /dev/null &
+runuser -u vp-carol -- setsid /usr/local/bin/vibepanel-fake -addr 0.0.0.0:7778 >/dev/null 2>&1 < /dev/null &
 
 echo "-- files"
 # umask 077, as ssh, editors' swap files and many tools create things: without
@@ -314,6 +345,18 @@ done
 # And the host's own /proc is untouched: the namespace prepare mounts in must
 # not have been the machine's.
 grep -q 'hidepid' /proc/self/mountinfo && fail "the host's /proc has hidepid on it" || ok "the host's /proc is as it was"
+# The machine's resolver by a socket: systemd-resolved's varlink and D-Bus,
+# nscd. bob's egress is none; his sessions and his panel must not have them,
+# and neither by /proc/<his panel>/root from a session. carol's is all.
+if [ -S /run/dbus/system_bus_socket ]; then
+  CT=$(as carol tmux -L vibepanel display-message -p '#{pid}' 2>/dev/null)
+  nsenter -t "$BT" -m test -e /run/dbus/system_bus_socket && fail "bob's sessions can reach the system bus" || ok "bob's sessions cannot reach the system bus (resolved's other door)"
+  nsenter -t "$BP" -m test -e /run/dbus/system_bus_socket && fail "bob's panel can reach the system bus" || ok "bob's panel cannot reach the system bus"
+  nsenter -t "$BT" -m runuser -u vp-bob -- test -e "/proc/$BP/root/run/dbus/system_bus_socket" && fail "a session of bob's reaches the bus through his panel's /proc root" || ok "nor through his panel's /proc root"
+  [ -n "$CT" ] && nsenter -t "$CT" -m test -e /run/dbus/system_bus_socket && ok "carol (egress all) keeps the system bus" || fail "carol's sessions lost the system bus"
+else
+  fail "no system bus in the container to mask; the resolver checks did not run"
+fi
 
 echo "-- limits"
 AU=$(id -u vp-alice)
@@ -336,12 +379,60 @@ refuse "bob has lost monorepo" as bob ls /srv/vibepanel/volumes/monorepo
 [ ! -e "$(H bob)/volumes/monorepo" ] && ok "and its link" || fail "bob's link remains"
 DU=$(id -u vp-dave)
 refuse "rm without --yes does nothing" vibepanel host rm dave
+vibepanel host rm dave | grep -q 'with no network' && ok "rm's plan says the kept user has no network" || fail "rm's plan does not say what the kept user keeps"
 expect "rm --yes" vibepanel host rm dave --yes
 refuse "dave's panel is stopped" systemctl is-active vibepanel@dave
-nft list table inet vibepanel_fleet | grep -q "skuid $DU" && fail "dave's firewall rule remains" || ok "dave's firewall rule is gone"
-nft delete table inet vibepanel_fleet
-systemctl restart vibepanel-host
-nft list table inet vibepanel_fleet | grep -q "skuid $(id -u vp-bob)" && ok "the host daemon restores the firewall at start (a reboot)" || fail "the firewall is not restored"
+nft list table inet vibepanel_fleet | grep "skuid $DU " | grep -q '"dave: egress none"' && ok "dave's kept user reaches nothing" || fail "dave's kept user has the machine's egress"
+out=$(vibepanel host restart nosuch 2>&1)
+echo "$out" | grep -q 'no instance named "nosuch"' && ok "restart of an instance nobody declared says so" || fail "restart nosuch: $out"
+# nftables' own unit begins with "flush ruleset" on Debian and most others.
+systemctl restart nftables
+waitfor 10 sh -c "nft list table inet vibepanel_fleet | grep -q 'skuid $(id -u vp-bob)'" && ok "restarting nftables loads the fleet's table again" || fail "the fleet's table is gone after nftables restarted"
+for n in alice bob carol erin; do waitfor 30 systemctl is-active "vibepanel@$n" || fail "vibepanel@$n did not come back after nftables restarted"; done
+# Fails closed: a firewall that will not load is instances that do not start.
+cp /var/lib/vibepanel-host/fleet.nft /tmp/fleet.nft.good
+echo "this is not nft" >> /var/lib/vibepanel-host/fleet.nft
+systemctl restart vibepanel-firewall >/dev/null 2>&1
+systemctl restart vibepanel@carol >/dev/null 2>&1
+refuse "carol does not start while the firewall cannot load" systemctl is-active vibepanel@carol
+cp /tmp/fleet.nft.good /var/lib/vibepanel-host/fleet.nft
+vibepanel host apply >/dev/null 2>&1
+for n in alice bob carol erin; do waitfor 30 systemctl is-active "vibepanel@$n" || fail "vibepanel@$n did not come back with the firewall"; done
+expect "and they all start again with it" systemctl is-active vibepanel@carol
+
+echo "-- root and paths"
+# A key that is a link: root would chown what it names and the daemon would
+# send it upstream as the key.
+mv /etc/vibepanel/secrets/team.key /etc/vibepanel/secrets/team.key.real
+ln -s /etc/shadow /etc/vibepanel/secrets/team.key
+shadow=$(stat -c '%a %U:%G' /etc/shadow)
+vibepanel host plan | grep -q '^x.*team.key' && ok "a key that is a link is refused in the plan" || fail "the plan accepts a key that is a link"
+vibepanel host apply >/dev/null 2>&1
+[ "$(stat -c '%a %U:%G' /etc/shadow)" = "$shadow" ] && ok "and apply did not touch what it names" || fail "/etc/shadow is now $(stat -c '%a %U:%G' /etc/shadow)"
+rm /etc/vibepanel/secrets/team.key
+mv /etc/vibepanel/secrets/team.key.real /etc/vibepanel/secrets/team.key
+# A volume under a directory any user can write: anybody can put a link
+# there first.
+mkdir -p /srv/open && chmod 1777 /srv/open
+cp /etc/vibepanel/host.toml /tmp/host.toml.good
+printf '\n[volumes.open]\npath = "/srv/open/vol"\n' >> /etc/vibepanel/host.toml
+vibepanel host plan | grep -q '^x.*/srv/open/vol' && ok "a volume under a world-writable directory is refused in the plan" || { fail "the plan accepts a volume under /srv/open"; vibepanel host plan | sed 's/^/        /'; }
+vibepanel host apply >/dev/null 2>&1
+[ ! -e /srv/open/vol ] && ok "and apply did not make it" || fail "apply made /srv/open/vol"
+cp /tmp/host.toml.good /etc/vibepanel/host.toml
+vibepanel host apply >/dev/null 2>&1
+# The units run the binary as root: one others can change is refused.
+chmod 775 /usr/local/bin/vibepanel
+refuse "a binary its group can write is refused" vibepanel host plan
+chmod 755 /usr/local/bin/vibepanel && chmod 777 /usr/local/bin
+refuse "a binary in a directory others can write is refused" vibepanel host plan
+chmod 755 /usr/local/bin
+expect "host doctor passes with everything running" vibepanel host doctor
+# Doctor asks as the key proxy's user: the traverse taken away, it says so.
+setfacl -x g:vibepanel-host /etc/vibepanel/secrets
+refuse "host doctor fails when the key proxy cannot pass the secrets directory" vibepanel host doctor
+vibepanel host apply >/dev/null 2>&1
+expect "and apply gives it back" runuser -u vibepanel-host -- test -r /etc/vibepanel/secrets/team.key
 mkdir -p /tmp/r/instances && printf '[volumes]\nscratch = "read"\n' > /tmp/r/instances/zed.toml
 refuse "receive refuses a profile that does not resolve" sh -c 'tar -C /tmp/r -cf - instances | vibepanel host receive'
 [ ! -e /etc/vibepanel/instances/zed.toml ] && ok "and writes nothing" || fail "a refused profile was written"
@@ -350,6 +441,8 @@ vibepanel host ingress --format nginx | grep -q "proxy_pass http://127.0.0.1:$AP
 out=$(vibepanel host plan)
 [ "$out" = "Nothing to change." ] && ok "still nothing to change after all of that" || { fail "apply is not idempotent:"; echo "$out" | sed 's/^/        /'; }
 
+vibepanel host list
+echo
 echo "INSIDE_FAILS=$FAILS"
 INSIDE
 
@@ -360,6 +453,12 @@ FAILS=${FAILS:-1}
 echo "-- fleet, from outside the machine"
 fok()   { echo "  ok   $*"; }
 ffail() { echo "  FAIL $*"; FAILS=$((FAILS + 1)); }
+# The listeners bob (none) and carol (all) opened on 0.0.0.0, asked from the
+# internet's side: bob's answer must not leave the machine.
+docker exec "$OUTC" curl -s --max-time 5 -o /dev/null http://172.29.0.10:7777/ \
+  && ffail "bob (none) answered a connection from outside" || fok "bob (none) cannot answer a connection from outside"
+docker exec "$OUTC" curl -sf --max-time 5 -o /dev/null http://172.29.0.10:7778/ \
+  && fok "carol (all) can, as she may" || ffail "carol's listener did not answer: the check above proves nothing"
 mkdir -p "$WORK/inv/hosts/one/instances"
 cat > "$WORK/inv/fleet.toml" <<EOF
 [[host]]

@@ -254,38 +254,25 @@ func (pl *Planner) HostSteps() []Step {
 		path := pl.H.Volumes[v].Path
 		steps = append(steps, Step{EN: "make the volume " + v + " at " + path, ZH: "建共享目录 " + v + "（" + path + "）",
 			check: func(ctx context.Context) (bool, error) {
+				// In the plan too: an "x" there, rather than a "+" that
+				// apply then refuses.
+				if err := pl.trust(path); err != nil {
+					return false, err
+				}
 				_, err := pl.Sys.Stat(path)
 				return errors.Is(err, fs.ErrNotExist), nil
 			},
 			// 0770 root:root: nobody but root by mode. Every instance that may
 			// see it is a named ACL entry, so "private" needs no rule at all.
-			do: func(ctx context.Context) error { return pl.Sys.MkdirAll(path, 0o770, 0, 0) }})
+			do: func(ctx context.Context) error {
+				if err := pl.trust(path); err != nil {
+					return err
+				}
+				return pl.Sys.MkdirAll(path, 0o770, 0, 0)
+			}})
 	}
 	for _, a := range sortedKeys(pl.H.Accounts) {
-		key := pl.H.Accounts[a].KeyFile
-		steps = append(steps, Step{EN: "let the key proxy read " + key, ZH: "让密钥代理能读 " + key,
-			check: func(ctx context.Context) (bool, error) {
-				fi, err := pl.Sys.Stat(key)
-				if err != nil {
-					return false, fmt.Errorf("account %s: key file %s: %w", a, key, err)
-				}
-				_, hg, err := pl.hostGroup()
-				if err != nil {
-					return true, nil
-				}
-				u, g := owner(fi)
-				return fi.Mode().Perm() != 0o640 || u != 0 || g != hg, nil
-			},
-			do: func(ctx context.Context) error {
-				_, hg, err := pl.hostGroup()
-				if err != nil {
-					return err
-				}
-				if err := os.Chown(key, 0, hg); err != nil {
-					return err
-				}
-				return os.Chmod(key, 0o640)
-			}})
+		steps = append(steps, pl.keyStep(a, pl.H.Accounts[a].KeyFile))
 	}
 	// Closed to everybody the ACLs do not name. A volume or a shared file
 	// the operator made with an ordinary 0755/0644 is readable by every
@@ -303,15 +290,26 @@ func (pl *Planner) HostSteps() []Step {
 		steps = append(steps, Step{EN: "close " + path + " to everybody it is not shared with",
 			ZH: "让没被共享的实例碰不到 " + path,
 			check: func(ctx context.Context) (bool, error) {
-				fi, err := pl.Sys.Stat(path)
+				fi, err := pl.Sys.Lstat(path)
 				if err != nil {
 					return false, nil // the steps that need it say it is missing
 				}
+				if err := pl.trust(path); err != nil {
+					return false, err
+				}
+				if fi.Mode()&os.ModeSymlink != 0 {
+					return false, fmt.Errorf("%s is a symlink; a shared path must be the thing itself", path)
+				}
 				return fi.Mode().Perm()&0o007 != 0, nil
 			},
+			// Through a descriptor, after the directories above it are
+			// checked: chmod by path follows a link, and a link put where a
+			// volume was is a chmod of whatever it names.
 			do: func(ctx context.Context) error {
-				_, err := pl.Sys.Run(ctx, nil, "chmod", "o-rwx", "--", path)
-				return err
+				if err := pl.trust(path); err != nil {
+					return err
+				}
+				return pl.Sys.CloseOthers(path)
 			}})
 	}
 	// A volume somebody owns -- a checkout in their home, shared with the
@@ -351,14 +349,14 @@ func (pl *Planner) HostSteps() []Step {
 				if uid < 0 {
 					return false, nil
 				}
-				return pl.Sys.TreeACL(path, uid, Write, false)
+				return pl.treeACL(path, uid, Write, false)
 			},
 			do: func(ctx context.Context) error {
 				uid := owner()
 				if uid < 0 {
 					return nil
 				}
-				_, err := pl.Sys.TreeACL(path, uid, Write, true)
+				_, err := pl.treeACL(path, uid, Write, true)
 				return err
 			}})
 	}
@@ -371,6 +369,10 @@ func (pl *Planner) HostSteps() []Step {
 		pl.fileStep("", filepath.Join(pl.P.Units, "vibepanel-host.service"),
 			func() ([]byte, error) { return []byte(HostUnit(pl.Bin, pl.P.State)), nil },
 			0o644, rootOwner, "write the host unit vibepanel-host.service", "写主机单元 vibepanel-host.service",
+			func() { reload = true }),
+		pl.fileStep("", filepath.Join(pl.P.Units, FirewallUnitName),
+			func() ([]byte, error) { return []byte(FirewallUnit(pl.Bin)), nil },
+			0o644, rootOwner, "write the firewall unit "+FirewallUnitName, "写防火墙单元 "+FirewallUnitName,
 			func() { reload = true }),
 		Step{EN: "reload systemd", ZH: "让 systemd 重新读取单元",
 			check: func(context.Context) (bool, error) { return reload, nil },
@@ -398,7 +400,13 @@ func (pl *Planner) hostGroup() (int, int, error) {
 func (pl *Planner) dirStep(inst, path string, mode os.FileMode, who func() (int, int, error), en, zh string) Step {
 	return Step{Instance: inst, EN: en, ZH: zh,
 		check: func(ctx context.Context) (bool, error) {
-			fi, err := pl.Sys.Stat(path)
+			if err := pl.Sys.Trusted(path, -1); err != nil {
+				return false, err
+			}
+			fi, err := pl.Sys.Lstat(path)
+			if err == nil && fi.Mode()&os.ModeSymlink != 0 {
+				return false, fmt.Errorf("%s is a symlink; make it a directory", path)
+			}
 			if err != nil || !fi.IsDir() || fi.Mode().Perm() != mode {
 				return true, nil
 			}
@@ -410,11 +418,138 @@ func (pl *Planner) dirStep(inst, path string, mode os.FileMode, who func() (int,
 			return hu != u || hg != g, nil
 		},
 		do: func(ctx context.Context) error {
+			if err := pl.Sys.Trusted(path, -1); err != nil {
+				return err
+			}
 			u, g, err := who()
 			if err != nil {
 				return err
 			}
 			return pl.Sys.MkdirAll(path, mode, u, g)
+		}}
+}
+
+// trust checks the directories above a path root is about to change by path
+// (trust.go). A volume may sit in a person's directory -- a checkout in the
+// home of whoever ran setup -- so for a volume the one person who owns the
+// nearest directory that exists may own its ancestors too; never an
+// instance, the daemon or nobody.
+func (pl *Planner) trust(path string) error {
+	also := -1
+	for _, v := range pl.H.Volumes {
+		if v.Path == path {
+			also = pl.personNear(path)
+		}
+	}
+	return pl.Sys.Trusted(path, also)
+}
+
+// personNear is the owner of path, or of the nearest directory above it that
+// exists, when that owner is a person: a user with a name that is not root,
+// not the host daemon, not nobody and not an instance's.
+func (pl *Planner) personNear(path string) int {
+	for p := path; p != "/" && p != "."; p = filepath.Dir(p) {
+		fi, err := pl.Sys.Lstat(p)
+		if err != nil {
+			continue
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok || st.Uid == 0 {
+			return -1
+		}
+		name, ok := pl.Sys.UserName(int(st.Uid))
+		if !ok || name == HostUser || name == "nobody" || strings.HasPrefix(name, UserFor("")) {
+			return -1
+		}
+		return int(st.Uid)
+	}
+	return -1
+}
+
+// treeACL is TreeACL after trust: TreeACL opens the top of the tree by path,
+// following links above it, and walks by descriptor from there.
+func (pl *Planner) treeACL(path string, uid int, m Mode, apply bool) (bool, error) {
+	if err := pl.trust(path); err != nil {
+		return false, err
+	}
+	return pl.Sys.TreeACL(path, uid, m, apply)
+}
+
+// keyStep lets the key proxy read an account's key, and proves it can.
+//
+// The file is not enough: setup made /etc/vibepanel/secrets 0700 root:root,
+// the key in it 0640 root:vibepanel-host, and the daemon could not get past
+// the directory. Every session got 503, and doctor, plan and usage all said
+// nothing was wrong, because each looked at the file as root. So the check is
+// the daemon's own user opening it, and what is done for it is the group's
+// traverse (an ACL entry, --x, nothing listable) on every directory above
+// the key that others cannot already pass. An instance is in neither.
+func (pl *Planner) keyStep(acct, key string) Step {
+	canRead := func(ctx context.Context) error {
+		if _, _, err := pl.hostOwner(); err != nil {
+			return err
+		}
+		if _, err := pl.Sys.RunAs(ctx, HostUser, "/", nil, "test", "-r", key); err != nil {
+			return fmt.Errorf("the key proxy (user %s) cannot open %s", HostUser, key)
+		}
+		return nil
+	}
+	return Step{EN: "let the key proxy read " + key, ZH: "让密钥代理能读 " + key,
+		check: func(ctx context.Context) (bool, error) {
+			if err := pl.Sys.Trusted(key, -1); err != nil {
+				return false, fmt.Errorf("account %s: key file: %w", acct, err)
+			}
+			fi, err := pl.Sys.Lstat(key)
+			if err != nil {
+				return false, fmt.Errorf("account %s: key file %s: %w", acct, key, err)
+			}
+			if !fi.Mode().IsRegular() {
+				return false, fmt.Errorf("account %s: key file %s is not a regular file (a link is refused: root would chown what it names)", acct, key)
+			}
+			_, hg, err := pl.hostGroup()
+			if err != nil {
+				return true, nil
+			}
+			u, g := owner(fi)
+			need := fi.Mode().Perm() != 0o640 || u != 0 || g != hg || canRead(ctx) != nil
+			if need {
+				// What the daemon could not read at its last load it
+				// reads at the reload this makes part of the plan.
+				pl.daemonDirty = true
+			}
+			return need, nil
+		},
+		do: func(ctx context.Context) error {
+			if err := pl.Sys.Trusted(key, -1); err != nil {
+				return err
+			}
+			_, hg, err := pl.hostGroup()
+			if err != nil {
+				return err
+			}
+			if err := pl.Sys.PrepareKey(key, hg); err != nil {
+				return err
+			}
+			// The directories above are root's alone (Trusted), so setfacl
+			// by path names what was checked.
+			for dir := filepath.Dir(key); dir != "/" && dir != "."; dir = filepath.Dir(dir) {
+				fi, err := pl.Sys.Stat(dir)
+				if err != nil {
+					return err
+				}
+				if fi.Mode().Perm()&0o001 == 0 {
+					if _, err := pl.Sys.Run(ctx, nil, "setfacl", "-m", "g:"+HostUser+":--x", "--", dir); err != nil {
+						return err
+					}
+				}
+			}
+			// Said here, rather than found later as a 503 in somebody's
+			// session.
+			if err := canRead(ctx); err != nil {
+				return fmt.Errorf("%w, even with traverse on every directory above it", err)
+			}
+			pl.daemonDirty = true
+			return nil
 		}}
 }
 
@@ -430,7 +565,8 @@ func (pl *Planner) instUser(d *Desired) (uid, gid int, home string, err error) {
 	return uid, gid, home, nil
 }
 
-// InstanceSteps converge one instance.
+// InstanceSteps converge one instance: everything up to starting its panel,
+// which StartSteps does once the firewall that holds it is loaded.
 func (pl *Planner) InstanceSteps(d *Desired) []Step {
 	n := d.Name
 	is := pl.State.Ensure(n, pl.H.ListenBase)
@@ -547,8 +683,21 @@ func (pl *Planner) InstanceSteps(d *Desired) []Step {
 	}
 
 	steps = append(steps, pl.limitStep(d))
+	steps = append(steps, pl.resolverStep(d))
 	steps = append(steps, pl.accountStep(d, is))
+	return steps
+}
 
+// StartSteps start an instance's panel, or restart it to read what changed.
+//
+// After FinishSteps, never before: a panel started before its firewall rule
+// is loaded is an instance whose egress is "none" on paper and the internet
+// in fact, for as long as the rest of apply takes, and on the first apply of
+// a machine that was every instance.
+func (pl *Planner) StartSteps(d *Desired) []Step {
+	n := d.Name
+	marker := pl.restartMarker(n)
+	var steps []Step
 	unit := "vibepanel@" + n
 	steps = append(steps, Step{Instance: n, EN: "start its panel and start it at boot (" + unit + ")",
 		ZH: "启动它的面板，并设为开机启动（" + unit + "）",
@@ -613,6 +762,9 @@ func (pl *Planner) aclStep(d *Desired, path string, m Mode, what, whatZH string,
 	}
 	return Step{Instance: d.Name, EN: en, ZH: zh, Lossy: m == Private,
 		check: func(ctx context.Context) (bool, error) {
+			if err := pl.trust(path); err != nil {
+				return false, err
+			}
 			if _, err := pl.Sys.Lstat(path); err != nil {
 				switch {
 				case m == Private:
@@ -627,14 +779,14 @@ func (pl *Planner) aclStep(d *Desired, path string, m Mode, what, whatZH string,
 			if err != nil || !ok {
 				return m != Private, err
 			}
-			return pl.Sys.TreeACL(path, uid, m, false)
+			return pl.treeACL(path, uid, m, false)
 		},
 		do: func(ctx context.Context) error {
 			uid, _, _, err := pl.instUser(d)
 			if err != nil {
 				return err
 			}
-			if _, err := pl.Sys.TreeACL(path, uid, m, true); err != nil {
+			if _, err := pl.treeACL(path, uid, m, true); err != nil {
 				return err
 			}
 			if m == Private {
@@ -673,7 +825,7 @@ func (pl *Planner) reclaimStep(d *Desired, is *InstanceState, path string) Step 
 				delete(is.Shared, path)
 				return false, nil
 			}
-			need, err := pl.Sys.TreeACL(path, uid, Private, false)
+			need, err := pl.treeACL(path, uid, Private, false)
 			if err == nil && !need {
 				delete(is.Shared, path)
 			}
@@ -684,7 +836,7 @@ func (pl *Planner) reclaimStep(d *Desired, is *InstanceState, path string) Step 
 			if err != nil {
 				return err
 			}
-			if _, err := pl.Sys.TreeACL(path, uid, Private, true); err != nil {
+			if _, err := pl.treeACL(path, uid, Private, true); err != nil {
 				return err
 			}
 			delete(is.Shared, path)
@@ -789,6 +941,9 @@ func (pl *Planner) seedStep(d *Desired, home, rel, base string) Step {
 			return true, nil
 		},
 		do: func(ctx context.Context) error {
+			if err := pl.trust(base); err != nil {
+				return err
+			}
 			tarball, err := tarTree(base, rel)
 			if err != nil {
 				return err
@@ -925,6 +1080,69 @@ func (pl *Planner) limitStep(d *Desired) Step {
 		}}
 }
 
+// ResolverPaths are the ways to ask the machine's resolver for a name without
+// a packet to port 53: systemd-resolved's varlink socket (nss-resolve's way),
+// the system D-Bus (resolved's other door, org.freedesktop.resolve1), and
+// nscd's socket, which resolves hosts for whoever asks it. The firewall
+// refuses an instance with egress none or allow-list the loopback resolver;
+// each of these is a root daemon doing the lookup on its behalf, which no rule
+// on the instance's uid sees. A name looked up is a question sent out, and a
+// tunnel can be built from questions.
+var ResolverPaths = []string{"/run/systemd/resolve", "/run/dbus", "/run/nscd"}
+
+// NoResolver is whether an egress mode takes the machine's resolver away.
+func NoResolver(egress string) bool { return egress == EgressNone || egress == EgressAllowList }
+
+// resolverStep takes the resolver's doors away from a restricted instance's
+// panel, by a drop-in on its unit. The sessions are in the tmux server's
+// namespace, which `service prepare` makes and masks the same paths in
+// (VIBEPANEL_FLEET_NO_RESOLVER in the environment file says to). Both are
+// needed: a session can reach any directory through /proc/<pid>/root of a
+// process of its own user, and the panel is one.
+func (pl *Planner) resolverStep(d *Desired) Step {
+	path := filepath.Join(pl.P.Units, "vibepanel@"+d.Name+".service.d", "50-fleet.conf")
+	content := ""
+	if NoResolver(d.Egress) {
+		content = "# Written by `vibepanel host apply`: egress " + d.Egress + " has no resolver.\n[Service]\nInaccessiblePaths="
+		for i, p := range ResolverPaths {
+			if i > 0 {
+				content += " "
+			}
+			content += "-" + p
+		}
+		content += "\n"
+	}
+	en, zh := "take the machine's resolver away from its panel and sessions", "不让它的面板和会话使用本机的域名解析"
+	if content == "" {
+		en, zh = "give its panel the machine's resolver back", "恢复它的面板对本机域名解析的使用"
+	}
+	return Step{Instance: d.Name, EN: en, ZH: zh,
+		check: func(ctx context.Context) (bool, error) {
+			have, err := pl.Sys.ReadFile(path)
+			need := content == "" && err == nil || content != "" && (err != nil || string(have) != content)
+			if need {
+				pl.restart[d.Name] = true
+			}
+			return need, nil
+		},
+		do: func(ctx context.Context) error {
+			if content == "" {
+				if err := pl.Sys.Remove(path); err != nil {
+					return err
+				}
+			} else if err := pl.Sys.WriteFile(path, []byte(content), 0o644, 0, 0); err != nil {
+				return err
+			}
+			// Written down before it is owed, as the environment's restart is.
+			if err := pl.Sys.WriteFile(pl.restartMarker(d.Name), []byte("restart\n"), 0o600, 0, 0); err != nil {
+				return err
+			}
+			pl.restart[d.Name] = true
+			_, err := pl.Sys.Run(ctx, nil, "systemctl", "daemon-reload")
+			return err
+		}}
+}
+
 // accountStep creates the panel's first account, so the instance is usable
 // without anybody opening a browser to a setup token first.
 //
@@ -981,35 +1199,81 @@ func (pl *Planner) FinishSteps(ds []*Desired) []Step {
 				continue
 			}
 			in := NftInstance{Name: d.Name, UID: uid, Egress: d.Egress}
+			if is, ok := pl.State.Instances[d.Name]; ok {
+				in.Port = is.Port
+			}
 			if e, ok := pl.H.Exits[d.ExitName()]; ok {
 				in.Mark = e.Mark
 			}
 			insts = append(insts, in)
 		}
-		// An instance still running with a token and no profile -- the
-		// file deleted by hand rather than by `host rm` -- has nothing to
-		// say what it may reach, so it reaches nothing. Failing open would
-		// be the firewall quietly forgetting it.
-		for _, n := range pl.orphans(ds) {
+		// Every user this machine made for an instance that no profile
+		// declares now reaches nothing. Two ways to be one: the profile
+		// deleted by hand rather than by `host rm` (a token still live,
+		// nothing to say what it may reach), and `host rm` without --purge,
+		// which keeps the user and its home for a re-declaration -- and
+		// kept it with whatever egress the machine has, since its rules
+		// went with its profile. Failing open would be the firewall quietly
+		// forgetting either.
+		declared := map[string]bool{}
+		for _, d := range ds {
+			declared[d.Name] = true
+		}
+		for _, n := range pl.State.Names() {
+			if declared[n] {
+				continue
+			}
 			uid, _, _, ok, err := pl.Sys.LookupUser(UserFor(n))
 			if err != nil {
 				return nil, err
 			}
 			if ok {
+				// No port: it has no panel, so every panel's port is
+				// another's.
 				insts = append(insts, NftInstance{Name: n, UID: uid, Egress: EgressNone})
 			}
 		}
-		return []byte(RenderNft(insts)), nil
+		return []byte(RenderNft(insts, pl.H.ListenBase)), nil
 	}
+	fwDirty := false
 	fwStep := pl.fileStep("", pl.P.RulesetFile(), ruleset, 0o644, rootOwner,
-		"write the firewall table "+NftTable, "写防火墙表 "+NftTable, dirty)
+		"write the firewall table "+NftTable, "写防火墙表 "+NftTable, func() { fwDirty = true })
+
+	// Loaded by its own unit (FirewallUnit), which every instance's unit
+	// requires, and before StartSteps: AllSteps puts this ahead of every
+	// panel it starts.
+	fwPrintFile := filepath.Join(pl.P.State, "firewall.sha256")
+	fwPrint := func() string {
+		raw, _ := pl.Sys.ReadFile(pl.P.RulesetFile())
+		sum := sha256.Sum256(raw)
+		return hex.EncodeToString(sum[:])
+	}
+	loadStep := Step{EN: "load the firewall (" + FirewallUnitName + ")", ZH: "加载防火墙（" + FirewallUnitName + "）",
+		check: func(ctx context.Context) (bool, error) {
+			have, _ := pl.Sys.ReadFile(fwPrintFile)
+			if fwDirty || strings.TrimSpace(string(have)) != fwPrint() {
+				return true, nil
+			}
+			ac, _ := pl.Sys.Run(ctx, nil, "systemctl", "is-active", FirewallUnitName)
+			return ac != "active", nil
+		},
+		do: func(ctx context.Context) error {
+			if _, err := pl.Sys.Run(ctx, nil, "systemctl", "enable", FirewallUnitName); err != nil {
+				return err
+			}
+			if _, err := pl.Sys.Run(ctx, nil, "systemctl", "reload-or-restart", FirewallUnitName); err != nil {
+				return err
+			}
+			fwDirty = false
+			return pl.Sys.WriteFile(fwPrintFile, []byte(fwPrint()+"\n"), 0o644, 0, 0)
+		}}
 
 	// The daemon reads the profiles, the state and the keys when it starts
 	// and when it is reloaded; the fingerprint is how apply knows whether
 	// anything it reads changed since the last reload.
 	print := func() string {
 		h := sha256.New()
-		for _, f := range []string{pl.P.HostFile(), statePath, pl.P.RulesetFile()} {
+		for _, f := range []string{pl.P.HostFile(), statePath} {
 			raw, _ := pl.Sys.ReadFile(f)
 			h.Write(raw)
 		}
@@ -1025,8 +1289,8 @@ func (pl *Planner) FinishSteps(ds []*Desired) []Step {
 		return hex.EncodeToString(h.Sum(nil))
 	}
 	printFile := filepath.Join(pl.P.State, "applied.sha256")
-	reloadStep := Step{EN: "reload the host daemon (firewall, key proxy, egress proxy)",
-		ZH: "重新加载主机守护进程（防火墙、密钥代理、出口代理）",
+	reloadStep := Step{EN: "reload the host daemon (key proxy, egress proxy)",
+		ZH: "重新加载主机守护进程（密钥代理、出口代理）",
 		check: func(ctx context.Context) (bool, error) {
 			have, _ := pl.Sys.ReadFile(printFile)
 			if pl.daemonDirty || strings.TrimSpace(string(have)) != print() {
@@ -1045,8 +1309,11 @@ func (pl *Planner) FinishSteps(ds []*Desired) []Step {
 			pl.daemonDirty = false
 			return pl.Sys.WriteFile(printFile, []byte(print()+"\n"), 0o644, 0, 0)
 		}}
-	return []Step{stateStep, fwStep, reloadStep}
+	return []Step{stateStep, fwStep, loadStep, reloadStep}
 }
+
+// FirewallUnitName loads the fleet's nftables table.
+const FirewallUnitName = "vibepanel-firewall.service"
 
 // orphans are instances the state holds a live token for and no profile
 // declares.
@@ -1077,9 +1344,11 @@ func (pl *Planner) AllSteps(names []string) ([]Step, error) {
 		want[n] = true
 	}
 	steps := pl.HostSteps()
+	var start []Step
 	for _, d := range all {
 		if len(names) == 0 || want[d.Name] {
 			steps = append(steps, pl.InstanceSteps(d)...)
+			start = append(start, pl.StartSteps(d)...)
 			delete(want, d.Name)
 		}
 	}
@@ -1096,7 +1365,9 @@ func (pl *Planner) AllSteps(names []string) ([]Step, error) {
 			"%s has no profile (%s) but was never removed: its egress is closed until `vibepanel host rm %s --yes` takes it down or the profile is put back",
 			n, pl.P.ProfileFile(n), n))
 	}
-	return append(steps, pl.FinishSteps(all)...), nil
+	// The firewall before any panel starts: StartSteps' comment says why.
+	steps = append(steps, pl.FinishSteps(all)...)
+	return append(steps, start...), nil
 }
 
 // RemoveSteps take an instance out of the fleet.
@@ -1166,14 +1437,14 @@ func (pl *Planner) RemoveSteps(name string, purge bool) []Step {
 				if _, err := pl.Sys.Lstat(path); err != nil {
 					return false, nil
 				}
-				return pl.Sys.TreeACL(path, uid, Private, false)
+				return pl.treeACL(path, uid, Private, false)
 			},
 			do: func(ctx context.Context) error {
 				uid, _, _, err := pl.instUser(d)
 				if err != nil {
 					return err
 				}
-				_, err = pl.Sys.TreeACL(path, uid, Private, true)
+				_, err = pl.treeACL(path, uid, Private, true)
 				return err
 			}})
 	}
@@ -1220,7 +1491,9 @@ func (pl *Planner) RemoveSteps(name string, purge bool) []Step {
 		// the token goes now, so nothing that copied it still works.
 		// Empty, not replaced: an empty token is one no request can present
 		// (Policy skips it), and a re-declaration gets a fresh one.
-		steps = append(steps, Step{Instance: name, EN: "revoke its token", ZH: "吊销它的令牌",
+		steps = append(steps, Step{Instance: name,
+			EN:    "revoke its token; " + d.User + " and its home stay, with no network, until it is declared again or removed with --purge",
+			ZH:    "吊销它的令牌；" + d.User + " 和它的家目录保留，但不能联网，直到重新声明或用 --purge 删除",
 			check: func(context.Context) (bool, error) { return is.Token != "", nil },
 			do: func(context.Context) error {
 				is.Token = ""

@@ -274,3 +274,26 @@ func TestOneBrokenProfileDoesNotStopTheDaemon(t *testing.T) {
 		t.Errorf("skipped %v", pol.Skipped)
 	}
 }
+
+// A tree deeper than the walk goes is an error that says so, not a recursion
+// as deep as a volume's writer cares to make it.
+func TestTheTreeWalkHasABottom(t *testing.T) {
+	old := maxTreeDepth
+	maxTreeDepth = 3
+	defer func() { maxTreeDepth = old }()
+	root := filepath.Join(t.TempDir(), "vol")
+	if err := os.MkdirAll(filepath.Join(root, "a", "b", "c", "d", "e"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := TreeACL(root, os.Getuid()+1, Read, true)
+	if err == nil || !strings.Contains(err.Error(), "deep") {
+		t.Fatalf("a tree deeper than the bottom: %v", err)
+	}
+	shallow := filepath.Join(t.TempDir(), "vol")
+	if err := os.MkdirAll(filepath.Join(shallow, "a", "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TreeACL(shallow, os.Getuid()+1, Read, true); err != nil {
+		t.Errorf("a tree above the bottom: %v", err)
+	}
+}

@@ -36,6 +36,13 @@ type System interface {
 	// TreeACL is acl.go's walk: with apply false it only reports whether
 	// anything would change.
 	TreeACL(path string, uid int, m Mode, apply bool) (bool, error)
+	// Trusted is TrustedPath (trust.go): nil when every directory above
+	// path is writable by root alone (or by also, a uid; -1 for none).
+	Trusted(path string, also int) error
+	// CloseOthers is chmod o-rwx without following a link at path.
+	CloseOthers(path string) error
+	// PrepareKey makes a key file 0640 root:gid without following a link.
+	PrepareKey(path string, gid int) error
 }
 
 // RealSystem is the machine.
@@ -173,6 +180,10 @@ func (RealSystem) MkdirAll(path string, mode os.FileMode, uid, gid int) error {
 func (RealSystem) TreeACL(path string, uid int, m Mode, apply bool) (bool, error) {
 	return TreeACL(path, uid, m, apply)
 }
+
+func (RealSystem) Trusted(path string, also int) error   { return TrustedPath(path, also) }
+func (RealSystem) CloseOthers(path string) error         { return closeOthers(path) }
+func (RealSystem) PrepareKey(path string, gid int) error { return prepareKey(path, gid) }
 
 // owner is a file's uid and gid, or -1s when the platform has none.
 func owner(fi os.FileInfo) (int, int) {

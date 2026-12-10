@@ -273,6 +273,12 @@ func hostSetup(args []string) error {
 		a.say("\nNothing to change.", "\n没有要改的。")
 		return nil
 	}
+	// What every panel will have, said before it is done: a home file or an
+	// account added for the team reaches the panels already here too, and
+	// setup used to change them without a word.
+	if orig, err := fleet.ParseHost(raw); err == nil {
+		sp.summary = append(sp.summary, panelChanges(a.l, p, orig, h, have, sp)...)
+	}
 	a.say("\nAbout to:", "\n接下来会：")
 	if !existed {
 		a.say("  · prepare this machine (vibepanel host init): directories, units, the host daemon",
@@ -602,7 +608,8 @@ func setupHome(a *asker, h *fleet.Host, edit func([]byte) error, sp *setupPlan) 
 		}
 		m, err := a.choose(fmt.Sprintf("~/%s (%s)", c.rel, pick(a.l, c.en, c.zh)), fmt.Sprintf("~/%s（%s）", c.rel, pick(a.l, c.en, c.zh)), []choice{
 			{"skip", "do not share it", "不共享", true},
-			{"read", "every panel reads this machine's copy, and sees it when it changes", "每个面板读取这台机器上的那份，改了大家都能看到", false},
+			{"read", "every panel reads one copy, " + filepath.Join(h.HomeBase, c.rel) + ", and sees it when that copy changes; later edits to your own file do not reach them",
+				"每个面板读同一份副本 " + filepath.Join(h.HomeBase, c.rel) + "，那份改了大家都能看到；之后改你自己的文件不会同步过去", false},
 			{"seed", "each panel gets its own copy, once, and may change it", "每个面板各拿一份副本，只复制一次，可以自己改", false},
 		}, "skip")
 		if err != nil {
@@ -654,15 +661,21 @@ func setupInstances(a *asker, p fleet.Paths, h *fleet.Host, have []string, sp *s
 			return err
 		}
 		login, err := a.text("The name to sign in with:", "登录用的用户名：", name, func(s string) error {
-			return checkProfile(h, name, profileText(name, preset, s, "", "", "", ""))
+			return checkProfile(h, name, profileText(h, name, preset, s, "", "", "", ""))
 		})
 		if err != nil {
 			return err
 		}
+		// "Its AI accounts still work" only when it has one: an isolated
+		// panel is given none, and was promised AI it could not reach.
+		noneEN, noneZH := "none: no internet, and no AI either (it is given no AI account here)", "完全不能出网，AI 也用不了（这里没有给它 AI 账号）"
+		if panelHasAI(h, name, preset, login) {
+			noneEN, noneZH = "none (its AI accounts still work, through this machine)", "完全不能出网（AI 账号仍可通过这台机器使用）"
+		}
 		egress, err := a.choose("Its internet access:", "它的出网权限：", []choice{
 			{"all", "anywhere", "不限", false},
 			{"allow-list", "only the sites you list", "只能访问你列出的网站", false},
-			{"none", "none (its AI accounts still work)", "完全不能出网（AI 账号仍可使用）", false},
+			{"none", noneEN, noneZH, false},
 		}, "all")
 		if err != nil {
 			return err
@@ -676,7 +689,7 @@ func setupInstances(a *asker, p fleet.Paths, h *fleet.Host, have []string, sp *s
 		}
 		var text string
 		if _, err := a.text("Memory cap for its sessions, like 8G or 512M (empty for none):", "它的会话内存上限，比如 8G 或 512M（留空表示不限）：", "", func(s string) error {
-			text = profileText(name, preset, login, s, "", egress, allow)
+			text = profileText(h, name, preset, login, s, "", egress, allow)
 			return checkProfile(h, name, text)
 		}); err != nil {
 			return err
@@ -687,6 +700,77 @@ func setupInstances(a *asker, p fleet.Paths, h *fleet.Host, have []string, sp *s
 		sp.summary = append(sp.summary, pick(a.l, "add the panel "+name+" ("+preset+", internet: "+egress+"), signing in as "+login,
 			"添加面板 "+name+"（"+preset+"，出网："+egress+"），登录名 "+login))
 	}
+}
+
+// panelHasAI is whether a panel with this preset would be given an AI account.
+func panelHasAI(h *fleet.Host, name, preset, login string) bool {
+	pr, err := fleet.ParseProfile([]byte(profileText(h, name, preset, login, "", "", "", "")))
+	if err != nil {
+		return false
+	}
+	d, err := fleet.Resolve(h, name, pr)
+	if err != nil {
+		return false
+	}
+	for _, m := range d.Accounts {
+		if m == fleet.Use {
+			return true
+		}
+	}
+	return false
+}
+
+// panelChanges is what each existing panel gains or loses between host.toml
+// as it was and as setup will write it, and everything each new panel gets,
+// in the sentences the panels' settings pages will show.
+func panelChanges(l string, p fleet.Paths, before, after *fleet.Host, have []string, sp *setupPlan) []string {
+	var out []string
+	key := func(ln fleet.Line) string { return ln.Kind + "\x00" + ln.Name }
+	for _, n := range have {
+		pr, err := fleet.LoadProfile(p, n)
+		if err != nil {
+			continue
+		}
+		d0, err0 := fleet.Resolve(before, n, pr)
+		d1, err1 := fleet.Resolve(after, n, pr)
+		if err1 != nil {
+			out = append(out, pick(l, "the panel "+n+" will no longer resolve: "+err1.Error(), "已有面板 "+n+" 将无法解析："+err1.Error()))
+			continue
+		}
+		if err0 != nil {
+			continue
+		}
+		was := map[string]fleet.Line{}
+		for _, ln := range fleet.Describe(d0, before, false) {
+			was[key(ln)] = ln
+		}
+		now := map[string]bool{}
+		for _, ln := range fleet.Describe(d1, after, false) {
+			now[key(ln)] = true
+			if old, ok := was[key(ln)]; !ok || old.Mode != ln.Mode || old.EN != ln.EN {
+				out = append(out, pick(l, "the panel "+n+" gets: "+ln.EN, "已有面板 "+n+" 将获得："+ln.ZH))
+			}
+		}
+		for _, ln := range fleet.Describe(d0, before, false) {
+			if !now[key(ln)] {
+				out = append(out, pick(l, "the panel "+n+" loses: "+ln.EN, "已有面板 "+n+" 将失去："+ln.ZH))
+			}
+		}
+	}
+	for _, n := range sp.order {
+		pr, err := fleet.ParseProfile([]byte(sp.profiles[n]))
+		if err != nil {
+			continue
+		}
+		d, err := fleet.Resolve(after, n, pr)
+		if err != nil {
+			continue
+		}
+		for _, ln := range fleet.Describe(d, after, false) {
+			out = append(out, pick(l, "the new panel "+n+" gets: "+ln.EN, "新面板 "+n+" 将获得："+ln.ZH))
+		}
+	}
+	return out
 }
 
 // setupWrite does what was agreed, in an order where a failure part way

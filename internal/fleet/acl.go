@@ -300,43 +300,89 @@ func TreeACL(root string, uid int, m Mode, apply bool) (bool, error) {
 	return walkACL(fd, uint32(uid), m, apply)
 }
 
-func walkACL(fd int, uid uint32, m Mode, apply bool) (bool, error) {
-	defer unix.Close(fd)
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		return false, err
+// maxTreeDepth bounds how deep a shared tree is walked. A volume's writer
+// decides its depth, and the walk holds a descriptor per level: a tree made
+// a hundred thousand levels deep was a recursion as deep, and as many open
+// descriptors, in a process running as root. Far deeper than any real
+// checkout; a variable so a test can reach it.
+var maxTreeDepth = 512
+
+// walkACL walks the tree under fd, which it closes, by an explicit stack of
+// open directories, each child opened relative to its parent with
+// O_NOFOLLOW.
+func walkACL(root int, uid uint32, m Mode, apply bool) (bool, error) {
+	type frame struct {
+		fd    int
+		names []string
+		depth int
 	}
-	switch st.Mode & unix.S_IFMT {
-	case unix.S_IFREG, unix.S_IFDIR:
-	default:
-		return false, nil
+	var stack []*frame
+	defer func() {
+		for _, f := range stack {
+			unix.Close(f.fd)
+		}
+	}()
+	changed := false
+	// visit fixes one inode and, for a directory, pushes it with its
+	// entries. It owns fd: closed, or on the stack.
+	visit := func(fd, depth int) error {
+		var st unix.Stat_t
+		if err := unix.Fstat(fd, &st); err != nil {
+			unix.Close(fd)
+			return err
+		}
+		switch st.Mode & unix.S_IFMT {
+		case unix.S_IFREG, unix.S_IFDIR:
+		default:
+			unix.Close(fd)
+			return nil
+		}
+		c, err := fixInode(fd, &st, uid, m, apply)
+		changed = changed || c
+		if err != nil || (changed && !apply) || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			unix.Close(fd)
+			return err
+		}
+		if depth >= maxTreeDepth {
+			unix.Close(fd)
+			return fmt.Errorf("the tree is more than %d directories deep; nothing below that was shared or taken back", maxTreeDepth)
+		}
+		dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			unix.Close(fd)
+			return err
+		}
+		f := os.NewFile(uintptr(dfd), "dir")
+		names, err := f.Readdirnames(-1)
+		f.Close()
+		if err != nil {
+			unix.Close(fd)
+			return err
+		}
+		sort.Strings(names)
+		stack = append(stack, &frame{fd: fd, names: names, depth: depth})
+		return nil
 	}
-	changed, err := fixInode(fd, &st, uid, m, apply)
-	if err != nil || (changed && !apply) || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+	if err := visit(root, 0); err != nil || (changed && !apply) {
 		return changed, err
 	}
-	dfd, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return changed, err
-	}
-	f := os.NewFile(uintptr(dfd), "dir")
-	names, err := f.Readdirnames(-1)
-	f.Close()
-	if err != nil {
-		return changed, err
-	}
-	sort.Strings(names)
-	for _, n := range names {
-		cfd, err := unix.Openat(fd, n, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	for len(stack) > 0 {
+		top := stack[len(stack)-1]
+		if len(top.names) == 0 {
+			unix.Close(top.fd)
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		n := top.names[0]
+		top.names = top.names[1:]
+		cfd, err := unix.Openat(top.fd, n, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if errors.Is(err, unix.ENOENT) {
 			continue // gone since the listing: nothing to share
 		}
 		if err != nil {
 			return changed, err
 		}
-		c, err := walkACL(cfd, uid, m, apply)
-		changed = changed || c
-		if err != nil || (changed && !apply) {
+		if err := visit(cfd, top.depth+1); err != nil || (changed && !apply) {
 			return changed, err
 		}
 	}

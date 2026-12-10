@@ -57,6 +57,9 @@ func Serve(ctx context.Context, p Paths, log *slog.Logger) error {
 	for _, sk := range pol.Skipped {
 		log.Error("profile skipped; that instance's token is refused until it is fixed", "err", sk)
 	}
+	for _, ke := range pol.KeyErrors {
+		log.Error("key unreadable; that account answers 503 until it can be read", "err", ke)
+	}
 
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
@@ -96,6 +99,9 @@ func Serve(ctx context.Context, p Paths, log *slog.Logger) error {
 			}
 			for _, sk := range np.Skipped {
 				log.Error("profile skipped; that instance's token is refused until it is fixed", "err", sk)
+			}
+			for _, ke := range np.KeyErrors {
+				log.Error("key unreadable; that account answers 503 until it can be read", "err", ke)
 			}
 			broker.SetPolicy(np)
 			egress.SetPolicy(np)

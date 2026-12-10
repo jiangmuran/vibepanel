@@ -22,12 +22,46 @@ type Policy struct {
 	accounts map[string]brokerAccount
 	// Skipped says which profiles could not be read, for the log.
 	Skipped []string
+	// KeyErrors says which keys could not be read, for the log.
+	KeyErrors []string
 }
 
 type brokerAccount struct {
 	kind     string
-	key      string
 	upstream *url.URL
+	keyFile  string
+	k        *keyCell
+}
+
+// keyCell is an account's key, read again while it cannot be read.
+//
+// A key the daemon could not open when it loaded -- a directory above it it
+// could not pass, a file made after it started -- was a 503 until something
+// happened to reload it, and nothing did: apply's fingerprint is the key's
+// content as root reads it, which a permission fix does not change. So a
+// missing key is tried again at the next request, at most every
+// keyRetry.
+type keyCell struct {
+	mu   sync.Mutex
+	key  string
+	last time.Time
+}
+
+const keyRetry = 2 * time.Second
+
+func (a brokerAccount) key() string {
+	if a.k == nil {
+		return ""
+	}
+	a.k.mu.Lock()
+	defer a.k.mu.Unlock()
+	if a.k.key == "" && a.keyFile != "" && time.Since(a.k.last) >= keyRetry {
+		a.k.last = time.Now()
+		if k, err := ReadKeyFile(a.keyFile); err == nil {
+			a.k.key = k
+		}
+	}
+	return a.k.key
 }
 
 // LoadPolicy reads host.toml, every profile, the state and the key files.
@@ -67,20 +101,22 @@ func LoadPolicy(p Paths) (*Policy, error) {
 		pol.byToken[hashToken(is.Token)] = d
 	}
 	for n, a := range h.Accounts {
-		raw, err := os.ReadFile(a.KeyFile)
-		if err != nil {
-			// One unreadable key is one account that answers 503, not a
-			// daemon that will not start and takes every other account and
-			// the egress proxy down with it.
-			pol.accounts[n] = brokerAccount{kind: a.Kind}
-			continue
-		}
 		base := a.BaseURL
 		if base == "" {
 			base = DefaultUpstream(a.Kind)
 		}
 		u, _ := url.Parse(base)
-		pol.accounts[n] = brokerAccount{kind: a.Kind, key: strings.TrimSpace(string(raw)), upstream: u}
+		cell := &keyCell{last: time.Now()}
+		// One unreadable key is one account that answers 503 (and is tried
+		// again: keyCell), not a daemon that will not start and takes every
+		// other account and the egress proxy down with it. Read as
+		// ReadKeyFile reads: never through a link, a regular file only.
+		if k, err := ReadKeyFile(a.KeyFile); err == nil {
+			cell.key = k
+		} else {
+			pol.KeyErrors = append(pol.KeyErrors, "account "+n+": "+err.Error())
+		}
+		pol.accounts[n] = brokerAccount{kind: a.Kind, upstream: u, keyFile: a.KeyFile, k: cell}
 	}
 	return pol, nil
 }
@@ -164,7 +200,11 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeProviderError(w, http.StatusForbidden, "vibepanel key proxy: this instance may not use the account "+account)
 		return
 	}
-	if acct.key == "" || acct.upstream == nil {
+	key := acct.key()
+	if key == "" || acct.upstream == nil {
+		// Counted: `host usage` is where an operator looks first, and an
+		// account failing every request there showed nothing at all.
+		b.Usage.record(d.Name, account, http.StatusServiceUnavailable, 0, 0)
 		writeProviderError(w, http.StatusServiceUnavailable, "vibepanel key proxy: the account "+account+" has no readable key on this host")
 		return
 	}
@@ -182,9 +222,9 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			switch acct.kind {
 			case "anthropic":
-				h.Set("X-Api-Key", acct.key)
+				h.Set("X-Api-Key", key)
 			default:
-				h.Set("Authorization", "Bearer "+acct.key)
+				h.Set("Authorization", "Bearer "+key)
 			}
 		},
 		// Streaming responses are the normal case: flush every write, or an

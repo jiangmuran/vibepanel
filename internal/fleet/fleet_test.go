@@ -15,17 +15,16 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testHost(t *testing.T) *Host {
 	t.Helper()
-	dir := t.TempDir()
-	key := filepath.Join(dir, "k")
-	if err := os.WriteFile(key, []byte("sk-real\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// Never read: policyFor gives each account a key of its own.
+	key := "/etc/vibepanel/secrets/team.key"
 	h := &Host{
 		Domain: "panel.example.com",
 		Volumes: map[string]Volume{
@@ -254,14 +253,14 @@ func TestTheInstanceIsNotToldWhatItWasNotGiven(t *testing.T) {
 
 func TestTheFirewallMatchesOnlyWhatIsRestricted(t *testing.T) {
 	rs := RenderNft([]NftInstance{
-		{Name: "open", UID: 1001, Egress: EgressAll},
-		{Name: "shut", UID: 1002, Egress: EgressNone},
-		{Name: "listed", UID: 1003, Egress: EgressAllowList},
-		{Name: "routed", UID: 1004, Egress: "via:hk", Mark: 256},
-	})
+		{Name: "open", UID: 1001, Egress: EgressAll, Port: 19100},
+		{Name: "shut", UID: 1002, Egress: EgressNone, Port: 19101},
+		{Name: "listed", UID: 1003, Egress: EgressAllowList, Port: 19102},
+		{Name: "routed", UID: 1004, Egress: "via:hk", Mark: 256, Port: 19103},
+	}, 19100)
 	for _, want := range []string{
-		"meta skuid 1002 ct direction original counter reject",
-		"meta skuid 1003 ct direction original counter reject",
+		"meta skuid 1002 counter reject",
+		"meta skuid 1003 counter reject",
 		"meta skuid 1002 oifname \"lo\" meta l4proto { tcp, udp } ct original proto-dst { 53, 853 } counter reject",
 		"meta skuid 1004 meta mark set 0x100",
 		"oifname \"lo\" accept",
@@ -271,12 +270,13 @@ func TestTheFirewallMatchesOnlyWhatIsRestricted(t *testing.T) {
 			t.Errorf("ruleset lacks %q:\n%s", want, rs)
 		}
 	}
-	if strings.Contains(rs, "1001") {
-		t.Errorf("an instance with egress all has a rule:\n%s", rs)
+	if strings.Contains(rs, "skuid 1001 counter reject") || strings.Contains(rs, "skuid 1004 counter reject") ||
+		strings.Contains(rs, "skuid 1001 meta l4proto") {
+		t.Errorf("an instance with egress all or an exit has its egress closed:\n%s", rs)
 	}
 	// Loopback before the instance rules: the proxies and the instance's own
 	// panel live there, and a reject above it is an instance with no AI.
-	if strings.Index(rs, "oifname \"lo\" accept") > strings.Index(rs, "skuid 1002 ct direction") {
+	if strings.Index(rs, "oifname \"lo\" accept") > strings.Index(rs, "skuid 1002 counter reject") {
 		t.Error("loopback is accepted after the instance rules")
 	}
 	// A resolver on loopback is refused before loopback is accepted, and
@@ -287,6 +287,67 @@ func TestTheFirewallMatchesOnlyWhatIsRestricted(t *testing.T) {
 	}
 	if strings.Contains(rs, "established") {
 		t.Errorf("established traffic is accepted ahead of the instance rules:\n%s", rs)
+	}
+}
+
+// Both directions: "ct direction original" let the replies on a connection
+// that came in carry data out of an instance whose egress is none.
+func TestRestrictedEgressIsClosedInBothDirections(t *testing.T) {
+	rs := RenderNft([]NftInstance{{Name: "shut", UID: 1002, Egress: EgressNone, Port: 19101}}, 19100)
+	for _, l := range strings.Split(rs, "\n") {
+		if strings.Contains(l, "egress none") && strings.Contains(l, "direction") {
+			t.Errorf("egress none is closed in one direction only: %s", l)
+		}
+	}
+}
+
+// Every instance, whatever its egress, is refused the cloud's metadata
+// service, and before loopback is accepted.
+func TestNoInstanceReachesTheCloudMetadata(t *testing.T) {
+	insts := []NftInstance{
+		{Name: "open", UID: 1001, Egress: EgressAll, Port: 19100},
+		{Name: "shut", UID: 1002, Egress: EgressNone, Port: 19101},
+		{Name: "listed", UID: 1003, Egress: EgressAllowList, Port: 19102},
+		{Name: "routed", UID: 1004, Egress: "via:hk", Mark: 256, Port: 19103},
+	}
+	rs := RenderNft(insts, 19100)
+	accept := strings.Index(rs, "oifname \"lo\" accept")
+	for _, in := range insts {
+		for _, want := range []string{
+			fmt.Sprintf("meta skuid %d ip daddr { 169.254.0.0/16, 100.100.100.200 } counter reject", in.UID),
+			fmt.Sprintf("meta skuid %d ip6 daddr { fe80::/10, fd00:ec2::254 } counter reject", in.UID),
+		} {
+			i := strings.Index(rs, want)
+			if i < 0 {
+				t.Errorf("%s (egress %s) is not refused the metadata service: lacks %q", in.Name, in.Egress, want)
+			} else if i > accept {
+				t.Errorf("%s: the metadata rule comes after loopback is accepted", in.Name)
+			}
+		}
+	}
+}
+
+// An instance reaches its own panel port and no other instance's: every
+// instance's sessions connect from 127.0.0.1, which a published panel trusts
+// for X-Forwarded-For. A user with no panel (removed, kept) reaches none.
+func TestAnInstanceReachesOnlyItsOwnPanel(t *testing.T) {
+	rs := RenderNft([]NftInstance{
+		{Name: "alice", UID: 1001, Egress: EgressAll, Port: 19100},
+		{Name: "bob", UID: 1002, Egress: EgressNone, Port: 19101},
+		{Name: "gone", UID: 1003, Egress: EgressNone},
+	}, 19100)
+	accept := strings.Index(rs, "oifname \"lo\" accept")
+	for _, want := range []string{
+		"meta skuid 1001 oifname \"lo\" ct direction original tcp dport 19100-20099 tcp dport != 19100 counter reject with tcp reset",
+		"meta skuid 1002 oifname \"lo\" ct direction original tcp dport 19100-20099 tcp dport != 19101 counter reject with tcp reset",
+		"meta skuid 1003 oifname \"lo\" ct direction original tcp dport 19100-20099 counter reject with tcp reset",
+	} {
+		i := strings.Index(rs, want)
+		if i < 0 {
+			t.Errorf("ruleset lacks %q:\n%s", want, rs)
+		} else if i > accept {
+			t.Errorf("the panel-port rule comes after loopback is accepted: %s", want)
+		}
 	}
 }
 
@@ -322,6 +383,25 @@ func TestTheTemplateKeepsTheSystemUnitsProperties(t *testing.T) {
 		"Environment=VIBEPANEL_SESSIONS_PREPARED=1", "KillMode=process", "ProtectProc=invisible"} {
 		if !strings.Contains(tmpl, want+"\n") {
 			t.Errorf("template lacks %q", want)
+		}
+	}
+}
+
+// The firewall fails closed: an instance does not start without the unit
+// that loads it, and that unit loads it again after nftables flushes it.
+func TestAnInstanceDoesNotStartWithoutItsFirewall(t *testing.T) {
+	tmpl := UnitTemplate("/usr/local/bin/vibepanel", "/var/lib/vibepanel/instances", "/etc/vibepanel")
+	if !strings.Contains(tmpl, "\nRequires="+FirewallUnitName+"\n") {
+		t.Error("vibepanel@.service does not require the firewall: a failed firewall leaves instances starting open")
+	}
+	if !regexp.MustCompile(`\nAfter=[^\n]*\b` + regexp.QuoteMeta(FirewallUnitName)).MatchString(tmpl) {
+		t.Error("vibepanel@.service is not ordered after the firewall")
+	}
+	fw := FirewallUnit("/usr/local/bin/vibepanel")
+	for _, want := range []string{"PartOf=nftables.service", "ReloadPropagatedFrom=nftables.service",
+		"After=nftables.service", "Type=oneshot", "RemainAfterExit=yes", "ExecStart=/usr/local/bin/vibepanel host firewall"} {
+		if !strings.Contains(fw, want+"\n") && !strings.Contains(fw, want+" ") {
+			t.Errorf("%s lacks %q", FirewallUnitName, want)
 		}
 	}
 }
@@ -403,7 +483,7 @@ func policyFor(h *Host, insts map[string]*Desired, tokens map[string]string, ups
 	}
 	u, _ := url.Parse(upstream)
 	for n, a := range h.Accounts {
-		pol.accounts[n] = brokerAccount{kind: a.Kind, key: "sk-" + n, upstream: u}
+		pol.accounts[n] = brokerAccount{kind: a.Kind, upstream: u, k: &keyCell{key: "sk-" + n}}
 	}
 	return pol
 }
@@ -471,6 +551,52 @@ func TestTheKeyProxySubstitutesTheKeyAndNothingElse(t *testing.T) {
 	}
 }
 
+// A key the daemon could not read when it loaded is read when it can be:
+// setup's 0700 secrets directory, fixed by apply, was a 503 until somebody
+// restarted the daemon by hand, and the 503s were counted nowhere.
+func TestAKeyThatBecomesReadableIsUsed(t *testing.T) {
+	var got string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.Header.Get("X-Api-Key") }))
+	defer up.Close()
+	h := testHost(t)
+	alice, _ := resolve(t, h, `preset = "team"`)
+	pol := policyFor(h, map[string]*Desired{"alice": alice}, map[string]string{"alice": "tok-a"}, up.URL)
+	keyFile := filepath.Join(t.TempDir(), "team.key")
+	cell := &keyCell{last: time.Now()}
+	acct := pol.accounts["team"]
+	acct.keyFile, acct.k = keyFile, cell
+	pol.accounts["team"] = acct
+	b := &Broker{Usage: NewUsage(filepath.Join(t.TempDir(), "u.json"))}
+	b.SetPolicy(pol)
+	srv := httptest.NewServer(b)
+	defer srv.Close()
+	call := func() int {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/a/team/v1/messages", strings.NewReader("{}"))
+		req.Header.Set("X-Api-Key", "tok-a")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := call(); code != http.StatusServiceUnavailable {
+		t.Fatalf("no key: %d", code)
+	}
+	if c := b.Usage.By["alice"]["team"]; c == nil || c.Errors != 1 {
+		t.Errorf("the 503 was not counted: %+v", c)
+	}
+	if err := os.WriteFile(keyFile, []byte("sk-late\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cell.mu.Lock()
+	cell.last = time.Time{} // as if keyRetry had passed
+	cell.mu.Unlock()
+	if code := call(); code != 200 || got != "sk-late" {
+		t.Errorf("a key that became readable was not used: %d, upstream saw %q", code, got)
+	}
+}
+
 func TestTheAllowListDecidesByNameAndChecksTheAddress(t *testing.T) {
 	h := testHost(t)
 	d, err := resolve(t, h, "[network]\negress = \"allow-list\"\nallow = [\"github.com\", \"*.npmjs.org\", \"git.internal\", \"10.1.0.0/16\", \"api.example.com:8443\"]\n")
@@ -533,6 +659,44 @@ func TestTheAllowListDecidesByNameAndChecksTheAddress(t *testing.T) {
 	open, _ := Resolve(h, "bob", &Profile{})
 	if _, err := e.Check(ctx, open, "github.com", 443); err == nil {
 		t.Error("an instance that is not allow-list is served by the proxy")
+	}
+}
+
+// What a listed name resolves to stays the host's, also when the dial fails.
+func TestAFailedDialDoesNotSayTheAddress(t *testing.T) {
+	h := testHost(t)
+	d, _ := resolve(t, h, "[network]\negress = \"allow-list\"\nallow = [\"allowed.test\"]\n")
+	e := &Egress{
+		Resolve: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+		},
+		Dial: func(ctx context.Context, n, addr string) (net.Conn, error) {
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.ParseIP("93.184.216.34"), Port: 443}, Err: errors.New("connection refused")}
+		},
+	}
+	e.SetPolicy(policyFor(h, map[string]*Desired{"alice": d}, map[string]string{"alice": "tok-a"}, "https://x"))
+	srv := httptest.NewServer(e)
+	defer srv.Close()
+	auth := "Basic " + base64.StdEncoding.EncodeToString([]byte("alice:tok-a"))
+	for _, method := range []string{http.MethodConnect, http.MethodGet} {
+		c, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if method == http.MethodConnect {
+			fmt.Fprintf(c, "CONNECT allowed.test:443 HTTP/1.1\r\nHost: allowed.test:443\r\nProxy-Authorization: %s\r\n\r\n", auth)
+		} else {
+			fmt.Fprintf(c, "GET http://allowed.test/ HTTP/1.1\r\nHost: allowed.test\r\nProxy-Authorization: %s\r\nConnection: close\r\n\r\n", auth)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		c.Close()
+		if resp.StatusCode != http.StatusBadGateway || strings.Contains(string(body), "93.184") {
+			t.Errorf("%s: %d %q", method, resp.StatusCode, body)
+		}
 	}
 }
 

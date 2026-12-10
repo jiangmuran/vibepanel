@@ -299,7 +299,13 @@ func (c *Config) envOverlay() {
 		// had nothing to do with either of them.
 		//
 		// TestEveryHookVariableIsExemptHere reads the other list and compares.
-		if hookSessionVar(key) || strings.HasPrefix(key, "VIBEPANEL_DEBUG_") {
+		// VIBEPANEL_FLEET_* is the fleet host's: its grants file gives every
+		// session VIBEPANEL_FLEET_INSTANCE, and the instance's environment
+		// file VIBEPANEL_FLEET_NO_RESOLVER for `service prepare`. Neither is
+		// this panel's configuration, and a `vibepanel` typed in such a
+		// session was told at every start that it was not recognised.
+		if hookSessionVar(key) || strings.HasPrefix(key, "VIBEPANEL_DEBUG_") ||
+			strings.HasPrefix(key, "VIBEPANEL_FLEET_") {
 			continue
 		}
 		c.UnknownEnv = append(c.UnknownEnv, key)

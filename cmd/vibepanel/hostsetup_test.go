@@ -85,3 +85,89 @@ func TestSetupRefusesASystemDirectoryAtOnce(t *testing.T) {
 		t.Errorf("asked for a name for a path it was about to refuse:\n%s", out)
 	}
 }
+
+// A home file added by a later setup reaches the panels already there, and
+// the summary says so, panel by panel, before anything is written.
+func TestSetupSaysWhatExistingPanelsGain(t *testing.T) {
+	before, err := fleet.ParseHost([]byte(hostTemplate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := fleet.ParseHost(fleet.AddHome([]byte(hostTemplate), ".gitconfig", fleet.Read))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := fleet.Paths{Etc: t.TempDir()}
+	if err := fleet.WriteAtomic(p.ProfileFile("alice"), []byte("preset = \"team\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := fleet.WriteAtomic(p.ProfileFile("carol"), []byte("preset = \"isolated\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sp := &setupPlan{profiles: map[string]string{"dave": "preset = \"team\"\n"}, order: []string{"dave"}}
+	got := strings.Join(panelChanges("en", p, before, after, []string{"alice", "carol"}, sp), "\n")
+	if !strings.Contains(got, "the panel alice gets:") || !strings.Contains(got, ".gitconfig") {
+		t.Errorf("alice's new file is not said:\n%s", got)
+	}
+	if strings.Contains(got, "carol") {
+		t.Errorf("carol, isolated, gains nothing and is named:\n%s", got)
+	}
+	if !strings.Contains(got, "the new panel dave gets:") {
+		t.Errorf("what the new panel gets is not said:\n%s", got)
+	}
+	// And the other way: what a panel had and will not have is said too.
+	lost := strings.Join(panelChanges("en", p, after, before, []string{"alice"}, &setupPlan{}), "\n")
+	if !strings.Contains(lost, "the panel alice loses:") || !strings.Contains(lost, ".gitconfig") {
+		t.Errorf("alice's lost file is not said:\n%s", lost)
+	}
+	zh := strings.Join(panelChanges("zh", p, before, after, []string{"alice"}, &setupPlan{}), "\n")
+	if !strings.Contains(zh, "已有面板 alice 将获得") {
+		t.Errorf("not said in Chinese:\n%s", zh)
+	}
+}
+
+// A profile's commented lines name this host's own resources.
+func TestANewProfileNamesThisHostsResources(t *testing.T) {
+	raw := fleet.AddTable([]byte(hostTemplate), "accounts", "claude", [][2]string{{"kind", "anthropic"}, {"key_file", "/etc/vibepanel/secrets/claude.key"}})
+	h, err := fleet.ParseHost(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := profileText(h, "alice", "isolated", "", "", "", "", "")
+	if !strings.Contains(text, "# claude = \"use\"") || strings.Contains(text, "anthropic-team") {
+		t.Errorf("the profile's comments:\n%s", text)
+	}
+}
+
+// "Its AI accounts still work" is said of a panel that has one.
+func TestEgressNoneOnlyPromisesAIWhenThereIsSome(t *testing.T) {
+	h, _ := fleet.ParseHost([]byte(hostTemplate))
+	a, out := scripted("alice", "2", "alice", "3", "", "")
+	sp := &setupPlan{profiles: map[string]string{}}
+	if err := setupInstances(a, fleet.Paths{}, h, nil, sp); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if strings.Contains(out.String(), "still work") || !strings.Contains(out.String(), "no AI either") {
+		t.Errorf("an isolated panel with no account was promised AI:\n%s", out)
+	}
+	raw := fleet.AddTable([]byte(hostTemplate), "accounts", "claude", [][2]string{{"kind", "anthropic"}, {"key_file", "/etc/vibepanel/secrets/claude.key"}})
+	h2, err := fleet.ParseHost(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, out = scripted("bob", "1", "bob", "3", "", "")
+	if err := setupInstances(a, fleet.Paths{}, h2, nil, &setupPlan{profiles: map[string]string{}}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out.String(), "still work") {
+		t.Errorf("a team panel with an account was not told its AI works:\n%s", out)
+	}
+	// An account on the host is not one the panel has: isolated gets none.
+	a, out = scripted("carol", "2", "carol", "3", "", "")
+	if err := setupInstances(a, fleet.Paths{}, h2, nil, &setupPlan{profiles: map[string]string{}}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if strings.Contains(out.String(), "still work") {
+		t.Errorf("an isolated panel on a host with an account was promised AI:\n%s", out)
+	}
+}

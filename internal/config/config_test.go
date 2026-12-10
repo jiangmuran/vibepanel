@@ -171,6 +171,9 @@ func TestMisspelledEnvIsReported(t *testing.T) {
 	t.Setenv("VIBEPANEL_TSL", "files") // the transposition someone will make
 	t.Setenv("VIBEPANEL_SESSION_ID", "s-123")
 	t.Setenv("VIBEPANEL_ADDR", ":9000")
+	// What a fleet host puts in every session and in the instance's unit.
+	t.Setenv("VIBEPANEL_FLEET_INSTANCE", "alice")
+	t.Setenv("VIBEPANEL_FLEET_NO_RESOLVER", "1")
 	c := Default()
 	c.envOverlay()
 

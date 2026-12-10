@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 // State is what the host decided once and must keep deciding the same way:
@@ -150,12 +153,22 @@ func ReadGrants(path string) (*Grants, error) {
 	if path == "" {
 		return nil, nil
 	}
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	defer f.Close()
+	// Bounded: it is read at every session start, and a file of any size
+	// is a panel that stops starting sessions while it reads it.
+	raw, err := io.ReadAll(io.LimitReader(f, maxGrantsSize+1))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if len(raw) > maxGrantsSize {
+		return nil, fmt.Errorf("%s is larger than %d bytes", path, maxGrantsSize)
 	}
 	g := &Grants{}
 	if err := json.Unmarshal(raw, g); err != nil {
@@ -164,7 +177,36 @@ func ReadGrants(path string) (*Grants, error) {
 	if g.Version > GrantsVersion {
 		return nil, fmt.Errorf("%s is version %d; this panel reads up to %d -- upgrade the panel", path, g.Version, GrantsVersion)
 	}
+	for k := range g.Env {
+		if err := checkGrantsEnvKey(k); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
 	return g, nil
+}
+
+const maxGrantsSize = 1 << 20
+
+var envKeyRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// checkGrantsEnvKey refuses what the host has no business setting in a
+// session (red line 6: what arrives from outside the panel is checked).
+//
+// A key with "=" or a newline in it is not one variable: tmux -e splits at
+// the first "=", so "A=B" as a key is A set to whatever followed. And
+// VIBEPANEL_* is the panel's own: its token, its session and project ids,
+// its hooks' address. The host's layer is the bottom one and the panel's
+// variables are set after it, but a name the panel does not set today is one
+// it may tomorrow, and a grants file that already sets it would then decide
+// it for every session. VIBEPANEL_FLEET_* is the host's to say.
+func checkGrantsEnvKey(k string) error {
+	if !envKeyRe.MatchString(k) {
+		return fmt.Errorf("env key %q is not a variable name", k)
+	}
+	if strings.HasPrefix(k, "VIBEPANEL_") && !strings.HasPrefix(k, "VIBEPANEL_FLEET_") {
+		return fmt.Errorf("env key %s is the panel's own; a host may set VIBEPANEL_FLEET_* and nothing else under VIBEPANEL_", k)
+	}
+	return nil
 }
 
 // EnvPairs is the environment as KEY=value, sorted so that two reads of an
@@ -279,9 +321,17 @@ func PanelEnv(d *Desired, h *Host, is *InstanceState, p Paths) string {
 			"VIBEPANEL_TRUSTED_PROXIES=127.0.0.1/32,::1/128",
 		)
 	}
+	if NoResolver(d.Egress) {
+		// `service prepare` reads this from the unit's environment and
+		// masks ResolverPaths where the sessions run.
+		lines = append(lines, "VIBEPANEL_FLEET_NO_RESOLVER=1")
+	}
 	if d.Egress == EgressAllowList {
-		// The panel's own outbound requests -- update checks, a share page's
-		// sources -- go through the same proxy its sessions do, or nowhere.
+		// The panel's own outbound requests that honour HTTPS_PROXY -- the
+		// update check -- go through the same proxy its sessions do, or
+		// nowhere. A share page's sources do not: pagesources.go dials the
+		// address it checked itself and never through a proxy (red line 8),
+		// so under allow-list they fail, and docs/fleet.md says so.
 		proxy := fmt.Sprintf("http://%s:%s@127.0.0.1:%d", d.Name, is.Token, h.ProxyPort)
 		lines = append(lines, "HTTPS_PROXY="+proxy, "HTTP_PROXY="+proxy, "NO_PROXY=localhost,127.0.0.1,::1")
 	}

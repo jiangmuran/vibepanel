@@ -216,7 +216,9 @@ func (e *Egress) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	out.Header.Del("Proxy-Connection")
 	resp, err := tr.RoundTrip(out)
 	if err != nil {
-		http.Error(w, "vibepanel egress proxy: "+err.Error(), http.StatusBadGateway)
+		// The name, not the error: a dial error carries the address it
+		// dialled, and Check keeps what a name resolves to the host's.
+		http.Error(w, "vibepanel egress proxy: "+host+" could not be reached", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
@@ -241,7 +243,7 @@ func (e *Egress) connect(w http.ResponseWriter, r *http.Request, d *Desired) {
 	}
 	upstream, err := e.dial(r.Context(), addr)
 	if err != nil {
-		http.Error(w, "vibepanel egress proxy: "+err.Error(), http.StatusBadGateway)
+		http.Error(w, "vibepanel egress proxy: "+host+" could not be reached", http.StatusBadGateway)
 		return
 	}
 	hj, ok := w.(http.Hijacker)

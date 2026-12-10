@@ -17,6 +17,7 @@ import (
 
 	"github.com/jiangmuran/vibepanel/internal/cgroup"
 	"github.com/jiangmuran/vibepanel/internal/config"
+	"github.com/jiangmuran/vibepanel/internal/fleet"
 	"github.com/jiangmuran/vibepanel/internal/resources"
 	"github.com/jiangmuran/vibepanel/internal/sysmon"
 	"github.com/jiangmuran/vibepanel/internal/tmux"
@@ -66,6 +67,7 @@ func servicePrepare(args []string) error {
 	serverPID := fs.Bool("server-pid", false, "internal: print the tmux server pid as the calling user")
 	hideProcs := fs.Bool("hide-procs", false, "start the tmux server where other users' processes are not in /proc (vibepanel@.service)")
 	hidden := fs.Bool("start-server-hidden", false, "internal: the root half of --hide-procs, in a mount namespace of its own")
+	noResolver := fs.Bool("no-resolver", false, "internal: with --start-server-hidden, mask the machine's resolver (fleet.ResolverPaths)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -73,7 +75,7 @@ func servicePrepare(args []string) error {
 	defer cancel()
 
 	if *hidden {
-		return startServerHidden(ctx, *as)
+		return startServerHidden(ctx, *as, *noResolver)
 	}
 
 	if *startServer {
@@ -137,6 +139,10 @@ func prepare(ctx context.Context, as string, hideProcs bool) error {
 	unitEnv := os.Environ()
 	os.Clearenv()
 	_ = os.Setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+	// A fleet instance whose egress is none or allow-list (the host wrote
+	// it into the instance's environment file, which is root's). Only ever
+	// takes something away.
+	noResolver := envValue(unitEnv, "VIBEPANEL_FLEET_NO_RESOLVER") == "1"
 	if envValue(unitEnv, "VIBEPANEL_ISOLATION") == "off" {
 		// Turning isolation off only takes something away, so the account
 		// may.
@@ -174,9 +180,9 @@ func prepare(ctx context.Context, as string, hideProcs bool) error {
 	if err != nil {
 		return err
 	}
-	// The pid is asked of the account's own tmux, found on its own PATH, on
-	// this instance's socket: an instance of `vibepanel host` is not on the
-	// default one, and the child reads the socket from its environment.
+	// The pid is asked of the account's own tmux, found on its own PATH. The
+	// child reads the socket from its environment; it is passed explicitly
+	// so that it cannot disagree with the socket used for the scope's name.
 	pidEnv := append(append([]string(nil), env...), "VIBEPANEL_TMUX_SOCKET="+socket)
 	server := serverPIDAs(ctx, self, u, uid, gid, pidEnv)
 	if server != 0 && hideProcs && !procHidden(server) {
@@ -195,7 +201,11 @@ func prepare(ctx context.Context, as string, hideProcs bool) error {
 			// root child's own: see "What it will not do" above. Its
 			// directory is /, not the account's home, which the unit's
 			// WorkingDirectory made the current one.
-			hidden := exec.CommandContext(ctx, self, "service", "prepare", "--start-server-hidden", "--as", as)
+			hargs := []string{"service", "prepare", "--start-server-hidden", "--as", as}
+			if noResolver {
+				hargs = append(hargs, "--no-resolver")
+			}
+			hidden := exec.CommandContext(ctx, self, hargs...)
 			hidden.Env, hidden.Dir = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin"}, "/"
 			hidden.Stdin = strings.NewReader(strings.Join(env, "\x00"))
 			hidden.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS}
@@ -209,6 +219,15 @@ func prepare(ctx context.Context, as string, hideProcs bool) error {
 			} else {
 				started = true
 			}
+		}
+		if !started && noResolver {
+			// The ordinary start would give the sessions the machine's
+			// resolver, which this instance's egress takes away. Left to the
+			// panel instead, which starts tmux itself inside its own unit's
+			// namespace, where the drop-in has masked the same paths: the
+			// sessions are then outside their scope (red line 9's cost)
+			// rather than able to resolve names out of the machine.
+			return errors.New("the machine's resolver could not be masked for the sessions; the panel will start tmux in its own namespace")
 		}
 		if !started {
 			cmd := exec.CommandContext(ctx, self, "service", "prepare", "--start-server")
@@ -263,7 +282,7 @@ func prepare(ctx context.Context, as string, hideProcs bool) error {
 // clients ran, which carry that instance's token for the moment a session
 // starts. The check that should have caught it looked inside the panel's
 // namespace, where the panel is, rather than the sessions'.
-func startServerHidden(ctx context.Context, as string) error {
+func startServerHidden(ctx context.Context, as string, noResolver bool) error {
 	if os.Geteuid() != 0 {
 		return errors.New("--start-server-hidden runs as root, from prepare")
 	}
@@ -284,6 +303,20 @@ func startServerHidden(ctx context.Context, as string) error {
 	}
 	if err := unix.Mount("proc", "/proc", "proc", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "hidepid=invisible"); err != nil {
 		return fmt.Errorf("mounting /proc with hidepid=invisible (Linux 5.8 or newer): %w", err)
+	}
+	if noResolver {
+		// An empty, read-only directory over each of the resolver's doors
+		// that this machine has. The firewall refuses the instance a
+		// resolver on port 53; these are root daemons that resolve for
+		// whoever connects to a socket, which no rule on the uid sees.
+		for _, p := range fleet.ResolverPaths {
+			if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
+				continue
+			}
+			if err := unix.Mount("tmpfs", p, "tmpfs", unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "mode=0555,size=4k"); err != nil {
+				return fmt.Errorf("masking %s: %w", p, err)
+			}
+		}
 	}
 	raw, err := io.ReadAll(os.Stdin)
 	if err != nil {

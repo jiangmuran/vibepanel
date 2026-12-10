@@ -22,6 +22,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/jiangmuran/vibepanel/internal/config"
 	"github.com/jiangmuran/vibepanel/internal/fleet"
 	"github.com/jiangmuran/vibepanel/internal/version"
 )
@@ -65,7 +67,8 @@ say for every resource whether it is shared (docs/fleet.md).
   usage                    each instance's use of each AI account, and what
                            the egress proxy refused
   upgrade                  replace the binary and restart everything, one at a time
-                           (--binary <file> or --version <tag>)
+                           (--binary <file> or --version <tag>; a mirror is
+                           --api-url and --base-url, never the environment)
   receive                  read profiles as a tar on stdin (what ` + "`vibepanel fleet push`" + ` sends)
   doctor                   check what this machine needs for each kind of sharing
 
@@ -161,25 +164,71 @@ func pick(lang, en, zh string) string {
 	return en
 }
 
+// installedBin is where the units expect the binary.
+const installedBin = "/usr/local/bin/vibepanel"
+
 // hostBin is the binary the units start. The installed one when there is
 // one: a unit pointing at ./vibepanel in somebody's download directory
 // works until that directory is cleaned.
-func hostBin() string {
-	if _, err := os.Stat("/usr/local/bin/vibepanel"); err == nil {
-		return "/usr/local/bin/vibepanel"
+//
+// And never one a user other than root can change. Every instance's
+// ExecStartPre and the firewall unit run it as root, so a binary in
+// somebody's home -- `sudo ./vibepanel host setup` from a download directory
+// -- was that person's root shell at the next restart, and the next
+// person's who could write the directory it was in.
+func hostBin() (string, error) {
+	bin := installedBin
+	if _, err := os.Lstat(installedBin); err != nil {
+		exe, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		if bin, err = filepath.EvalSymlinks(exe); err != nil {
+			return "", err
+		}
 	}
-	exe, err := os.Executable()
+	if err := checkRootBinary(bin); err != nil {
+		return "", fmt.Errorf("%w\nThe units run this binary as root. Install it where only root can change it, then run that one: sudo install -m 755 %s %s", err, bin, installedBin)
+	}
+	return bin, nil
+}
+
+// checkRootBinary refuses a binary that a user other than root could
+// replace: its owner, its mode, and every directory on the way to it, the
+// link's and its target's.
+func checkRootBinary(path string) error {
+	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return "/usr/local/bin/vibepanel"
+		return err
 	}
-	if r, err := filepath.EvalSymlinks(exe); err == nil {
-		return r
+	fi, err := os.Lstat(real)
+	if err != nil {
+		return err
 	}
-	return exe
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", real)
+	}
+	if st.Uid != 0 {
+		return fmt.Errorf("%s belongs to uid %d, not root", real, st.Uid)
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s can be written by users other than root (mode %o)", real, fi.Mode().Perm())
+	}
+	for _, p := range []string{path, real} {
+		if err := fleet.TrustedPath(p, -1); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func newPlanner() (*fleet.Planner, error) {
-	return fleet.NewPlanner(fleet.DefaultPaths(), fleet.RealSystem{}, hostBin())
+	bin, err := hostBin()
+	if err != nil {
+		return nil, err
+	}
+	return fleet.NewPlanner(fleet.DefaultPaths(), fleet.RealSystem{}, bin)
 }
 
 const hostTemplate = `# What this machine offers its instances. docs/fleet.md describes every key.
@@ -272,13 +321,13 @@ func hostAdd(args []string) error {
 	if _, err := os.Stat(file); err == nil {
 		return fmt.Errorf("%s already exists; edit it and run `vibepanel host apply %s`", file, name)
 	}
-	text := profileText(name, *preset, *login, *memory, *cpu, *egress, *allow)
-	// Validate before writing: a profile that does not resolve is refused
-	// here, not left on disk for the next apply --all to trip over.
 	h, err := fleet.LoadHost(p)
 	if err != nil {
 		return err
 	}
+	text := profileText(h, name, *preset, *login, *memory, *cpu, *egress, *allow)
+	// Validate before writing: a profile that does not resolve is refused
+	// here, not left on disk for the next apply --all to trip over.
 	if err := checkProfile(h, name, text); err != nil {
 		return err
 	}
@@ -295,8 +344,11 @@ func hostAdd(args []string) error {
 }
 
 // profileText is a new instance's profile, with the lines a person is likely
-// to want next written out as comments.
-func profileText(name, preset, login, memory, cpu, egress, allow string) string {
+// to want next written out as comments: this host's own accounts, volumes
+// and home files, by the names host.toml gives them. It named
+// "anthropic-team" and "monorepo" on every machine, which on a machine whose
+// account is "claude" is a line that, uncommented, does not resolve.
+func profileText(h *fleet.Host, name, preset, login, memory, cpu, egress, allow string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# The instance %s. docs/fleet.md describes every key; `vibepanel host apply %s` after editing.\n", name, name)
 	fmt.Fprintf(&b, "preset = %q\n", preset)
@@ -309,8 +361,26 @@ func profileText(name, preset, login, memory, cpu, egress, allow string) string 
 	if cpu != "" {
 		fmt.Fprintf(&b, "cpu = %q\n", cpu)
 	}
-	b.WriteString("\n# Lines here override the preset, one resource at a time:\n")
-	b.WriteString("# [accounts]\n# anthropic-team = \"use\"\n# [volumes]\n# monorepo = \"write\"\n# [home]\n# \".gitconfig\" = \"read\"\n\n")
+	b.WriteString("\n# Lines here override the preset, one resource at a time (private, or:)\n")
+	if h != nil && len(h.Accounts) > 0 {
+		b.WriteString("# [accounts]\n")
+		for _, n := range sortedKeys(h.Accounts) {
+			fmt.Fprintf(&b, "# %s = \"use\"\n", n)
+		}
+	}
+	if h != nil && len(h.Volumes) > 0 {
+		b.WriteString("# [volumes]\n")
+		for _, n := range sortedKeys(h.Volumes) {
+			fmt.Fprintf(&b, "# %s = \"read\"            # or \"write\"\n", n)
+		}
+	}
+	if h != nil && len(h.Home) > 0 {
+		b.WriteString("# [home]\n")
+		for _, rel := range sortedKeys(h.Home) {
+			fmt.Fprintf(&b, "# %q = %q\n", rel, string(h.Home[rel]))
+		}
+	}
+	b.WriteString("\n")
 	b.WriteString("[network]\n")
 	if egress != "" {
 		fmt.Fprintf(&b, "egress = %q\n", egress)
@@ -561,7 +631,7 @@ func hostList(args []string) error {
 				// Asked of the instance's own panel, as its own user, through
 				// the CLI's own token: the host reads no instance's database.
 				sctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-				out, err := sys.RunAs(sctx, d.User, home, nil, hostBin(), "status", "--json")
+				out, err := sys.RunAs(sctx, d.User, home, nil, pl.Bin, "status", "--json")
 				cancel()
 				if err != nil {
 					row.Error = clean(firstLine(out))
@@ -590,15 +660,23 @@ func hostList(args []string) error {
 		return enc.Encode(rows)
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tPRESET\tSTATE\tSESSIONS\tWAITING\tMEMORY\tEGRESS\tPORT\tADDRESS")
+	// MEMORY NOW: the sessions' scope's memory.current at this moment, not a
+	// cap and not a peak. It counts what was charged to the scope, and a
+	// page is charged to whoever touched it first: an idle shell's libraries
+	// are page cache somebody else already read, so a live idle session can
+	// be under a megabyte here (fleet-check's alice, with one, shows <1M).
+	fmt.Fprintln(tw, "NAME\tPRESET\tSTATE\tSESSIONS\tWAITING\tMEMORY NOW\tEGRESS\tPORT\tADDRESS")
 	for _, r := range rows {
 		mem := "-"
 		if r.Memory > 0 && r.Memory < 1<<62 {
 			// A few idle shells are tens of megabytes, which "0.0G" said was
-			// nothing at all.
+			// nothing at all; under a megabyte was "0M", which said the same.
 			mem = fmt.Sprintf("%.1fG", float64(r.Memory)/(1<<30))
 			if r.Memory < 1<<30 {
 				mem = fmt.Sprintf("%dM", r.Memory>>20)
+			}
+			if r.Memory < 1<<20 {
+				mem = "<1M"
 			}
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%s\t%s\t%d\t%s\n", r.Name, r.Preset, r.Active, r.Sessions, r.Waiting, mem, r.Egress, r.Port, r.URL)
@@ -637,6 +715,9 @@ func hostShow(args []string) error {
 	if err != nil {
 		return err
 	}
+	if _, err := os.Stat(pl.P.ProfileFile(name)); errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("no instance named %q (no %s)", name, pl.P.ProfileFile(name))
+	}
 	d, err := pl.Resolve(name)
 	if err != nil {
 		return err
@@ -648,12 +729,14 @@ func hostShow(args []string) error {
 		return enc.Encode(lines)
 	}
 	l := hostLang(*lang)
-	fmt.Printf("%s (%s, %s)\n", name, d.User, pick(l, "preset "+d.Preset, "预设 "+d.Preset))
+	fmt.Println(pick(l, fmt.Sprintf("%s (%s, preset %s)", name, d.User, d.Preset),
+		fmt.Sprintf("%s（%s，预设 %s）", name, d.User, d.Preset)))
 	if is, ok := pl.State.Instances[name]; ok {
 		fmt.Printf("%s 127.0.0.1:%d\n", pick(l, "panel at", "面板在"), is.Port)
 	}
 	if d.Login != "" {
-		fmt.Printf("%s %s (%s %s)\n", pick(l, "signs in as", "登录名"), d.Login, pick(l, "first password in", "初始密码在"), pl.P.PasswordFile(name))
+		fmt.Println(pick(l, fmt.Sprintf("signs in as %s (first password in %s)", d.Login, pl.P.PasswordFile(name)),
+			fmt.Sprintf("登录名 %s（初始密码在 %s）", d.Login, pl.P.PasswordFile(name))))
 	}
 	fmt.Println()
 	for _, ln := range lines {
@@ -671,19 +754,23 @@ func hostRestart(args []string) error {
 	if err != nil {
 		return err
 	}
+	// The declared instances, not the state's: an instance removed with
+	// `host rm` keeps its entry for a re-declaration, and restarting its
+	// disabled unit would start it again without its environment.
+	declared, err := fleet.ListProfiles(pl.P)
+	if err != nil {
+		return err
+	}
 	names := args
 	for _, n := range names {
-		if !fleet.ValidName(n) {
-			return fmt.Errorf("no instance named %q", n)
+		// Asked before anything restarts: a name nobody declared was
+		// "nosuch did not come back; 0 of 1 were not restarted".
+		if !slices.Contains(declared, n) {
+			return fmt.Errorf("no instance named %q (no %s)", n, pl.P.ProfileFile(n))
 		}
 	}
 	if len(names) == 0 {
-		// The declared instances, not the state's: an instance removed with
-		// `host rm` keeps its entry for a re-declaration, and restarting its
-		// disabled unit would start it again without its environment.
-		if names, err = fleet.ListProfiles(pl.P); err != nil {
-			return err
-		}
+		names = declared
 	}
 	return rollingRestart(context.Background(), pl, names, nil)
 }
@@ -1094,24 +1181,97 @@ func hostDoctor(args []string) error {
 	}
 	pl, err := newPlanner()
 	check(err == nil, "host.toml and every profile are valid", "host.toml 和每个实例声明都有效", fmt.Sprint(err), fmt.Sprint(err))
+	egress := map[string]string{}
 	if err == nil {
-		_, err = pl.ResolveAll()
+		ds, err := pl.ResolveAll()
 		check(err == nil, "every profile resolves against host.toml", "每个实例声明都能对上 host.toml", fmt.Sprint(err), fmt.Sprint(err))
+		for _, d := range ds {
+			egress[d.Name] = d.Egress
+		}
+	}
+	// Asked as the daemon's own user, which is the only answer that counts:
+	// a key root could read and the daemon could not -- a 0700 directory
+	// above it -- was "ok" here while every session got 503.
+	if pl != nil {
+		_, _, _, hostUser, _ := sys.LookupUser(fleet.HostUser)
+		for _, a := range sortedStrings(pl.H.Accounts) {
+			key := pl.H.Accounts[a].KeyFile
+			if !hostUser {
+				fmt.Printf("note  %s\n", pick(l, "the key of account "+a+" is checked once `host init` has made the key proxy's user",
+					"账号 "+a+" 的密钥要等 `host init` 建好密钥代理的用户后才检查"))
+				continue
+			}
+			fi, lerr := os.Lstat(key)
+			_, rerr := sys.RunAs(ctx, fleet.HostUser, "/", nil, "test", "-r", key)
+			ok := lerr == nil && fi.Mode().IsRegular() && rerr == nil
+			why := "`sudo vibepanel host apply` gives the key proxy's group traverse on the directories above it"
+			whyZH := "`sudo vibepanel host apply` 会给密钥代理的组加上经过上层目录的权限"
+			switch {
+			case lerr != nil:
+				why, whyZH = lerr.Error(), lerr.Error()
+			case !fi.Mode().IsRegular():
+				why, whyZH = key+" is not a regular file (a link is refused)", key+" 不是普通文件（不接受符号链接）"
+			}
+			check(ok, "the key proxy can open the key of account "+a, "密钥代理能打开账号 "+a+" 的密钥", why, whyZH)
+		}
 	}
 	// A tmux server keeps the /proc it started with for as long as it runs,
 	// and a restart of its panel does not end it, so one started before its
-	// unit hid processes goes on showing its sessions everybody's.
+	// unit hid processes goes on showing its sessions everybody's. The same
+	// for the resolver an instance's egress takes away.
 	for _, s := range instanceServers() {
+		user, sock := fleet.UserFor(s.name), instanceSocket(s.name)
 		check(procHidden(s.pid), s.name+"'s sessions see only their own processes", s.name+" 的会话只能看到自己的进程",
-			fmt.Sprintf("its tmux server (pid %d) started before they were hidden; it keeps that until it ends: `runuser -u %s -- tmux -L vibepanel kill-server` ends it and its sessions, and the next restart of vibepanel@%s starts a hidden one",
-				s.pid, fleet.UserFor(s.name), s.name),
-			fmt.Sprintf("它的 tmux 服务器（pid %d）是在隐藏进程之前启动的，结束之前都会保持这样：`runuser -u %s -- tmux -L vibepanel kill-server` 会结束它和它的会话，下次重启 vibepanel@%s 时会启动一个隐藏的",
-				s.pid, fleet.UserFor(s.name), s.name))
+			fmt.Sprintf("its tmux server (pid %d) started before they were hidden; it keeps that until it ends: `runuser -u %s -- tmux -L %s kill-server` ends it and its sessions, and the next restart of vibepanel@%s starts a hidden one",
+				s.pid, user, sock, s.name),
+			fmt.Sprintf("它的 tmux 服务器（pid %d）是在隐藏进程之前启动的，结束之前都会保持这样：`runuser -u %s -- tmux -L %s kill-server` 会结束它和它的会话，下次重启 vibepanel@%s 时会启动一个隐藏的",
+				s.pid, user, sock, s.name))
+		if fleet.NoResolver(egress[s.name]) {
+			check(resolverMasked(s.pid), s.name+"'s sessions cannot use this machine's resolver (egress "+egress[s.name]+")",
+				s.name+" 的会话用不了本机的域名解析（出网："+egress[s.name]+"）",
+				fmt.Sprintf("its tmux server (pid %d) started before its egress was restricted, and keeps the resolver until it ends: `runuser -u %s -- tmux -L %s kill-server` ends it and its sessions, and the next restart of vibepanel@%s starts one without",
+					s.pid, user, sock, s.name),
+				fmt.Sprintf("它的 tmux 服务器（pid %d）是在限制出网之前启动的，结束之前都能用本机的域名解析：`runuser -u %s -- tmux -L %s kill-server` 会结束它和它的会话，下次重启 vibepanel@%s 时会启动一个用不了的",
+					s.pid, user, sock, s.name))
+		}
 	}
 	if bad > 0 {
 		return errSilentFailure
 	}
 	return nil
+}
+
+// instanceSocket is the tmux socket an instance's panel uses: its
+// environment file's, or the panel's default.
+func instanceSocket(name string) string {
+	raw, _ := os.ReadFile(fleet.DefaultPaths().EnvFile(name))
+	for _, line := range strings.Split(string(raw), "\n") {
+		if v, ok := strings.CutPrefix(line, "VIBEPANEL_TMUX_SOCKET="); ok && v != "" {
+			return v
+		}
+	}
+	return config.Default().TmuxSocket
+}
+
+// resolverMasked reports whether every one of the machine's resolver
+// directories that exists here has a mount over it where pid runs.
+func resolverMasked(pid int) bool {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/mountinfo")
+	if err != nil {
+		return false
+	}
+	mounted := map[string]bool{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if f := strings.Fields(line); len(f) >= 5 {
+			mounted[f[4]] = true
+		}
+	}
+	for _, p := range fleet.ResolverPaths {
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() && !mounted[p] {
+			return false
+		}
+	}
+	return true
 }
 
 // releaseRepo is where `host upgrade` looks, the same place install.sh does.
@@ -1122,6 +1282,8 @@ func hostUpgrade(args []string) error {
 	binary := fs.String("binary", "", "install this file instead of downloading")
 	ver := fs.String("version", "", "the release tag to download (default: the latest)")
 	finish := fs.Bool("finish", false, "internal: the host's units, written by the binary just installed")
+	apiURL := fs.String("api-url", "", "where to ask for the latest release (a mirror)")
+	baseURL := fs.String("base-url", "", "where the release archives and SHA256SUMS are (a mirror)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -1144,12 +1306,15 @@ func hostUpgrade(args []string) error {
 	if *binary != "" {
 		raw, err = os.ReadFile(*binary)
 	} else {
-		raw, err = downloadRelease(ctx, *ver)
+		raw, err = downloadRelease(ctx, *ver, releaseURL(*apiURL, "VIBEPANEL_API_URL"), releaseURL(*baseURL, "VIBEPANEL_BASE_URL"))
 	}
 	if err != nil {
 		return err
 	}
-	dest := hostBin()
+	dest, err := hostBin()
+	if err != nil {
+		return err
+	}
 	tmp := dest + ".new"
 	if err := os.WriteFile(tmp, raw, 0o755); err != nil {
 		return err
@@ -1256,7 +1421,33 @@ func lockHeldElsewhere() error {
 	return nil
 }
 
-func downloadRelease(ctx context.Context, tag string) ([]byte, error) {
+// releaseURL is a flag's value, or the environment variable's when not root.
+//
+// install.sh reads VIBEPANEL_API_URL and VIBEPANEL_BASE_URL, and so did
+// this. As root that is a variable whoever ran `sudo -E` (or a login
+// profile) carried into the process that replaces the binary every unit runs
+// as root: SHA256SUMS is fetched from the same place, so it checks nothing
+// against a mirror the variable chose. A flag is typed by the person running
+// it.
+func releaseURL(flagVal, env string) string {
+	return releaseURLAs(flagVal, env, os.Geteuid() == 0)
+}
+
+func releaseURLAs(flagVal, env string, root bool) string {
+	if flagVal != "" {
+		return flagVal
+	}
+	if v := os.Getenv(env); v != "" {
+		if root {
+			fmt.Fprintf(os.Stderr, "%s is set and is not used as root; pass it as a flag to use it\n", env)
+			return ""
+		}
+		return v
+	}
+	return ""
+}
+
+func downloadRelease(ctx context.Context, tag, api, base string) ([]byte, error) {
 	client := &http.Client{Timeout: 5 * time.Minute}
 	get := func(url string) ([]byte, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -1274,7 +1465,6 @@ func downloadRelease(ctx context.Context, tag string) ([]byte, error) {
 		return io.ReadAll(io.LimitReader(resp.Body, 256<<20))
 	}
 	if tag == "" {
-		api := os.Getenv("VIBEPANEL_API_URL")
 		if api == "" {
 			api = "https://api.github.com/repos/" + releaseRepo + "/releases/latest"
 		}
@@ -1290,7 +1480,6 @@ func downloadRelease(ctx context.Context, tag string) ([]byte, error) {
 		}
 		tag = rel.Tag
 	}
-	base := os.Getenv("VIBEPANEL_BASE_URL")
 	if base == "" {
 		base = "https://github.com/" + releaseRepo + "/releases/download/" + tag
 	}
