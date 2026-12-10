@@ -1,4 +1,4 @@
-import type { ArchivedProject, ResourceAlert, Session, SessionNotice } from './protocol/wire'
+import type { ArchivedProject, CollabEvent, ResourceAlert, Session, SessionNotice } from './protocol/wire'
 import { t } from './i18n'
 import { sessionLabel } from './components/label'
 import { formatBytes } from './components/bytes'
@@ -231,3 +231,30 @@ export function notifyOnNotice(n: SessionNotice, focused: boolean) {
     })
 }
 
+
+/**
+ * Somebody a session is shared with suggested a line (docs/collab.md). It
+ * waits for you, and only you can let it through, so a page that is not in
+ * front says so the way a waiting session does. The words are the guest's:
+ * body text, never the title.
+ */
+export function notifyOnCollab(
+  key: 'collab.notifyProposal' | 'collab.notifyTakeover',
+  e: CollabEvent,
+  sessionName: string,
+  focused: boolean,
+) {
+  if (focused) return
+  if (!notifyEnabled() || !notifySupported() || Notification.permission !== 'granted') return
+  void navigator.serviceWorker.ready
+    .then((reg) =>
+      reg.showNotification(t(key, { name: e.label || t('collab.someone') }), {
+        body: [sessionName, e.text].filter(Boolean).join('\n'),
+        icon: '/icon-192.png',
+        badge: '/icon-192.png',
+        tag: `vibepanel-collab-${e.kind}-${e.sessionId}`,
+        data: { sessionId: e.sessionId },
+      }),
+    )
+    .catch(() => {})
+}

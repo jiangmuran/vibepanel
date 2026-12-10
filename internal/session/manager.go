@@ -1689,6 +1689,44 @@ func (l *Live) TakeControl(clientID string, cols, rows int) error {
 	return nil
 }
 
+// HandBack ends a borrowed grid: if from holds it, it goes to the first
+// of these that is here to take it -- to, then any viewer that is on screen
+// and in front and that eligible accepts -- and failing all of them to
+// nobody, with no grace, so whoever arrives next has it.
+//
+// For a guest who took the grid over with the owner's leave. Unsubscribe
+// alone is the wrong ending for that: it treats the guest as a driver
+// stepping away and freezes the grid at the guest's window for
+// controllerGrace, which leaves the owner, who is right there, looking at
+// somebody else's size with a button to undo it.
+//
+// Every viewer is told the grid with EventSize, which is what tells the new
+// owner it controls the session; its terminal fits itself on hearing it.
+func (l *Live) HandBack(from, to string, eligible func(clientID string) bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed || l.controller != from {
+		return
+	}
+	pick := ""
+	for sub := range l.subs {
+		if sub.ClientID == from || !sub.mayClaim() || (eligible != nil && !eligible(sub.ClientID)) {
+			continue
+		}
+		if sub.ClientID == to {
+			pick = to
+			break
+		}
+		if pick == "" {
+			pick = sub.ClientID
+		}
+	}
+	l.controller = pick
+	l.lastController = ""
+	l.lastControllerAt = time.Time{}
+	l.broadcastLocked(Event{Kind: EventSize, Cols: l.cols, Rows: l.rows})
+}
+
 func (l *Live) awaitPump() {
 	select {
 	case <-l.pumped:

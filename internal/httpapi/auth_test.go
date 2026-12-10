@@ -116,6 +116,18 @@ var openRoutes = map[string]string{
 	// dedicated share origin. Unknown nonces answer 404; only the active
 	// 128-bit nonce echoes itself so the check proves traffic hit this panel.
 	"/.well-known/vibepanel-probe/{nonce}": "ephemeral 128-bit self-probe for share-origin check; unknown nonces answer 404",
+	// A shared session's two doors before a seat exists (collab.go): the
+	// invite token in the body is the capability, single-use, throttled per
+	// address, and an unknown one is 410. The seat routes under them are not
+	// listed: "anything" is not a seat, so they answer 401 and the walk
+	// checks them. TestACollabSeatReachesOnlyTheseRoutes is the list.
+	"/api/c/v1/invite": "the invite token in the body is the capability; see collab.go",
+	"/api/c/v1/claim":  "the same token, claimed once; see collab.go",
+	// The guest page: a static entry of the build that reads nothing until
+	// it holds a seat. Not the panel's index.html.
+	"/c":        "redirects to /c/",
+	"/c/":       "the guest page; it is not a credential and reads nothing by being fetched",
+	"/c/{seat}": "the same page, where a claimed seat reloads",
 }
 
 // `/api/share/{token}/v1/snapshot` is deliberately NOT in the list above, and the

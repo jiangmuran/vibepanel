@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="light dark" />
+    <!-- Never sent anywhere: the invite in this page's fragment is a
+         credential until it is claimed, and a Referer is how a page leaks its
+         own address. -->
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <title>vibepanel</title>
+    <script>
+      // The guest page follows the device, not a stored choice: a guest has
+      // no settings here, and the owner's choice is the owner's browser's.
+      // Read from storage only so the panel's own author previewing this in
+      // the same browser sees what they chose.
+      try {
+        var t = localStorage.getItem('vibepanel.theme')
+        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t
+      } catch (e) { /* private mode */ }
+    </script>
+    <script type="module" crossorigin src="/assets/collab-DBETGhOs.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/collab-BvYAwizQ.css">
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>vibepanel needs JavaScript. · vibepanel 需要 JavaScript。</noscript>
+  </body>
+</html>

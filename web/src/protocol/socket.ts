@@ -1,5 +1,5 @@
-import { decodeData, encodeData } from './wire'
-import type { ClientMessage, LoadTiming, PanelState, ResourceAction, ResourceAlert, ServerMessage, StateMessage, SessionNotice } from './wire'
+import { COLLAB_KINDS, decodeData, encodeData } from './wire'
+import type { ClientMessage, CollabEvent, LoadTiming, PanelState, ResourceAction, ResourceAlert, ServerMessage, StateMessage, SessionNotice } from './wire'
 
 /** What a subscriber to one session receives. */
 export interface StreamHandlers {
@@ -179,6 +179,7 @@ export class PanelSocket {
   private panelListeners = new Set<(projectId: string, kind: string) => void>()
   private resourceListeners = new Set<(alert: ResourceAlert | null, acted: ResourceAction | null) => void>()
   private noticeListeners = new Set<(n: SessionNotice) => void>()
+  private collabListeners = new Set<(e: CollabEvent) => void>()
   private errorListeners = new Set<(sessionId: string, message: string) => void>()
 
   constructor() {
@@ -540,6 +541,21 @@ export class PanelSocket {
         for (const fn of this.noticeListeners) fn(n)
         break
       }
+      case 'collab': {
+        // Rebuilt from checked fields: the label and the text are a guest's
+        // and the owner's words, drawn through safeText by whoever shows them.
+        const m = msg as Partial<CollabEvent> & { kind?: string }
+        const kind = COLLAB_KINDS.find((k) => k === m.kind)
+        if (!kind) break
+        const e: CollabEvent = {
+          kind,
+          sessionId: typeof m.sessionId === 'string' ? m.sessionId : '',
+          label: typeof m.label === 'string' ? m.label : '',
+          text: typeof m.text === 'string' ? m.text : '',
+        }
+        for (const fn of this.collabListeners) fn(e)
+        break
+      }
       case 'state': {
         const st = msg as unknown as StateMessage
         // A session this client watched to its end is running again: restored
@@ -636,6 +652,14 @@ export class PanelSocket {
     this.panelListeners.add(fn)
     return () => {
       this.panelListeners.delete(fn)
+    }
+  }
+
+  /** Something about sharing a session changed. */
+  onCollab(fn: (e: CollabEvent) => void) {
+    this.collabListeners.add(fn)
+    return () => {
+      this.collabListeners.delete(fn)
     }
   }
 

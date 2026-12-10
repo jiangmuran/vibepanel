@@ -3099,3 +3099,215 @@ html[data-vp-dragging] * {
   inherits: false;
   initial-value: 28px;
 }
+
+/* ── the guest page (docs/collab.md §6) ─────────────────────────────────────
+ *
+ * The page a person reaches from an invite: the panel's front door for them.
+ *
+ * The ground is the theme's own ground and nothing tinted. Two earlier
+ * wallpapers laid the accent and the done colour over it as radial light, and
+ * coral over a near-black ground is brown, which is the "dirty" look this
+ * panel has been rejected for once already. What is here is neutral on
+ * purpose: a lift toward the surface colour at the top, and rings of ink at a
+ * few percent that breathe out of step. It is a surface rather than a void,
+ * it has no hue to go wrong in either theme, and it draws nothing that
+ * competes with a terminal's own grid. Colour belongs to the things that
+ * mean something: the accent on a button, the waiting colour on an edge.
+ *
+ * Everything is drawn from the tokens, so no rule sits under [data-theme]
+ * (red line 5).
+ */
+.vp-guest-wall {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--vp-bg);
+}
+
+.vp-guest-wall::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 90% 60% at 50% -6%, color-mix(in oklab, var(--vp-surface) 85%, transparent), transparent 72%);
+}
+
+.vp-guest-rings {
+  position: absolute;
+  inset: 0;
+  mask-image: radial-gradient(circle at 50% 46%, #000 0, #000 28vmin, transparent 78vmin);
+  -webkit-mask-image: radial-gradient(circle at 50% 46%, #000 0, #000 28vmin, transparent 78vmin);
+}
+
+.vp-guest-ring {
+  position: absolute;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--vp-ink) 11%, transparent);
+  top: 46%;
+  left: 50%;
+  width: var(--d);
+  height: var(--d);
+  margin: calc(var(--d) / -2) 0 0 calc(var(--d) / -2);
+  animation: vp-guest-breathe-ring 11s ease-in-out infinite;
+  animation-delay: var(--t, 0s);
+}
+
+.vp-guest-ring[data-n='1'] {
+  --d: 44vmin;
+}
+.vp-guest-ring[data-n='2'] {
+  --d: 72vmin;
+  --t: -3.6s;
+}
+.vp-guest-ring[data-n='3'] {
+  --d: 102vmin;
+  --t: -7.2s;
+}
+.vp-guest-ring[data-n='4'] {
+  --d: 136vmin;
+  --t: -10s;
+}
+
+@keyframes vp-guest-breathe-ring {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.985);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.015);
+  }
+}
+
+/* Arriving: from slightly below, on the panel's own spring. Staggered with
+   an inline animation-delay, so a page assembles rather than appears. */
+.vp-guest-rise {
+  animation: vp-guest-rise 720ms var(--motion-smooth, var(--vp-ease)) both;
+}
+
+@keyframes vp-guest-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* A card on the ground: the panel's own card depth, so it reads as raised in
+   both themes without a shadow colour of its own. */
+.vp-guest-card {
+  background: var(--vp-surface);
+  border: 1px solid var(--vp-hairline);
+  box-shadow: var(--depth-card);
+}
+
+/* What the invite hands over, in a circle of the accent's own tint. */
+.vp-guest-badge {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--vp-accent) 13%, transparent);
+  color: var(--vp-accent);
+}
+
+/* The terminal as a window on the ground. While the agent waits for an
+   answer its edge breathes in the waiting colour -- the one thing on the
+   page that should pull an eye from across the room. The glow is a
+   pseudo-element whose opacity moves, which the compositor does alone. */
+.vp-guest-window {
+  position: relative;
+  box-shadow: var(--depth-card);
+}
+
+.vp-guest-window::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--vp-state-waiting) 55%, transparent),
+    0 0 46px -4px color-mix(in oklab, var(--vp-state-waiting) 40%, transparent);
+  transition: opacity 500ms var(--vp-ease);
+}
+
+.vp-guest-window[data-waiting='true']::after {
+  animation: vp-guest-breathe 2.6s ease-in-out infinite;
+}
+
+@keyframes vp-guest-breathe {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Somebody is here: a ring that goes out from the dot and fades. Shape and
+   motion, never only the hue (red line 4). */
+.vp-guest-ping {
+  position: relative;
+}
+
+.vp-guest-ping::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 9999px;
+  border: 1px solid currentColor;
+  animation: vp-guest-ping 2.2s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+}
+
+@keyframes vp-guest-ping {
+  from {
+    opacity: 0.6;
+    transform: scale(0.55);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+
+/* The ended page's mark: rings going out from it, slowly, three times. */
+.vp-guest-ripple {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--vp-ink-3) 50%, transparent);
+  animation: vp-guest-ripple 3.6s cubic-bezier(0.2, 0.6, 0.3, 1) 3 both;
+}
+
+@keyframes vp-guest-ripple {
+  from {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2.2);
+  }
+}
+
+/* Without motion the rings stand still at half strength and the waiting
+   edge still shows, steady: the glow is the meaning, the breathing is only
+   emphasis. */
+@media (prefers-reduced-motion: reduce) {
+  .vp-guest-ring {
+    animation: none;
+    opacity: 0.7;
+  }
+  .vp-guest-window[data-waiting='true']::after {
+    opacity: 0.8;
+  }
+}

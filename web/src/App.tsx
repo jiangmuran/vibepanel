@@ -76,9 +76,12 @@ import { focusTerminal } from './components/focus'
 import { RestoreDialog } from './components/RestoreDialog'
 import { LaunchPicker } from './components/LaunchPicker'
 import { TempChip } from './components/TempChip'
+import { SessionTitle } from './components/collab/SessionCard'
+import { TakeoverPrompt } from './components/collab/TakeoverPrompt'
+import { collabCardOpen, followCollab } from './components/collab/store'
 import { filesFrom, uploadErrorText } from './components/upload'
 import { copyTextInGesture } from './clipboard'
-import { notifyOnArchivedWaiting, notifyOnNotice, notifyOnResourceAlert, notifyOnWaiting } from './notify'
+import { notifyOnArchivedWaiting, notifyOnCollab, notifyOnNotice, notifyOnResourceAlert, notifyOnWaiting } from './notify'
 import { readSkipped, shouldNotice, writeSkipped } from './components/updateView'
 import { t, useLang } from './i18n'
 import { useScreenKeeper } from './wakeLock'
@@ -550,6 +553,44 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
           n.level === 'say' ? 'notice.say' : n.level === 'warn' ? 'notice.warn' : n.level === 'ask' ? 'notice.ask' : n.level === 'file' ? 'notice.file' : 'notice.info'
         showToast({ kind: n.level === 'warn' ? 'error' : 'info', key, params: { name: safeText(name) }, detail: n.text })
         notifyOnNotice(n, document.hasFocus())
+      }),
+    [socket],
+  )
+
+  // A session shared with somebody (docs/collab.md): the list follows the
+  // socket, and what a guest did is said where the owner is looking. A guest
+  // opening the invite and a guest typing are news; a suggestion is a
+  // question, so it also notifies a page that is not in front. The guest's
+  // words are detail, never a key's params.
+  useEffect(() => followCollab(socket), [socket])
+  useEffect(
+    () =>
+      socket.onCollab((e) => {
+        if (e.kind === 'changed') return
+        // The card for this session is open in front of the owner and shows
+        // this news itself -- who is here, what is waiting -- and a toast
+        // would cover it on a phone. Only that news: a line typed or a guest
+        // starting to type is on no card, and suppressing those said nothing.
+        const onCard = e.kind === 'joined' || e.kind === 'proposal'
+        if (onCard && collabCardOpen() === e.sessionId && document.hasFocus()) return
+        const s = sessionsRef.current.find((x) => x.id === e.sessionId)
+        const name = safeText(e.label || t('collab.someone'))
+        // A takeover request is answered in its own prompt, which a toast
+        // would only repeat; a page in the background hears of it too.
+        if (e.kind === 'takeover') {
+          notifyOnCollab('collab.notifyTakeover', e, s ? sessionLabel(s) : '', document.hasFocus())
+          return
+        }
+        const key =
+          e.kind === 'joined'
+            ? 'collab.toast.joined'
+            : e.kind === 'proposal'
+              ? 'collab.toast.proposal'
+              : e.kind === 'typing'
+                ? 'collab.toast.typing'
+                : 'collab.toast.sent'
+        showToast({ kind: 'info', key, params: { name }, detail: e.text || (s ? sessionLabel(s) : undefined) })
+        if (e.kind === 'proposal') notifyOnCollab('collab.notifyProposal', e, s ? sessionLabel(s) : '', document.hasFocus())
       }),
     [socket],
   )
@@ -1717,9 +1758,7 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
                 exitStatus={current.exitStatus}
                 onToggle={(st) => void guard(() => api.patchSession(current.id, { state: st }))}
               />
-              <span data-testid="session-title" className="min-w-0 truncate text-vp-base font-semibold tracking-tight">
-                {labelOf(current)}
-              </span>
+              <SessionTitle session={current} label={labelOf(current)} narrow={narrow} />
               {/* A temporary session's project is not a project, so where the
                   project's name would be it has its marker instead, on a
                   phone too. */}
@@ -1774,20 +1813,11 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
                   {t('restore.badge')}
                 </span>
               )}
-              {!narrow && (
-                <span
-                  data-testid="grid-size"
-                  title={t('app.gridSize')}
-                  className="ml-auto shrink-0 rounded-md bg-surface-2 px-1.5 py-0.5 font-mono tabular text-vp-xs text-ink-2"
-                >
-                  {current.cols}×{current.rows}
-                </span>
-              )}
             </>
           ) : (
             <span className="text-vp-base text-ink-2">{t('app.noSessionShort')}</span>
           )}
-          <span className={`vp-divider ${narrow || !current ? 'ml-auto' : 'ml-2'}`} aria-hidden="true" />
+          <span className="vp-divider ml-auto" aria-hidden="true" />
           <div className="ml-0.5 flex shrink-0 items-center gap-0.5">
             <button
               type="button"
@@ -2107,6 +2137,12 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
         {/* Before the phone's compose box and key bar, and after the terminal:
             on a narrow screen the stack anchors itself here. See ToastStack. */}
         <ToastStack narrow={narrow} />
+        <TakeoverPrompt
+          sessionName={(id) => {
+            const s = state.sessions.find((x) => x.id === id)
+            return s ? labelOf(s) : ''
+          }}
+        />
 
         {current && narrow && (
           <>

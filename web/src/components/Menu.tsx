@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { MoreHorizontal } from 'lucide-react'
+import { Check, MoreHorizontal } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
 import { t } from '../i18n'
@@ -210,7 +210,10 @@ export function Menu({ items, label, testid }: { items: MenuItem[]; label?: stri
               const inside = (
                 <>
                   {Icon && <Icon size={13} className="shrink-0 opacity-80" />}
-                  <span className="min-w-0 truncate">{safeText(item.label)}</span>
+                  <span className="min-w-0 flex-1 truncate">{safeText(item.label)}</span>
+                  {/* A toggle that is on says so where the eye ends the line;
+                      aria-checked alone drew nothing. */}
+                  {item.href === undefined && item.checked && <Check size={13} className="shrink-0 text-accent" />}
                 </>
               )
               // Keyed by what identifies the action rather than by what it

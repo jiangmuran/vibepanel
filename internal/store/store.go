@@ -1393,6 +1393,56 @@ var migrations = []migration{
 		}
 		return nil
 	}},
+	// v40: sharing a session with a person (docs/collab.md).
+	//
+	// One row is an invite until it is claimed and a seat after: the owner's
+	// list is one list either way ("not opened yet" is a seat with no
+	// cookie), and a claim is one UPDATE that clears invite_hash in the same
+	// statement that sets cookie_hash, so the invite cannot be claimed twice.
+	//
+	// Cascades from the session on purpose, the opposite of the chat tables:
+	// a credential whose session is gone must do nothing, and the cheapest
+	// way to be sure of that is for it not to exist. Neither table is
+	// consulted by currentUser (red line 8's reasoning, applied again).
+	{"040-collab-seats", func(tx *sql.Tx) error {
+		for _, stmt := range []string{
+			`CREATE TABLE IF NOT EXISTS collab_seats (
+			     id            TEXT PRIMARY KEY,
+			     session_id    TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+			     level         TEXT NOT NULL,
+			     label         TEXT NOT NULL DEFAULT '',
+			     invite_hash   BLOB UNIQUE,
+			     code_hash     TEXT NOT NULL DEFAULT '',
+			     code_failures INTEGER NOT NULL DEFAULT 0,
+			     cookie_hash   BLOB UNIQUE,
+			     device        TEXT NOT NULL DEFAULT '',
+			     only_online   INTEGER NOT NULL DEFAULT 0,
+			     claim_by      INTEGER NOT NULL,
+			     expires_at    INTEGER NOT NULL,
+			     created_at    INTEGER NOT NULL,
+			     claimed_at    INTEGER NOT NULL DEFAULT 0,
+			     last_seen_at  INTEGER NOT NULL DEFAULT 0
+			 )`,
+			`CREATE INDEX IF NOT EXISTS idx_collab_seats_session ON collab_seats(session_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_collab_seats_expiry ON collab_seats(expires_at)`,
+			`CREATE TABLE IF NOT EXISTS collab_proposals (
+			     id         TEXT PRIMARY KEY,
+			     seat_id    TEXT NOT NULL REFERENCES collab_seats(id) ON DELETE CASCADE,
+			     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+			     text       TEXT NOT NULL,
+			     state      TEXT NOT NULL,
+			     created_at INTEGER NOT NULL,
+			     decided_at INTEGER NOT NULL DEFAULT 0
+			 )`,
+			`CREATE INDEX IF NOT EXISTS idx_collab_proposals_seat ON collab_proposals(seat_id, created_at)`,
+			`CREATE INDEX IF NOT EXISTS idx_collab_proposals_session ON collab_proposals(session_id, state)`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil {
+				return fmt.Errorf("%s: %w", stmt, err)
+			}
+		}
+		return nil
+	}},
 }
 
 // scanner is *sql.Row and *sql.Rows both, so one scan function serves a

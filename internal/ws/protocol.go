@@ -285,6 +285,11 @@ const (
 	// on every open page, and a browser notification when the page is not
 	// in front. An event, not part of the snapshot: it happened once.
 	MsgNotice = "notice"
+
+	// MsgCollab says something about sharing changed: an invite claimed, a
+	// proposal waiting, a guest's line typed. The page refetches the list;
+	// "proposal" and "sent" carry the words so it can say who wrote what.
+	MsgCollab = "collab"
 )
 
 // AllServerMessages and AllClientMessages exist so the two ends of this
@@ -298,7 +303,7 @@ const (
 var (
 	AllServerMessages = []string{
 		MsgSubscribed, MsgSize, MsgClipboard, MsgTitle, MsgExit,
-		MsgDropped, MsgError, MsgPong, MsgState, MsgPanel, MsgResources, MsgNotice,
+		MsgDropped, MsgError, MsgPong, MsgState, MsgPanel, MsgResources, MsgNotice, MsgCollab,
 	}
 	AllClientMessages = []string{
 		MsgSubscribe, MsgUnsubscribe, MsgResize, MsgTakeControl, MsgPing,

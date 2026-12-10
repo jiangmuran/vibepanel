@@ -432,3 +432,55 @@ func TestCatchUpAfterRingOverflowDoesNotDropOnNextLiveOutput(t *testing.T) {
 		}
 	}
 }
+
+// A guest who took the grid with the owner's leave gives it back to the
+// owner, at once: not frozen at the guest's size for the grace period, which
+// is what leaving does, and not to another guest, or to a tab behind others.
+func TestHandingBackABorrowedGridGivesItToTheOwnerAtOnce(t *testing.T) {
+	live := attachedFor(t, "vp_vis_handback")
+
+	desktop, _ := live.Subscribe("desktop")
+	defer live.Unsubscribe(desktop)
+	other, _ := live.SubscribeView("collab:b:2", false, false, Resume{})
+	defer live.Unsubscribe(other)
+	back, _ := live.SubscribeView("laptop", false, true, Resume{})
+	defer live.Unsubscribe(back)
+	guest, _ := live.SubscribeView("collab:a:1", false, true, Resume{})
+
+	if err := live.TakeControl("collab:a:1", 70, 20); err != nil {
+		t.Fatalf("TakeControl: %v", err)
+	}
+	notGuest := func(id string) bool { return len(id) < 7 || id[:7] != "collab:" }
+
+	// Someone other than the holder cannot end it.
+	live.HandBack("collab:b:2", "desktop", notGuest)
+	if got := live.Controller(); got != "collab:a:1" {
+		t.Fatalf("controller = %q after a non-holder handed back, want the guest still", got)
+	}
+
+	live.HandBack("collab:a:1", "nobody-here", notGuest)
+	if got := live.Controller(); got != "desktop" {
+		t.Fatalf("controller = %q, want %q: the owner's window in front, not another guest "+
+			"and not a tab in the background", got, "desktop")
+	}
+	live.Unsubscribe(guest)
+	if got := live.Controller(); got != "desktop" {
+		t.Errorf("controller = %q after the guest left, want it to stay with the owner", got)
+	}
+
+	// With nobody to hand it to, it is unowned with no freeze: the next
+	// window to arrive has it.
+	if err := live.TakeControl("collab:b:2", 60, 20); err != nil {
+		t.Fatalf("TakeControl: %v", err)
+	}
+	live.Unsubscribe(desktop)
+	live.HandBack("collab:b:2", "desktop", notGuest)
+	if got := live.Controller(); got != "" {
+		t.Fatalf("controller = %q, want nobody", got)
+	}
+	phone, _ := live.Subscribe("phone")
+	defer live.Unsubscribe(phone)
+	if got := live.Controller(); got != "phone" {
+		t.Errorf("controller = %q, want %q: a handed-back grid is not one somebody is coming back to", got, "phone")
+	}
+}

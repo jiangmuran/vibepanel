@@ -127,7 +127,10 @@ type Server struct {
 	// pdl is the declared downloads: plugindownload.go.
 	pdl pluginDownloadState
 	// ntc is the per-session rate on say and notify: notices.go.
-	ntc        noticeState
+	ntc noticeState
+	// collab is who has a guest screen open and how fast each seat acts:
+	// collabhub.go.
+	collab     collabState
 	serviceCtx context.Context
 	// streams is what EndStreams closes: streams.go.
 	streams streamStop
@@ -514,6 +517,11 @@ func (s *Server) Routes() http.Handler {
 		s.registerPluginInboundRoute(r)
 		s.registerPluginHTTPRoute(r)
 		s.registerMeRoutes(r)
+		// A guest's seat on a shared session: its own credential, its own
+		// table, the same placement as the share routes, and which of its
+		// routes answer is the capability table's decision. See collab.go
+		// and docs/collab.md.
+		s.registerCollabSeatRoutes(r)
 
 		// Everything else needs a session. This panel hands out a writable
 		// terminal; there is no such thing as a harmless unauthenticated
@@ -562,6 +570,10 @@ func (s *Server) Routes() http.Handler {
 			// one, which is the property that keeps one leaked link from
 			// becoming a supply of them.
 			s.registerShareAdminRoutes(r)
+			// Sharing one session with a person: invites, seats and
+			// proposals, made and decided from here. A seat cannot make
+			// another seat.
+			s.registerCollabOwnerRoutes(r)
 			// Share pages: made, previewed, published and pointed at from
 			// here, by somebody signed in. Nothing about a page is editable
 			// through a share token.
@@ -629,6 +641,11 @@ func (s *Server) Routes() http.Handler {
 	// The token in the path is the capability, for a reason measured rather
 	// than chosen: see the note in preview.go.
 	s.registerPreviewRoutes(r)
+
+	// The guest page. Before the catch-all, which would answer /c/ with the
+	// panel's own index.html -- the sign-in page, one click from a door the
+	// guest has no business at.
+	s.registerCollabPageRoutes(r)
 
 	// A share page's files. Before the SPA's catch-all, which must never answer
 	// `/share/<token>`. Red line 8 counts these routes; see sharepage.go.
@@ -2531,6 +2548,7 @@ func (s *Server) Poll(ctx context.Context) {
 			// falling behind, not the panel losing track of the sessions, and
 			// saying "the panel has stopped recording what the sessions are
 			// doing" would be false.
+			s.sweepCollab(ctx)
 			if n, err := s.DB.TrimAuditLog(ctx, keep); err != nil {
 				if ctx.Err() == nil {
 					s.Log.Warn("trim audit log", "err", err)
@@ -2560,6 +2578,12 @@ func (s *Server) Poll(ctx context.Context) {
 			s.snapMu.Unlock()
 			if changed && s.Hub != nil {
 				s.Hub.Broadcast(payload)
+			}
+			if changed {
+				// A session's state is what decides whether a guest's keys
+				// work, so a guest learns of a change on the tick it happened
+				// rather than on its own recheck.
+				s.collab.wakeAll()
 			}
 		}
 	}

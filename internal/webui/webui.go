@@ -166,7 +166,24 @@ func (h spaHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h spaHandler) serveIndex(w http.ResponseWriter, r *http.Request) {
-	f, err := h.fsys.Open("index.html")
+	h.serveHTML(w, r, "index.html")
+}
+
+// Page serves one HTML entry of the build, whatever the path: the guest page
+// of a shared session is collab.html under /c/ and /c/{seat}, a front-end
+// root of its own (docs/collab.md) that never falls back to index.html.
+func Page(staticDir, name string) http.Handler {
+	h, ok := Handler(staticDir).(spaHandler)
+	if !ok {
+		panic("webui: Handler is not a spaHandler")
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.serveHTML(w, r, name)
+	})
+}
+
+func (h spaHandler) serveHTML(w http.ResponseWriter, r *http.Request, name string) {
+	f, err := h.fsys.Open(name)
 	if err != nil {
 		http.Error(w, "frontend not built; run `npm run build` in web/ or pass --static-dir",
 			http.StatusServiceUnavailable)
@@ -183,8 +200,8 @@ func (h spaHandler) serveIndex(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "frontend unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	setCacheHeaders(w, "index.html")
-	h.serveContent(w, r, "index.html", st, rs)
+	setCacheHeaders(w, name)
+	h.serveContent(w, r, name, st, rs)
 }
 
 // setCacheHeaders caches fingerprinted assets hard and index.html not at all.
@@ -193,7 +210,7 @@ func (h spaHandler) serveIndex(w http.ResponseWriter, r *http.Request) {
 // cache forever. index.html is the one file that must be re-fetched, because it
 // is what points at the new hashes after an upgrade.
 func setCacheHeaders(w http.ResponseWriter, name string) {
-	if name == "index.html" {
+	if strings.HasSuffix(name, ".html") && !strings.Contains(name, "/") {
 		w.Header().Set("Cache-Control", "no-cache")
 		return
 	}

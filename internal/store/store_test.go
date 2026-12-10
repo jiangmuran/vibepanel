@@ -1396,6 +1396,7 @@ var migrationHistory = []string{
 	"036-usage-retain-and-dedupe", "037-share-protection-and-access",
 	"038-ephemeral-projects",
 	"039-ephemeral-upgrade-grace",
+	"040-collab-seats",
 }
 
 func TestMigrationNamesAreAppendOnly(t *testing.T) {

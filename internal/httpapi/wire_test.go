@@ -445,12 +445,31 @@ func TestEveryAuditEventIsAccountedFor(t *testing.T) {
 		"profile.updated":        true,
 		"profile.restored":       true,
 		"setup.completed":        true,
-		"share.created":          true,
-		"share.locked":           true,
-		"share.rejected":         true,
-		"share.revoked":          true,
-		"share.unlocked":         true,
-		"share.updated":          true,
+		// Sharing a session with a person (docs/collab.md). One prefix for
+		// everything about seats, the owner's decisions and the guest's
+		// actions alike: "what did the people I shared with do" is one
+		// GROUP BY. The guest's rows carry the seat and what was typed.
+		"collab.invited":        true,
+		"collab.claimed":        true,
+		"collab.claim_failed":   true,
+		"collab.level_changed":  true,
+		"collab.revoked":        true,
+		"collab.keys":           true,
+		"collab.proposed":       true,
+		"collab.approved":       true,
+		"collab.rejected":       true,
+		"collab.sent":           true,
+		"collab.typing":         true,
+		"collab.takeover_asked": true,
+		"collab.takeover_allow": true,
+		"collab.takeover_deny":  true,
+		"collab.takeover_end":   true,
+		"share.created":         true,
+		"share.locked":          true,
+		"share.rejected":        true,
+		"share.revoked":         true,
+		"share.unlocked":        true,
+		"share.updated":         true,
 		// What a link draws and its page's settings on it. `share.` rather
 		// than `page.`: the question they answer is "what did this screen
 		// start showing", which is a question about the link.

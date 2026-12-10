@@ -28,6 +28,8 @@ const EXPECTED_UNIMPORTED = new Set([
   'main.tsx', // the entry point; index.html loads it by URL
   'vite-env.d.ts', // ambient types, referenced by tsc rather than imported
   'panes-harness.tsx', // panes-harness.html loads it; it ships nowhere
+  'collab-main.tsx', // collab.html loads it: the guest page's own root
+  'collab-harness.tsx', // collab-harness.html loads it; it ships nowhere
 ])
 
 function walk(dir: string): string[] {
