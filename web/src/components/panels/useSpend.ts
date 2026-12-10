@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { api } from '../../protocol/api'
 import type { TokenUsage } from '../../protocol/wire'
+import { usageArrived } from './tokens'
 
 /** How often the reading refreshes while any of it is on screen. */
 const POLL_MS = 20000
@@ -56,7 +57,7 @@ export function useSpend(): Spend {
       try {
         const next = await api.tokenUsage({ days: SPEND_SPAN })
         if (!cancelled) {
-          setData(next)
+          setData(usageArrived(next))
           setNow(Math.floor(Date.now() / 1000))
           setError(null)
         }
@@ -78,7 +79,7 @@ export function useSpend(): Spend {
       .refreshTokenUsage()
       .then(() => api.tokenUsage({ days: SPEND_SPAN }))
       .then((next) => {
-        setData(next)
+        setData(usageArrived(next))
         setNow(Math.floor(Date.now() / 1000))
         setError(null)
       })

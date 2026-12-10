@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"path/filepath"
 	"sort"
@@ -24,6 +25,52 @@ import (
 func (s *Server) registerTokenRoutes(r chi.Router) {
 	r.Get("/token-usage", s.handleTokenUsage)
 	r.Post("/token-usage/refresh", s.handleTokenUsageRefresh)
+	r.Get("/token-usage/settings", s.handleGetTokenUsageSettings)
+	r.Put("/token-usage/settings", s.handlePutTokenUsageSettings)
+}
+
+// countCacheReadsKey is whether the total the panel shows counts cache reads.
+//
+// Absent is on: that is what the total meant before the setting existed, and
+// a panel that changed its headline number on upgrade, with nobody having
+// asked, would read as the history having changed. Off, the total is fresh
+// input, cache writes and output -- only what was not served from the cache.
+// A cache read is the conversation's context read again on every turn, so
+// with it the total mostly measures how long the conversations were.
+//
+// Nothing is re-read when it changes. All four columns are stored for every
+// row and the total is added up when asked for, so the next request is
+// already in the other mode.
+const countCacheReadsKey = "usage.countCacheReads"
+
+// countCacheReads reads the setting. An unreadable setting is the default.
+func (s *Server) countCacheReads(ctx context.Context) bool {
+	v, err := s.DB.GetSetting(ctx, countCacheReadsKey, "1")
+	return err != nil || v != "0"
+}
+
+type tokenUsageSettings struct {
+	CountCacheReads bool `json:"countCacheReads"`
+}
+
+func (s *Server) handleGetTokenUsageSettings(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, tokenUsageSettings{CountCacheReads: s.countCacheReads(r.Context())})
+}
+
+func (s *Server) handlePutTokenUsageSettings(w http.ResponseWriter, r *http.Request) {
+	var req tokenUsageSettings
+	if !decode(w, r, &req) {
+		return
+	}
+	v := "1"
+	if !req.CountCacheReads {
+		v = "0"
+	}
+	if err := s.DB.SetSetting(r.Context(), countCacheReadsKey, v); err != nil {
+		s.writeStoreErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, req)
 }
 
 // tokens returns the ingester, or nil when the panel was built without one.
@@ -99,6 +146,10 @@ type tokenUsageResponse struct {
 	From  string `json:"from"`
 	To    string `json:"to"`
 	Days  int    `json:"days"`
+	// CountCacheReads says which total the browser is to show: every
+	// figure it draws is added up from the four columns there, so the
+	// setting has to arrive with the numbers it applies to.
+	CountCacheReads bool `json:"countCacheReads"`
 
 	Total      store.UsageTotals       `json:"total"`
 	ByDay      []store.UsageDay        `json:"byDay"`
@@ -206,7 +257,9 @@ func (s *Server) handleTokenUsage(w http.ResponseWriter, r *http.Request) {
 	today := dayIn(loc, now)
 	from := dayShift(loc, now, -(days - 1))
 
-	ranged := store.UsageFilter{From: from, To: today, Tool: tool, CWDPrefix: cwdPrefix, Exclude: exclude}
+	withCache := s.countCacheReads(ctx)
+	ranged := store.UsageFilter{From: from, To: today, Tool: tool, CWDPrefix: cwdPrefix, Exclude: exclude,
+		NoCacheRead: !withCache}
 	// The heatmap is deliberately not narrowed by the range control. It is the
 	// "how has this year gone" view, and a 53-week grid holding seven days of
 	// data is not a smaller version of that -- it is a broken one.
@@ -221,7 +274,8 @@ func (s *Server) handleTokenUsage(w http.ResponseWriter, r *http.Request) {
 
 	out := tokenUsageResponse{
 		Today: today, From: from, To: today, Days: days,
-		SessionLimit: usage.SessionLimit(),
+		CountCacheReads: withCache,
+		SessionLimit:    usage.SessionLimit(),
 		// An empty list, not nil. Until the first pass finishes there is
 		// nothing to append here, and a nil slice marshals as JSON null while
 		// the browser's interface declares an array -- so the value that
@@ -280,7 +334,7 @@ func (s *Server) handleTokenUsage(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreErr(w, err)
 		return
 	}
-	out.Projects = groupByProject(dirs, projects)
+	out.Projects = groupByProject(dirs, projects, withCache)
 
 	sessions, count, err := s.DB.UsageBySession(ctx, ranged, usage.SessionLimit())
 	if err != nil {
@@ -389,7 +443,7 @@ func nestedProjects(dir string, projects []store.Project) []string {
 // The catch-all row is the point. Agents get run in directories the panel has
 // never been told about, and dropping those would make the project table
 // disagree with the total above it by an amount nothing explains.
-func groupByProject(dirs []store.UsageDirectory, projects []store.Project) []tokenUsageProject {
+func groupByProject(dirs []store.UsageDirectory, projects []store.Project, withCache bool) []tokenUsageProject {
 	byID := map[string]*tokenUsageProject{}
 	var outside tokenUsageProject
 
@@ -419,7 +473,7 @@ func groupByProject(dirs []store.UsageDirectory, projects []store.Project) []tok
 	for _, row := range byID {
 		out = append(out, *row)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Total() > out[j].Total() })
+	sort.Slice(out, func(i, j int) bool { return out[i].Counted(withCache) > out[j].Counted(withCache) })
 	if outside.Total() > 0 {
 		// Always last: it is a residue, not a project, and sorting it into the
 		// middle of the list would read as one.

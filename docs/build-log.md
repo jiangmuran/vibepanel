@@ -31172,3 +31172,44 @@ Mutation-checked: the response's model, the parent fallback, the step-0
 restriction and the depth each turn a test red when removed. A `seen` set
 against cycles did not, because the depth bound already ends one, and was
 taken out.
+
+
+## 2026-12-09 — A switch for whether the token total counts cache reads
+
+The total the spend view shows is fresh input + output + cache reads + cache
+writes, and on this machine cache reads are 96% of it: 52.2B of the reading,
+against 0.84B fresh input, 0.98B cache writes and 0.21B output. A cache read
+is the conversation's context read again on every turn, so with it the total
+mostly says how long the conversations were. Asked whether the figure should
+mean only what missed the cache, the answer was a setting, on by default, so
+nothing changes for anyone who does not go looking.
+
+`usage.countCacheReads` in the settings table; `GET`/`PUT
+/api/token-usage/settings`, beside the endpoint it governs rather than under
+`/api/settings/tokens`, which is API credentials. Off, every total is input +
+output + cache writes. Nothing is re-read: all four columns are stored per
+row and the total is added up when asked for, so the next answer is already
+in the other mode. What follows it:
+
+- The token-usage answer carries `countCacheReads`, and the browser's
+  `totalOf` follows the last answer's value. Module state rather than an
+  argument on purpose: a total is added up in a dozen places, and an
+  argument each had to remember is a figure that disagrees with the one
+  beside it. Every answer passes through `usageArrived` before it is stored.
+- The ranked queries (projects, sessions, models, directories) sort by the
+  same total, so the biggest row is first by what is shown.
+- Share snapshots: every `total` follows the owner's setting, and
+  `spend.countsCacheReads` says which, in the SDK's types too. The setting is
+  part of the snapshot cache's key, so turning it does not wait out the cache.
+- The headline reads 「总量（不含缓存读取）」 when off, and the breakdown keeps
+  cache reads in its legend with 「不计入总量」 beside them, with no segment in
+  the bar, since a segment is a share of the total.
+
+The switch is under 面板 → Token 统计: a fact about the server, which every
+viewer and every share link sees, not a preference of one browser.
+
+Mutation-checked: the default, the store's ordering, the project sort, the
+response field, the share cache key, the share totals for days, buckets and
+models, the frontend flag and its "no field means on" reading each turn a test
+red when removed. `render-check` unticks the switch in the settings page and
+reads the total card and the breakdown.

@@ -253,6 +253,19 @@ type UsageFilter struct {
 	// filtered total was 176M, 77M of which the table put on the project
 	// inside it. The sum of the per-project views was more than was spent.
 	Exclude []string
+	// NoCacheRead ranks by a total that leaves cache reads out, the panel's
+	// setting of the same name (countCacheReadsKey in httpapi). It decides only the
+	// order of the ranked queries; every row still carries all four columns.
+	NoCacheRead bool
+}
+
+// orderTotal is the expression the ranked queries sort by: the same total
+// the panel shows, so the biggest row by that total is first.
+func (f UsageFilter) orderTotal() string {
+	if f.NoCacheRead {
+		return "SUM(input) + SUM(output) + SUM(cache_write)"
+	}
+	return "SUM(input) + SUM(output) + SUM(cache_read) + SUM(cache_write)"
 }
 
 func (f UsageFilter) where() (string, []any) {
@@ -304,6 +317,18 @@ type UsageTotals struct {
 
 // Total is every token the rows were billed for, cache included.
 func (u UsageTotals) Total() int64 { return u.Input + u.Output + u.CacheRead + u.CacheWrite }
+
+// Counted is the total the panel shows: Total, or Total without cache reads
+// when the panel is set not to count them. A cache read is the same context
+// read again on every turn, so on a long conversation it is nearly all of
+// Total; some people want the figure to mean only what was not served from
+// the cache.
+func (u UsageTotals) Counted(cacheRead bool) int64 {
+	if cacheRead {
+		return u.Total()
+	}
+	return u.Input + u.Output + u.CacheWrite
+}
 
 // UsageDay is one calendar day's spend.
 type UsageDay struct {
@@ -439,7 +464,7 @@ func (d *DB) UsageBySession(ctx context.Context, f UsageFilter, limit int) ([]Us
 		       SUM(input), SUM(output), SUM(cache_read), SUM(cache_write), SUM(requests)
 		FROM usage_daily` + where + `
 		GROUP BY tool, agent_session
-		ORDER BY SUM(input) + SUM(output) + SUM(cache_read) + SUM(cache_write) DESC
+		ORDER BY ` + f.orderTotal() + ` DESC
 		LIMIT ?`
 	rows, err := d.sql.QueryContext(ctx, q, append(append([]any{}, args...), limit)...)
 	if err != nil {
@@ -482,7 +507,7 @@ func (d *DB) UsageByDirectory(ctx context.Context, f UsageFilter) ([]UsageDirect
 		SELECT cwd, SUM(input), SUM(output), SUM(cache_read), SUM(cache_write), SUM(requests)
 		FROM usage_daily`+where+`
 		GROUP BY cwd
-		ORDER BY SUM(input) + SUM(output) + SUM(cache_read) + SUM(cache_write) DESC`, args...)
+		ORDER BY `+f.orderTotal()+` DESC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: usage directories: %w", err)
 	}
@@ -518,7 +543,7 @@ func (d *DB) UsageByModel(ctx context.Context, f UsageFilter) ([]UsageModel, err
 		SELECT model, SUM(input), SUM(output), SUM(cache_read), SUM(cache_write), SUM(requests)
 		FROM usage_daily`+where+`
 		GROUP BY model
-		ORDER BY SUM(input) + SUM(output) + SUM(cache_read) + SUM(cache_write) DESC`, args...)
+		ORDER BY `+f.orderTotal()+` DESC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: usage by model: %w", err)
 	}

@@ -159,6 +159,7 @@ project and by tool.
              {"tool": "codex", "root": "/home/me/.codex/sessions", "found": false,
               "absent": true, "problem": "not found", "files": 0, "bytes": 0, "skipped": 0}],
  "today": "2026-08-27", "from": "2026-07-29", "to": "2026-08-27", "days": 30,
+ "countCacheReads": true,
  "total": {"input": 91234, "output": 5954333, "cacheRead": 812004112,
            "cacheWrite": 44120983, "requests": 67339},
  "byDay":   [{"day": "2026-08-27", "input": 12, "output": 478564, "cacheRead": 0,
@@ -259,6 +260,16 @@ saying how many there were.
 Reads the transcripts again now. `202` with `{"started": true}`, or `started:
 false` when a pass was already running. It does not wait: a first pass over a
 year of history is seconds of disk, and the numbers arrive on the next `GET`.
+
+### `GET /api/token-usage/settings`
+### `PUT /api/token-usage/settings`
+
+`{"countCacheReads": true}`. Whether a total counts cache reads; on unless
+turned off. Off, a total is `input + output + cacheWrite`. The four columns
+are sent either way and nothing is re-read: the next `GET /api/token-usage`
+says which in `countCacheReads`, ranks its projects, sessions and models by
+that total, and share links' `spend` totals follow it too
+(`spend.countsCacheReads`).
 
 Transcript **contents** are never served by either endpoint. The panel reads
 counts and timestamps out of those files and nothing else leaves the machine.

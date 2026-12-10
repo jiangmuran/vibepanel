@@ -1,4 +1,4 @@
-import type { UsageDay, UsageTotals } from '../../protocol/wire'
+import type { TokenUsage, UsageDay, UsageTotals } from '../../protocol/wire'
 
 /**
  * The arithmetic and the layout behind the token panel, kept out of the
@@ -10,9 +10,39 @@ import type { UsageDay, UsageTotals } from '../../protocol/wire'
  * them apart is how they stop being different.
  */
 
-/** Every token an entry was billed for, cache included. */
+/**
+ * Whether totals count cache reads: the panel's setting, as the last
+ * token-usage answer carried it.
+ *
+ * Module state rather than an argument, on purpose. A total is added up in a
+ * dozen places -- the stats, the chart, the heatmap, every ranking, the side
+ * panel -- and an argument each of them had to remember is a figure that
+ * forgets it and disagrees with the one beside it. Every answer goes through
+ * usageArrived before it is stored, so the flag is set before anything that
+ * answer renders is drawn.
+ */
+let withCacheRead = true
+
+/** Records an answer's setting and returns the answer. A server from before
+ *  the setting sends no field, which means the old total. */
+export function usageArrived(data: TokenUsage): TokenUsage {
+  withCacheRead = data.countCacheReads !== false
+  return data
+}
+
+/** Whether the totals on screen include cache reads. */
+export function countsCacheReads(): boolean {
+  return withCacheRead
+}
+
+/**
+ * The total an entry shows: every token it was billed for, or every token
+ * but cache reads when the panel is set not to count them. A cache read is
+ * the context read again on every turn, so with it the total is mostly how
+ * long the conversations were.
+ */
 export function totalOf(t: UsageTotals): number {
-  return t.input + t.output + t.cacheRead + t.cacheWrite
+  return t.input + t.output + t.cacheWrite + (withCacheRead ? t.cacheRead : 0)
 }
 
 /**

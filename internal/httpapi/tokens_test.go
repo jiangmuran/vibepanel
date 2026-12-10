@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jiangmuran/vibepanel/internal/pages"
 	"github.com/jiangmuran/vibepanel/internal/store"
 )
 
@@ -492,4 +493,112 @@ func TestTheDailyModelChartUsesTheSameWindowAndProjectAsTheTotals(t *testing.T) 
 			t.Fatalf("%s: stacked chart %+v disagrees with total %+v", query, sum, out.Total)
 		}
 	}
+}
+
+// seedCached is seedTranscript with cache reads: the column the setting is
+// about.
+func seedCached(t *testing.T, srv *Server, name, cwd, day string, out, cacheRead int64) {
+	t.Helper()
+	root := srv.Tokens.Scanner.ClaudeRoot
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	line := fmt.Sprintf(`{"type":"assistant","timestamp":%q,"sessionId":%q,"cwd":%q,`+
+		`"requestId":"r-%s","message":{"id":"m-%s","model":"opus","usage":`+
+		`{"input_tokens":1,"output_tokens":%d,"cache_creation_input_tokens":0,`+
+		`"cache_read_input_tokens":%d}}}`, day+"T12:00:00.000Z", name, cwd, name, name, out, cacheRead)
+	if err := os.WriteFile(filepath.Join(root, name+".jsonl"), []byte(line+"\n"), 0o600); err != nil {
+		t.Fatalf("write transcript: %v", err)
+	}
+	srv.Tokens.RunNow(context.Background())
+}
+
+func getUsageJSON(t *testing.T, ts interface{ Client() *http.Client }, url string, into any) {
+	t.Helper()
+	res, err := ts.Client().Get(url)
+	if err != nil {
+		t.Fatalf("GET %s: %v", url, err)
+	}
+	defer res.Body.Close() //nolint:errcheck // test
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s: %d", url, res.StatusCode)
+	}
+	if err := json.NewDecoder(res.Body).Decode(into); err != nil {
+		t.Fatalf("decode %s: %v", url, err)
+	}
+}
+
+// Turning cache reads off changes what every ranking is ranked by, at once
+// and without a pass: the project table, the session table and a share
+// link's figures. "chatty" re-read a long context and produced little;
+// "busy" produced a lot from a short one. With cache reads counted chatty is
+// the bigger, and without them busy is.
+func TestTheCacheReadSettingReranksEverythingAtOnce(t *testing.T) {
+	ts, srv := newTestServer(t)
+	ctx := context.Background()
+	for _, p := range []struct{ id, path string }{{"p_chatty", "/chatty"}, {"p_busy", "/busy"}} {
+		if _, err := srv.DB.CreateProject(ctx, p.id, p.id, p.path); err != nil {
+			t.Fatalf("create project: %v", err)
+		}
+	}
+	today := time.Now().Format("2006-01-02")
+	seedCached(t, srv, "chatty", "/chatty", today, 10, 1000)
+	seedCached(t, srv, "busy", "/busy", today, 100, 0)
+
+	var set tokenUsageSettings
+	getUsageJSON(t, ts, ts.URL+"/api/token-usage/settings", &set)
+	if !set.CountCacheReads {
+		t.Fatal("cache reads are not counted by default; the total changed meaning on upgrade")
+	}
+
+	check := func(withCache bool, first, firstSession string, want int64) {
+		t.Helper()
+		var out tokenUsageResponse
+		getUsageJSON(t, ts, ts.URL+"/api/token-usage", &out)
+		if out.CountCacheReads != withCache {
+			t.Errorf("the response says countCacheReads=%v, want %v", out.CountCacheReads, withCache)
+		}
+		if len(out.Projects) < 2 || out.Projects[0].ID != first {
+			t.Errorf("projects ranked %+v, want %s first", out.Projects, first)
+		}
+		if len(out.Sessions) < 2 || out.Sessions[0].Session != firstSession {
+			t.Errorf("sessions ranked %+v, want %s first", out.Sessions, firstSession)
+		}
+		// The four columns arrive either way; only the total changes.
+		if out.Total.CacheRead != 1000 {
+			t.Errorf("cache reads sent as %d, want 1000 whatever the setting", out.Total.CacheRead)
+		}
+
+		needs := pages.Needs{Spend: true, SpendDays: 7, SpendModels: true}
+		snap := srv.shareSpendFor(ctx, nil, nil, true, needs, scopeOf{kind: store.ShareWhole})
+		if snap.CountsCacheReads != withCache {
+			t.Errorf("a share link says countsCacheReads=%v, want %v", snap.CountsCacheReads, withCache)
+		}
+		if snap.Today.Total != want {
+			t.Errorf("a share link's today is %d, want %d", snap.Today.Total, want)
+		}
+		if n := len(snap.Days); n == 0 || snap.Days[n-1].Total != want {
+			t.Errorf("a share link's last day bar is %+v, want a total of %d", snap.Days, want)
+		}
+		if len(snap.Models) != 1 || snap.Models[0].Total != want {
+			t.Errorf("a share link's models are %+v, want one totalling %d", snap.Models, want)
+		}
+	}
+	check(true, "p_chatty", "chatty", 1+10+1000+1+100)
+
+	req, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/token-usage/settings",
+		strings.NewReader(`{"countCacheReads":false}`))
+	req.Header.Set("Content-Type", "application/json")
+	res, err := ts.Client().Do(req)
+	if err != nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("PUT: %v %v", err, res)
+	}
+	_ = res.Body.Close()
+	getUsageJSON(t, ts, ts.URL+"/api/token-usage/settings", &set)
+	if set.CountCacheReads {
+		t.Fatal("the setting did not stay off")
+	}
+	// No pass in between, and the share answer cached a moment ago is not
+	// what comes back.
+	check(false, "p_busy", "busy", 1+10+1+100)
 }

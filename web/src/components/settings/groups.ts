@@ -110,6 +110,7 @@ export const SETTINGS_SECTIONS = [
   'status',
   'fleet',
   'storage',
+  'tokenCount',
   'env',
   'restart',
   'theme',
@@ -175,6 +176,9 @@ export const SECTION_GROUP: Record<SettingsSection, SettingsGroup> = {
   // Facts about the installation, like status above it: where it writes and
   // on which disk. Two of the places can be moved here.
   storage: 'panel',
+  // How the server adds up the token figures it reports, for every viewer
+  // and every share link: a fact about the panel, not this browser.
+  tokenCount: 'panel',
   // Above the restart button on purpose: these take effect on the next start,
   // and the two controls are one sentence.
   timezone: 'panel',
