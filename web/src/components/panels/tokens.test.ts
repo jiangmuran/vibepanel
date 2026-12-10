@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
-import { compact, levelOf, levels, monthLabels, totalOf, weeks } from './tokens'
-import type { UsageDay } from '../../protocol/wire'
+import { compact, countsCacheReads, levelOf, levels, monthLabels, totalOf, usageArrived, weeks } from './tokens'
+import type { TokenUsage, UsageDay } from '../../protocol/wire'
 
 function day(d: string, total: number): UsageDay {
   return { day: d, input: total, output: 0, cacheRead: 0, cacheWrite: 0, requests: 1 }
@@ -101,5 +101,38 @@ describe('the year grid', () => {
     for (let i = 1; i < labels.length; i++) {
       expect(labels[i].index - labels[i - 1].index).toBeGreaterThanOrEqual(3)
     }
+  })
+})
+
+/** Only the field usageArrived reads; the rest of an answer is irrelevant to it. */
+const answer = (countCacheReads?: boolean) => ({ countCacheReads }) as unknown as TokenUsage
+
+describe('the cache-read setting', () => {
+  afterEach(() => {
+    usageArrived(answer(true))
+  })
+
+  it('leaves cache reads out of every total once an answer says so', () => {
+    const row = { input: 1, output: 2, cacheRead: 4, cacheWrite: 8, requests: 99 }
+    usageArrived(answer(false))
+    expect(countsCacheReads()).toBe(false)
+    expect(totalOf(row)).toBe(11)
+    usageArrived(answer(true))
+    expect(totalOf(row)).toBe(15)
+  })
+
+  it('keeps the old total for a server that sends no setting', () => {
+    usageArrived(answer(false))
+    usageArrived(answer(undefined))
+    expect(countsCacheReads()).toBe(true)
+  })
+
+  // The heatmap is drawn from totalOf too, so a day that was nothing but
+  // cache reads is an empty square once they are not counted.
+  it('reaches the heatmap', () => {
+    const cached: UsageDay = { day: '2026-03-10', input: 0, output: 0, cacheRead: 500, cacheWrite: 0, requests: 1 }
+    usageArrived(answer(false))
+    const cell = weeks([cached], '2026-03-10', 7).flatMap((w) => w.cells).find((c) => c?.day === '2026-03-10')
+    expect(cell?.total).toBe(0)
   })
 })

@@ -2,6 +2,7 @@ import { EnvSettings } from './EnvSettings'
 import { TimeZone } from './TimeZone'
 import { StorageSettings } from './StorageSettings'
 import { RestartPanel } from './RestartPanel'
+import { TokenCountSettings } from './TokenCountSettings'
 import type { SettingsInfo } from '../../protocol/wire'
 import { FleetSection } from './FleetSection'
 import { t } from '../../i18n'
@@ -117,6 +118,7 @@ export function PanelGroup({ info }: { info: SettingsInfo | null }) {
       )}
       {info?.fleet && <FleetSection fleet={info.fleet} />}
       <StorageSettings />
+      <TokenCountSettings />
       <Fold id="startup" title={t('set.foldStartup')} sections={['timezone', 'env', 'restart']}>
         <TimeZone info={info} />
         <EnvSettings />

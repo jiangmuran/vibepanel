@@ -35,6 +35,7 @@ const usage = (over: Partial<TokenUsage> = {}): TokenUsage => ({
   from: '2026-02-09',
   to: '2026-03-10',
   days: 30,
+  countCacheReads: true,
   total: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, requests: 0 },
   byDay: [],
   byDayModel: [],

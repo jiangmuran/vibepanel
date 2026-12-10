@@ -228,6 +228,7 @@ export interface SpendTotals {
   cacheRead: number
   cacheWrite: number
   requests: number
+  /** The columns added up: with cacheRead, or without it when Spend.countsCacheReads is false. */
   total: number
 }
 
@@ -258,6 +259,8 @@ export interface Spend {
   date: string
   hoursToday: number
   windowDays: number
+  /** Whether every `total` in here includes cache reads: the panel owner's setting. */
+  countsCacheReads: boolean
   today: SpendTotals
   yesterday: SpendTotals
   month: SpendTotals

@@ -562,6 +562,9 @@ export interface TokenUsage {
   from: string
   to: string
   days: number
+  /** The panel's setting: whether a total includes cache reads. Every total on
+   *  screen is added up here from the four columns, so it arrives with them. */
+  countCacheReads: boolean
 
   total: UsageTotals
   byDay: UsageDay[]
@@ -1992,6 +1995,8 @@ export interface ShareSpend {
    *  timezone must not decide for itself which square is today. */
   date: string
   windowDays: number
+  /** Whether every total here includes cache reads: the panel owner's setting. */
+  countsCacheReads: boolean
   today: ShareSpendTotals
   /** What makes `today` and `month` mean anything: a total says what, a
    *  comparison says whether that is a lot. */

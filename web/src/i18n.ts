@@ -200,6 +200,13 @@ const DICT = {
   'tzone.saved': { zh: '已保存', en: 'Saved.' },
   'tzone.rebuilding': { zh: '已保存，正在重算历史', en: 'Saved; rebuilding the history.' },
   'tzone.failed': { zh: '没保存成功', en: 'Not saved.' },
+  'tcount.title': { zh: 'Token 统计', en: 'Token totals' },
+  'tcount.cacheReads': { zh: '总量计入缓存读取', en: 'Count cache reads in the total' },
+  'tcount.cacheReadsHint': {
+    zh: '关掉后，总量只算新输入、缓存写入和输出，分享页同样。',
+    en: 'Off, the total is fresh input, cache writes and output, share pages included.',
+  },
+  'tcount.failed': { zh: '没保存成功', en: 'Not saved.' },
   'env.grpReach': { zh: '怎么访问', en: 'How people reach it' },
   'env.grpTls': { zh: '证书', en: 'Certificate' },
   'env.grpAccess': { zh: '谁能连', en: 'Who may connect' },
@@ -2532,6 +2539,8 @@ const DICT = {
   // there", and every one of those cases needs its own sentence.
   'spend.title': { zh: 'Token 用量', en: 'Token usage' },
   'spend.totalLabel': { zh: '总量', en: 'Total' },
+  'spend.totalNoCache': { zh: '总量（不含缓存读取）', en: 'Total (no cache reads)' },
+  'spend.notCounted': { zh: '· 不计入总量', en: '· not in total' },
   'spend.todayShort': { zh: '今天', en: 'Today' },
   'spend.rangeYear': { zh: '1 年', en: '1y' },
   'spend.rangeValue': { zh: '近 {n} 天 {v}', en: '{v} in {n}d' },

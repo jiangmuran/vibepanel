@@ -36,27 +36,38 @@ const agyTranscript = "transcript_full.jsonl"
 // the largest field in most steps: a step that is not one never pays for
 // decoding it.
 type agyRecord struct {
-	StepIndex  *int64          `json:"step_index"`
-	Type       string          `json:"type"`
-	Status     string          `json:"status"`
-	CreatedAt  string          `json:"created_at"`
-	Content    json.RawMessage `json:"content"`
-	Input      int64           `json:"input_tokens"`
-	Output     int64           `json:"output_tokens"`
-	CacheRead  int64           `json:"cache_read_tokens"`
-	CacheWrite int64           `json:"cache_write_tokens"`
+	StepIndex *int64          `json:"step_index"`
+	Type      string          `json:"type"`
+	Status    string          `json:"status"`
+	CreatedAt string          `json:"created_at"`
+	Content   json.RawMessage `json:"content"`
+	// Model is the model that produced a response, as an id. agy began
+	// writing it on every PLANNER_RESPONSE; before that a response carried no
+	// model and only a settings-change sentence said which one was active.
+	Model      string `json:"model"`
+	Input      int64  `json:"input_tokens"`
+	Output     int64  `json:"output_tokens"`
+	CacheRead  int64  `json:"cache_read_tokens"`
+	CacheWrite int64  `json:"cache_write_tokens"`
 }
 
 var (
 	agyResponseMarker  = []byte(`"PLANNER_RESPONSE"`)
 	agyUserInputMarker = []byte(`"USER_INPUT"`)
+	agySystemMarker    = []byte(`"SYSTEM_MESSAGE"`)
+
+	// agySender finds the conversation that sent a SYSTEM_MESSAGE. A
+	// subagent's step 0 is the task its parent handed it, and that message is
+	// the only place the transcript names the parent.
+	agySender = regexp.MustCompile(`\bsender=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b`)
 
 	// agyModelChange matches the sentence agy writes into a conversation when
 	// the model is switched:
 	//
 	//	The user changed setting `Model Selection` from X to Y.
 	//
-	// A response carries no model of its own, so this is how a step gets one.
+	// Older responses carry no model of their own, so for them this is how a
+	// step gets one.
 	// The names have dots in them ("Gemini 3.8"), so the sentence ends at a
 	// full stop followed by whitespace and not at the first one.
 	agyModelChange = regexp.MustCompile("`?Model Selection`? from (?:.+?) to (.+?)(?:\\.\\s|\\n|$)")
@@ -170,9 +181,77 @@ func agyWorkspace(path, session string) string {
 	return cwd
 }
 
+// agyParentDepth bounds the walk from a subagent up to a conversation the
+// prompt history knows. A subagent of a subagent is two steps; the bound is
+// there so a cycle in what transcripts claim costs four reads, not a loop.
+const agyParentDepth = 4
+
+// agySubagentWorkspace is the directory a subagent worked in: its parent's.
+//
+// A subagent is started by another conversation rather than from a prompt,
+// so history.jsonl has no line for it and agyWorkspace finds nothing. Every
+// one of those on the machine this was written against was a subagent whose
+// parent the history does know -- 22 conversations and 239M tokens filed under
+// no project and no model -- and each was told to work in its parent's
+// checkout. When the parent is itself a subagent, its own step 0 names the
+// next one up.
+func agySubagentWorkspace(path, parent string) string {
+	brain := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(path))))
+	for i := 0; i < agyParentDepth && parent != ""; i++ {
+		ppath := filepath.Join(brain, parent, ".system_generated", "logs", agyTranscript)
+		if cwd := agyWorkspace(ppath, parent); cwd != "" {
+			return cwd
+		}
+		parent = agyParentOf(ppath, parent)
+	}
+	return ""
+}
+
+// agyParentOf reads only as far as a transcript's step 0 to find who sent it.
+func agyParentOf(path, session string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close() //nolint:errcheck // read-only
+	var parent string
+	var skipped int
+	_ = eachLine(f, &skipped, func(line []byte) {
+		if parent == "" {
+			parent = agyStepZeroSender(line, session)
+		}
+	})
+	return parent
+}
+
+// agyStepZeroSender returns the sender of a step-0 SYSTEM_MESSAGE, or "".
+//
+// Only step 0: a parent's own transcript fills with SYSTEM_MESSAGEs its
+// subagents send back, and reading the first of those would make a parent
+// the child of its own subagent.
+func agyStepZeroSender(line []byte, session string) string {
+	if !bytes.Contains(line, agySystemMarker) {
+		return ""
+	}
+	var rec agyRecord
+	if json.Unmarshal(line, &rec) != nil || rec.StepIndex == nil || *rec.StepIndex != 0 || rec.Type != "SYSTEM_MESSAGE" {
+		return ""
+	}
+	var content string
+	if json.Unmarshal(rec.Content, &content) != nil {
+		return ""
+	}
+	m := agySender.FindStringSubmatch(content)
+	if m == nil || m[1] == session {
+		return ""
+	}
+	return m[1]
+}
+
 // agyStep is one step after later copies of it have been folded in.
 type agyStep struct {
 	switchedTo string // USER_INPUT: the model it switched to
+	model      string // PLANNER_RESPONSE: the model it says produced it
 	response   bool   // PLANNER_RESPONSE, DONE
 	counts     Counts
 	at         string
@@ -192,8 +271,12 @@ type agyStep struct {
 //   - A response whose four counters are all zero spent nothing.
 //   - A line that does not parse is counted as skipped. The tail of a file
 //     being written is the usual one.
-//   - A response before any model switch has no model, and is recorded under
-//     "unknown" rather than under whatever model is active today.
+//   - A response's model is the one it names itself. One that names none,
+//     written by an agy from before the field, takes the model the last
+//     settings change switched to; before any switch it has none, and is
+//     recorded under "unknown" rather than under whatever model is active
+//     today.
+//   - A subagent's directory is its parent's (agySubagentWorkspace).
 //
 // agy also keeps the model, and timings, per generation in the conversation's
 // own database. That is not read: it is a protobuf blob, and a model that is
@@ -201,10 +284,13 @@ type agyStep struct {
 func readAgy(r io.Reader, loc *time.Location, path string) (readResult, error) {
 	var out readResult
 	session := agySession(path)
-	cwd := agyWorkspace(path, session)
+	var parent string
 
 	steps := map[int64]*agyStep{}
 	err := eachLine(r, &out.skipped, func(line []byte) {
+		if parent == "" {
+			parent = agyStepZeroSender(line, session)
+		}
 		resp := bytes.Contains(line, agyResponseMarker)
 		if !resp && !bytes.Contains(line, agyUserInputMarker) {
 			return
@@ -221,6 +307,7 @@ func readAgy(r io.Reader, loc *time.Location, path string) (readResult, error) {
 		case rec.Type == "PLANNER_RESPONSE":
 			steps[*rec.StepIndex] = &agyStep{
 				response: rec.Status == "DONE",
+				model:    rec.Model,
 				counts:   Counts{Input: rec.Input, Output: rec.Output, CacheRead: rec.CacheRead, CacheWrite: rec.CacheWrite},
 				at:       rec.CreatedAt,
 			}
@@ -236,6 +323,10 @@ func readAgy(r io.Reader, loc *time.Location, path string) (readResult, error) {
 	})
 	if err != nil {
 		return out, err
+	}
+	cwd := agyWorkspace(path, session)
+	if cwd == "" && parent != "" {
+		cwd = agySubagentWorkspace(path, parent)
 	}
 
 	order := make([]int64, 0, len(steps))
@@ -260,6 +351,9 @@ func readAgy(r io.Reader, loc *time.Location, path string) (readResult, error) {
 			continue
 		}
 		m := model
+		if s.model != "" {
+			m = agyModelID(s.model)
+		}
 		if m == "" {
 			m = "unknown"
 		}

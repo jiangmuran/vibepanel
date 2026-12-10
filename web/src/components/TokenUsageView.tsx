@@ -6,7 +6,7 @@ import type { Project, TokenUsage, UsageTotals } from '../protocol/wire'
 import { t, useLang, type Key } from '../i18n'
 import { projectLabel } from './label'
 import { safeText } from './text'
-import { compact, exact, monthLabels, totalOf, weeks } from './panels/tokens'
+import { compact, countsCacheReads, exact, monthLabels, totalOf, usageArrived, weeks } from './panels/tokens'
 import {
   axisTicks,
   dayPoints,
@@ -90,7 +90,7 @@ export function TokenUsageView({
           tool: tool || undefined,
         })
         if (!cancelled) {
-          setData(next)
+          setData(usageArrived(next))
           setError(null)
         }
       } catch (e) {
@@ -112,7 +112,9 @@ export function TokenUsageView({
     try {
       await api.refreshTokenUsage()
       setData(
-        await api.tokenUsage({ days, project: project || undefined, tool: tool || undefined }),
+        usageArrived(
+          await api.tokenUsage({ days, project: project || undefined, tool: tool || undefined }),
+        ),
       )
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -336,7 +338,7 @@ function Body({
       {/* Keep the legend on its own row until three columns can fit without
           truncating the token categories. */}
       <div className="vp-usage-summary grid @xl:grid-cols-2 @5xl:grid-cols-3">
-        <Stat data={data} days={days} metric="total" label="spend.totalLabel" />
+        <Stat data={data} days={days} metric="total" label={totalLabel()} />
         <Stat data={data} days={days} metric="output" label="spend.output" />
         <Mix totals={data.total} className="@xl:col-span-2 @5xl:col-span-1" />
       </div>
@@ -470,8 +472,17 @@ const MIX: { key: keyof Omit<UsageTotals, 'requests'>; label: Key; tone: string 
   { key: 'output', label: 'spend.output', tone: 'var(--vp-accent)' },
 ]
 
+/** Which total the figures are: the label says so when cache reads are out. */
+function totalLabel(): Key {
+  return countsCacheReads() ? 'spend.totalLabel' : 'spend.totalNoCache'
+}
+
 function Mix({ totals, className }: { totals: UsageTotals; className?: string }) {
   const sum = totalOf(totals)
+  // A segment of the bar is a share of the total, so cache reads have no
+  // segment when the total leaves them out. They keep their line in the
+  // legend, saying in words that they are not in it.
+  const counted = (key: (typeof MIX)[number]['key']) => key !== 'cacheRead' || countsCacheReads()
   const pct = (v: number) => (sum > 0 ? (v / sum) * 100 : 0)
   return (
     <Card testid="spend-mix" className={className}>
@@ -486,7 +497,7 @@ function Mix({ totals, className }: { totals: UsageTotals; className?: string })
       </CardTitle>
       <div className="vp-bar flex h-2">
         {MIX.map((m) =>
-          totals[m.key] > 0 ? (
+          totals[m.key] > 0 && counted(m.key) ? (
             <span
               key={m.key}
               style={{ width: `${Math.max(0.5, pct(totals[m.key]))}%`, background: m.tone }}
@@ -503,7 +514,10 @@ function Mix({ totals, className }: { totals: UsageTotals; className?: string })
               className="h-2 w-2 shrink-0 rounded-full"
               style={{ background: m.tone }}
             />
-            <span className="truncate text-ink-2">{t(m.label)}</span>
+            <span className="truncate text-ink-2">
+              {t(m.label)}
+              {!counted(m.key) && <span data-testid="spend-mix-uncounted"> {t('spend.notCounted')}</span>}
+            </span>
             <span className="tabular ml-auto text-ink" title={exact(totals[m.key])}>
               {compact(totals[m.key])}
             </span>
@@ -565,7 +579,7 @@ function Trend({
               onClick={() => onMetric(m)}
               className="vp-tab whitespace-nowrap px-3 text-vp-sm"
             >
-              {t(m === 'total' ? 'spend.totalLabel' : 'spend.output')}
+              {t(m === 'total' ? totalLabel() : 'spend.output')}
             </button>
           ))}
         </div>
@@ -795,7 +809,7 @@ function Sessions({ data }: { data: TokenUsage }) {
                   <th className={th}>{t('spend.lastSeen')}</th>
                   <th className={`${th} text-right`}>{t('spend.requests')}</th>
                   <th className={`${th} text-right`}>{t('spend.output')}</th>
-                  <th className="py-1.5 text-right font-normal">{t('spend.totalLabel')}</th>
+                  <th className="py-1.5 text-right font-normal">{t(totalLabel())}</th>
                 </tr>
               </thead>
               <tbody>

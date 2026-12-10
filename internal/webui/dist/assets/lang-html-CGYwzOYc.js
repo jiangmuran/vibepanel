@@ -1,0 +1,1 @@
+export{t as html}from"./dist-Bs0H7KoL.js";

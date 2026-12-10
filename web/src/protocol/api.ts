@@ -1555,6 +1555,13 @@ export const api = {
     return request<TokenUsage>('/api/token-usage' + (s ? `?${s}` : ''))
   },
 
+  tokenUsageSettings: () => request<{ countCacheReads: boolean }>('/api/token-usage/settings'),
+  setTokenUsageSettings: (countCacheReads: boolean) =>
+    request<{ countCacheReads: boolean }>('/api/token-usage/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ countCacheReads }),
+    }),
+
   /** Reads the transcripts again. Returns as soon as a pass has been asked
    *  for; the numbers arrive on the next poll. */
   refreshTokenUsage: () =>

@@ -1674,6 +1674,53 @@ browser = await chromium.launch({ headless: true })
       if ((await view.count()) !== 0) note('FAIL', 'tokens/view', 'Escape did not close the view')
     }
 
+    // The cache-read switch, through the settings page as a person reaches
+    // it: off, the total says it leaves cache reads out and the breakdown
+    // says, in words, that they are not in it. Then back on through the API,
+    // so nothing later in this run measures the other total.
+    await page.locator('[data-testid="settings-open"]').click()
+    await sleep(500)
+    await page.locator('[data-testid="settings-group-panel"]').click().catch(() => {})
+    await sleep(300)
+    const cacheSwitch = page.locator('[data-testid="token-count-cache-reads"]')
+    if (!(await cacheSwitch.isVisible().catch(() => false))) {
+      note('FAIL', 'tokens/cache', 'the panel settings have no cache-read switch')
+      await page.keyboard.press('Escape')
+      await sleep(400)
+    } else {
+      if (!(await cacheSwitch.isChecked())) {
+        note('FAIL', 'tokens/cache', 'cache reads are not counted by default')
+      }
+      await cacheSwitch.uncheck()
+      await sleep(400)
+      const stored = await (await authed('/api/token-usage/settings')).json()
+      if (stored.countCacheReads !== false) {
+        note('FAIL', 'tokens/cache', `unticking the switch stored ${JSON.stringify(stored)}`)
+      }
+      await page.keyboard.press('Escape')
+      await sleep(400)
+      await page.locator('[data-testid="dock-open-tokens"]').click()
+      await page.locator('[data-testid="token-filter-project"]').selectOption('').catch(() => {})
+      let label = ''
+      for (let i = 0; i < 40 && !/缓存|cache/i.test(label); i++) {
+        await sleep(250)
+        label = await page.locator('[data-testid="spend-stat-total"]').innerText().catch(() => '')
+      }
+      if (!/缓存|cache/i.test(label)) {
+        note('FAIL', 'tokens/cache', `with cache reads off the total card reads ${JSON.stringify(label)}`)
+      }
+      if ((await page.locator('[data-testid="spend-mix-uncounted"]').count()) !== 1) {
+        note('FAIL', 'tokens/cache', 'with cache reads off the breakdown does not say they are left out')
+      }
+      await page.screenshot({ path: join(SHOTS, 'tokens-no-cache.png') })
+      await authed('/api/token-usage/settings', {
+        method: 'PUT', body: JSON.stringify({ countCacheReads: true }),
+      })
+      await page.keyboard.press('Escape')
+      await sleep(400)
+      note('PASS', 'tokens/cache', `off: ${JSON.stringify(label.split('\n')[0])}`)
+    }
+
     // A panel you resized and then closed has to come back the size you left
     // it, and the size and the closed-ness have to be two stored things.
     //
