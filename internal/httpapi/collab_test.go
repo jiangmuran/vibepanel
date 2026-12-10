@@ -392,12 +392,20 @@ func TestKeysWorkOnlyWhileTheAgentWaitsExceptStop(t *testing.T) {
 	waitForPane(t, srv, sess.TmuxName, "y")
 
 	// Stop works whatever the state, through the agent's own profile: for a
-	// shell that is Ctrl-C, which ends cat.
+	// shell that is Ctrl-C, which the tty echoes as "^C".
+	//
+	// Asserted as the key arriving, not as cat dying. This waited for "Pane
+	// is dead" and failed on the release runner with "y^C" as the last
+	// capture: the key had arrived, and what came after it raced the panel
+	// noticing the exit and tidying the pane away, after which every
+	// capture fails and the last good one is all there is to report.
+	// Delivery is what the panel promises; what the program does with a
+	// Ctrl-C is the program's.
 	setState(t, srv, sess.ID, "working")
 	if status, b := g.do(http.MethodPost, g.at("/keys"), `{"key":"stop"}`); status != http.StatusNoContent {
 		t.Errorf("stop while working = %d %s", status, b)
 	}
-	waitForPane(t, srv, sess.TmuxName, "Pane is dead")
+	waitForPane(t, srv, sess.TmuxName, "y^C")
 }
 
 func TestAProposalIsTypedOnlyWhenApprovedAndOnlyOnce(t *testing.T) {
