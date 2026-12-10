@@ -989,6 +989,9 @@ export interface FleetInfo {
   instance: string
   preset: string
   lines: FleetLine[]
+  /** Why the grants file could not be read; its sessions start without the
+   *  host's layer until it can. Absent when it was read. */
+  error?: string
 }
 
 /** Which agent an install request is about. The server accepts exactly these

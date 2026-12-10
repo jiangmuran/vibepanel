@@ -16,13 +16,13 @@ import (
 // fleet. Read on every use rather than once: `vibepanel host apply` rewrites
 // it, and the next session should start with what the host says now, not
 // with what it said when this panel started.
-func (s *Server) fleetGrants() *fleet.Grants {
+func (s *Server) fleetGrants() (*fleet.Grants, error) {
 	g, err := fleet.ReadGrants(s.Cfg.FleetGrants)
 	if err != nil {
 		s.Log.Warn("fleet grants unreadable; sessions start without the host's environment", "err", err)
-		return nil
+		return nil, err
 	}
-	return g
+	return g, nil
 }
 
 // launchEnv is every session's environment, in the order that decides it:
@@ -38,7 +38,8 @@ func (s *Server) launchEnv(profile *store.LaunchProfile, panel []string) []strin
 // launch profile (and the panel's own variables after it) override it. The
 // host gives a default; a launch profile is how a person chooses otherwise.
 func (s *Server) fleetEnv() []string {
-	return s.fleetGrants().EnvPairs()
+	g, _ := s.fleetGrants()
+	return g.EnvPairs()
 }
 
 // fleetInfo is what the settings page draws. Never the environment: it holds
@@ -48,10 +49,19 @@ type fleetInfo struct {
 	Instance string       `json:"instance"`
 	Preset   string       `json:"preset"`
 	Lines    []fleet.Line `json:"lines"`
+	// Error is why the grants file could not be read. A file that is there
+	// and unreadable -- malformed, newer than this panel, carrying a key it
+	// refuses -- is a panel whose sessions start without the host's layer,
+	// and it looked exactly like a panel outside a fleet: no section, no
+	// word, sessions failing to reach an account for no visible reason.
+	Error string `json:"error,omitempty"`
 }
 
 func (s *Server) fleetSettingsInfo() *fleetInfo {
-	g := s.fleetGrants()
+	g, err := s.fleetGrants()
+	if err != nil {
+		return &fleetInfo{Lines: []fleet.Line{}, Error: err.Error()}
+	}
 	if g == nil {
 		return nil
 	}

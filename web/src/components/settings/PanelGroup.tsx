@@ -2,8 +2,9 @@ import { EnvSettings } from './EnvSettings'
 import { TimeZone } from './TimeZone'
 import { StorageSettings } from './StorageSettings'
 import { RestartPanel } from './RestartPanel'
-import type { FleetInfo, SettingsInfo } from '../../protocol/wire'
-import { t, useLang } from '../../i18n'
+import type { SettingsInfo } from '../../protocol/wire'
+import { FleetSection } from './FleetSection'
+import { t } from '../../i18n'
 import { safeText } from '../text'
 import { formatBytes } from '../bytes'
 import { UpdateSection } from '../UpdateSection'
@@ -122,35 +123,5 @@ export function PanelGroup({ info }: { info: SettingsInfo | null }) {
         <RestartPanel />
       </Fold>
     </>
-  )
-}
-
-/**
- * What the machine's host gave this panel, when it is one of several on one
- * machine. Read-only: it is decided in the host's profile for this instance,
- * not here, and a control here would be one that disagrees with the host after
- * its next apply.
- */
-function FleetSection({ fleet }: { fleet: FleetInfo }) {
-  const lang = useLang()
-  return (
-    <Section id="fleet" title={t('set.fleet')}>
-      <div data-testid="settings-fleet">
-        <p className="mb-2 text-vp-sm text-ink-2">
-          {t('set.fleetWho', { name: safeText(fleet.instance), preset: safeText(fleet.preset) })}
-        </p>
-        <ul className="m-0 list-none p-0">
-          {fleet.lines.map((l) => (
-            <li
-              key={`${l.kind}:${l.name}`}
-              data-kind={l.kind}
-              className="border-b border-hairline py-1.5 text-vp-base text-ink last:border-0"
-            >
-              {safeText(lang === 'zh' ? l.zh : l.en)}
-            </li>
-          ))}
-        </ul>
-      </div>
-    </Section>
   )
 }
