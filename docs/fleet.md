@@ -160,6 +160,19 @@ table = 100
 # home_base = "/etc/vibepanel/home"
 ```
 
+**Where paths may be.** Root changes every path in this file by path — makes
+it, closes it to other users, sets ACLs on it, chowns a key — so none of them
+may be inside another (a volume in a volume, `home_base` or a key file in a
+volume, any of them in the state directory), and none may be under `/tmp`,
+`/var/tmp`, `/dev/shm`, `/run/user` or `/run/lock`, where anybody can make the
+path first. Both are refused when `host.toml` is read. `apply` also checks,
+before each change, that every directory above the path is writable by root
+alone (a volume in a person's home may have that person's directories above
+it, and nobody else's), and says `x` in the plan rather than following a link
+somebody put there: `home_base` inside a volume one instance could write was
+another instance's home given to it by the next apply. A key file or a shared
+path that is itself a link is refused for the same reason.
+
 ## An instance: `/etc/vibepanel/instances/<name>.toml`
 
 ```toml
@@ -217,7 +230,14 @@ Everything follows from that one substitution:
   that is no instance's — a typo, a removed instance, the key itself — gets
   `401`; an account whose key file cannot be read gets `503`.
 - `apply` makes every key file `0640 root:vibepanel-host`, whatever mode it
-  was written with, so that the key proxy can read it and no instance can.
+  was written with, and gives the `vibepanel-host` group traverse (an ACL
+  entry, `--x`, nothing listable) on each directory above it that others
+  cannot pass — `setup` makes `/etc/vibepanel/secrets` `0700`, and the key in
+  it was unreachable while everything said it was fine. It then checks as the
+  key proxy's own user that the file opens, and fails saying so if it does
+  not; `host doctor` asks the same way. The key proxy reads a key it could not
+  read at its last load again at the next request (at most every two seconds),
+  never through a link, and counts each `503` in `host usage`.
 
 Of the accounts an instance may use, the first of each protocol, by name,
 becomes the default. To use
@@ -237,8 +257,8 @@ feature as usual.
 | `egress` | what the instance can reach | how |
 |---|---|---|
 | `all` | anything | no rule |
-| `none` | nothing; its AI accounts still work | nftables rejects its uid's new connections except on loopback |
-| `allow-list` | only the listed names, through the host's proxy | the same rule, plus `HTTPS_PROXY` in every session pointing at the egress proxy, which decides by name |
+| `none` | nothing; its AI accounts still work | nftables rejects every packet of its uid that is not on loopback, in both directions |
+| `allow-list` | only the listed names, through the host's proxy | the same rule, plus `HTTPS_PROXY` in every session pointing at the egress proxy (another user), which decides by name |
 | `via:<exit>` | anything, through another route | nftables marks its packets; `ip rule` sends the mark to the exit's table |
 
 The rule matches the **socket's uid**, so it covers the panel, the tmux server,
@@ -257,16 +277,50 @@ case, where a listed name is pointed at the metadata service. The address the
 proxy checks is the address it dials. `sudo vibepanel host usage` lists what
 each instance was refused, so tuning a list is reading a list.
 
+**Share-page sources do not work under `allow-list`.** A share page's sources
+(`internal/httpapi/pagesources.go`) dial the address they checked themselves,
+never through a proxy, which is what red line 8 asks of them; under
+`allow-list` that dial is refused by the firewall and the source reports it as
+unreachable. Its owner's other outbound requests that honour `HTTPS_PROXY` —
+the update check — go through the egress proxy.
+
+**Both directions.** `none` and `allow-list` were once matched on the
+connections the instance opened. A listener it opened on `0.0.0.0` answered
+whoever connected, and an answer carries data out as well as a request does.
+Every packet of the uid that is not on loopback is refused now, whichever side
+opened the connection.
+
+**Cloud metadata, for every instance.** Whatever its egress, `all` included, no
+instance's user reaches 169.254.0.0/16, `fe80::/10`, `fd00:ec2::254` (AWS over
+IPv6) or 100.100.100.200 (Alibaba Cloud). A VM's metadata service answers
+anything on the machine without a credential — the machine's role credentials,
+its user-data — and `all` means the internet, not the host's cloud account.
+
 **What loopback means.** Loopback is open to every instance: its own panel, its
 hooks and both proxies live there. A service the host runs on `127.0.0.1`
 without authentication is reachable from every instance; bind such things to a
-Unix socket. The one exception is a resolver: under `none` and `allow-list`,
-ports 53 and 853 on loopback are refused too, because a name looked up is a
-question sent to whoever answers for that domain, and a tunnel can be built
-from questions. An allow-list instance does not need one (the proxy resolves
-for it). What nftables cannot see is a resolver reached over a Unix socket —
-glibc's `nss-resolve` talking to systemd-resolved — so on a machine where
-`/etc/nsswitch.conf` says `resolve`, lookups still work from every instance.
+Unix socket. Two exceptions:
+
+- **Other instances' panels.** An instance reaches its own panel's port and no
+  other port in `listen_base`..`listen_base+999`. Every instance's sessions
+  connect from 127.0.0.1, which a published panel trusts for
+  `X-Forwarded-For` (its reverse proxy is there too), so from another
+  instance's port a session could claim any address to that panel's login
+  throttle, `--allow-from` and audit log. The reverse proxy runs as another
+  user and reaches all of them.
+- **A resolver**, under `none` and `allow-list`: ports 53 and 853 on loopback
+  are refused, because a name looked up is a question sent to whoever answers
+  for that domain, and a tunnel can be built from questions. An allow-list
+  instance does not need one (the proxy resolves for it). A resolver reached
+  over a Unix socket is no packet on the uid — systemd-resolved's varlink
+  socket (glibc's `nss-resolve`), its D-Bus interface, nscd — so those are
+  masked: the panel's unit gets a drop-in with `InaccessiblePaths=` for
+  `/run/systemd/resolve`, `/run/dbus` and `/run/nscd`, and `service prepare`
+  mounts an empty directory over each where the sessions run. Both, because a
+  session can reach any directory through `/proc/<pid>/root` of a process of
+  its own user, and the panel is one. A tmux server already running when the
+  egress was restricted keeps the resolver until it ends; `host doctor` says
+  which.
 
 **Changing egress cuts what was already open.** Every packet of a connection
 an instance opened is matched, not only the first, so an ssh session started
@@ -384,11 +438,11 @@ they do on any machine.
 | `host add <name> [--preset p] [--login u] [--memory 8G] [--cpu 400%] [--egress e] [--allow a,b]` | write a profile and apply it |
 | `host plan [name…]` | what `apply` would change. `!` marks a change that takes away something already seen — a volume made private after it was read cannot be unread. |
 | `host apply [name…]` | converge; every instance when none is named. Locked, so cron and a person cannot interleave. |
-| `host list` | name, preset, state, sessions, waiting, memory, egress, address |
+| `host list` | name, preset, state, sessions, waiting, memory now (the sessions' scope's current use; under a megabyte is `<1M`, which an idle shell is, since a page is charged to whichever cgroup touched it first), egress, address |
 | `host show <name>` | what an instance has, sentence by sentence, private lines included |
 | `host restart [name…]` | one panel at a time, waiting for each to answer on its port; stops at the first that does not. Sessions keep running. |
-| `host upgrade [--version tag \| --binary file]` | download, check against `SHA256SUMS`, run the new binary once, keep the old one as `vibepanel.old`, replace, have the new binary write the units (they are rendered from the binary, so a property a release adds reaches every instance now and not at some later apply), then restart the host daemon and every panel one at a time. A new binary that cannot write the units, or the first panel that does not come back, stops it and puts the old binary and its units back. An instance's own *Settings → Updates* does not upgrade: the binary is every instance's, and it says to use this. |
-| `host rm <name> --yes [--purge]` | stop the panel, end its sessions, take its shares back, revoke its token, drop its firewall rule and its profile, environment and grants files. The user, home and password file stay unless `--purge`, so the same name declared again comes back with its work. |
+| `host upgrade [--version tag \| --binary file] [--api-url u --base-url u]` | download (from a mirror only by flag: as root, `VIBEPANEL_API_URL` and `VIBEPANEL_BASE_URL` are not read, because `SHA256SUMS` comes from the same place and checks nothing against a mirror the environment chose), check against `SHA256SUMS`, run the new binary once, keep the old one as `vibepanel.old`, replace, have the new binary write the units (they are rendered from the binary, so a property a release adds reaches every instance now and not at some later apply), then restart the host daemon and every panel one at a time. A new binary that cannot write the units, or the first panel that does not come back, stops it and puts the old binary and its units back. An instance's own *Settings → Updates* does not upgrade: the binary is every instance's, and it says to use this. |
+| `host rm <name> --yes [--purge]` | stop the panel, end its sessions, take its shares back, revoke its token, drop its firewall rule and its profile, environment and grants files. The user, home and password file stay unless `--purge`, so the same name declared again comes back with its work; the kept user is in the firewall with no network until then. |
 | `host ingress --format caddy\|nginx` | a reverse-proxy config for the published instances |
 | `host usage` | AI use per instance per account; what the egress proxy refused |
 | `host doctor` | what this machine needs for each kind of sharing |
@@ -409,6 +463,20 @@ Where things are:
 
 **Backups** are the instance homes and `/etc/vibepanel`. `state.json` matters
 for ports behind a reverse proxy; tokens are re-issued by `apply` if it is lost.
+
+**The firewall fails closed.** `vibepanel-firewall.service` loads the table
+(and the exits' `ip rule`s) as root; every `vibepanel@<name>.service`
+`Requires=` it, so a ruleset that will not load is instances that do not start
+rather than instances that start open. It is `PartOf=` and
+`ReloadPropagatedFrom=` `nftables.service`, whose configuration begins with
+`flush ruleset` on most distributions: restarting nftables loads the fleet's
+table again, and restarts the panels with it (sessions keep running). `apply`
+loads it before it starts any panel, the first time as every time.
+
+**The binary** the units start must be one only root can change: root-owned,
+not group- or other-writable, under directories only root can change. `host`
+commands refuse anything else and say to install it to
+`/usr/local/bin/vibepanel`; every instance's `ExecStartPre` runs it as root.
 
 **Restarts and upgrades** are as safe here as anywhere: the panel never owns a
 session's process (red line 2), so restarting twenty panels is twenty short
@@ -438,6 +506,10 @@ shared by every user on the machine. Specifically:
   `vp-alice`) sees the machine's ordinary `/proc`; mount it with
   `hidepid=invisible` to close that too.
 - `/tmp` is shared (with the usual sticky-bit rules).
+- An instance's sessions can resolve names through the machine's resolver
+  sockets when its egress is `all` or `via:` (that is what `all` means); under
+  `none` and `allow-list` they are masked, as above, except in a tmux server
+  that was already running when the egress changed.
 - Loopback services are reachable, as above.
 - Root on the host sees everything, including every instance's sessions.
 - `host rm --purge` deletes the user, and the next user made can be given the

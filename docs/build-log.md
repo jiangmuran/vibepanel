@@ -31072,3 +31072,75 @@ directory setup created in the invoker's home was root's and closed to them;
 that a mistyped choice was re-asked without a word; and that `/etc` was
 accepted as a volume. host.toml now refuses system trees and whole top-level
 directories for volumes, whoever writes it.
+
+### Three audits of the merge
+
+Three independent audits read the fleet before it merged, and ten of what they
+found blocked it. Most share one shape: something checked by path, or by what
+root can do, that is decided by somebody else, or by what another user can do.
+
+**The key proxy could not read a key the wizard saved.** `setup` makes
+`/etc/vibepanel/secrets` `0700 root:root`, `apply` made the key `0640
+root:vibepanel-host` inside it, and the proxy's user could not pass the
+directory: every session got 503 while `plan` said nothing to do and `doctor`
+said ok, because both asked as root. `apply` now gives the group traverse
+(`g:vibepanel-host:--x`, nothing listable) on each ancestor others cannot pass,
+asks `test -r` as `vibepanel-host` itself, and fails naming the user if that
+still does not open it; `doctor` asks the same way. The proxy reads a key that
+was unreadable at its load again on a request, at most every two seconds, and
+counts each 503. `fleet-check` had made the directory with `mkdir -p`, `0755`,
+which is why it never saw this; it makes it `0700` now.
+
+**Root followed links an instance could plant.** `home_base` inside a volume an
+instance could write, and the next apply's ACL walk and seed went wherever that
+instance pointed it. Every path root manages (volumes, `home_base`,
+`instances_root`, key files, the state directory) is now refused if it is
+inside another or under a scratch tree, when host.toml is read; before each
+change, `apply` checks that the directories above are writable by root alone
+(one person's own directories above a volume in their home are allowed — that
+is how `setup` makes them), following each link on the way with the same rule,
+and says `x` in the plan. A key is opened `O_NOFOLLOW` and must be a regular
+file; a volume's top is closed to others through a descriptor rather than
+`chmod` by path.
+
+**The firewall.** Three things, one table. Every instance's sessions connect
+from 127.0.0.1, which a published panel trusts for `X-Forwarded-For`, so an
+instance could log in to another's panel from any address it liked; an
+instance's uid now reaches its own panel port and no other in the instance
+range, and the reverse proxy, another user, reaches them all. The cloud's
+metadata service (169.254.0.0/16, `fe80::/10`, `fd00:ec2::254`,
+100.100.100.200) is refused to every instance whatever its egress — and the
+cloud-init example in fleet-vm.md, which put the key in user-data, served it
+there to anyone who asked; it no longer does. `none` and `allow-list` matched
+only connections the instance opened, so a listener on `0.0.0.0` answered the
+internet; they now refuse every non-loopback packet of the uid.
+
+**The firewall failed open.** It was loaded by the host daemon's
+`ExecStartPre`, which nothing else waited on, after the panels had already been
+started on the first apply; and `systemctl restart nftables` flushed it until
+the next apply. It is a oneshot unit of its own now, `Requires=` by every
+instance, `PartOf=` and `ReloadPropagatedFrom=` nftables, and `apply` loads it
+before it starts anything. The cost, said in fleet.md: restarting nftables
+restarts the panels too. Sessions do not notice.
+
+**A resolver over a socket.** The loopback DNS refusal did nothing against
+systemd-resolved's varlink socket, its D-Bus API or nscd. Masked, not
+documented: an `InaccessiblePaths=` drop-in for the panel and, in the mount
+namespace `service prepare` already makes for the tmux server, an empty
+read-only tmpfs over each. Both, because a session can walk into its own
+user's panel's namespace through `/proc/<pid>/root`; `fleet-check` tries that
+door too.
+
+**And the rest.** The units ran, as root, whatever binary `host` was started
+from, so a binary in a user's `~/go/bin` was one `go install` away from root; it
+must now be root's and under root-only directories. A grants file's
+environment could set any variable, `VIBEPANEL_*` included, and was read
+without a size limit; a grants file that did not parse made the settings page
+say nothing at all rather than that it was unreadable, which it now says.
+`host rm` without `--purge` left the kept user on the machine's network.
+
+**What testing the fixes taught.** The first `fleet-check` with the new rules
+failed `doctor` on a fresh machine, before `host init` had made the proxy's
+user to ask as; and a `/srv/open` volume showed `+` in the plan and `x` only
+at apply, because the trust check was in the step's `do` and not its `check`.
+Both are where an operator reads first.

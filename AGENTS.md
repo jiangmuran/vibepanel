@@ -322,6 +322,17 @@ Each of these exists because the alternative broke something real.
    the one above, because `setfacl -R` can be raced onto `/etc` by a writer
    swapping a directory for a link. Anything new that root does inside a
    volume or a home goes through a descriptor too, or runs as the instance.
+   And root acts by path only below directories root alone can write
+   (`TrustedPath`, `internal/fleet/trust.go`), on paths that do not nest in
+   one another (`checkApart`), and starts only a binary root alone can
+   change: the three audits before this merged each found a way past one of
+   those that the descriptor walk did not cover.
+
+   Whatever root asks on the host daemon's behalf, it asks as
+   `vibepanel-host` (`RunAs ... test -r`): a key root could read and the key
+   proxy could not was "ok" in `plan` and `doctor` while every session got
+   503. The firewall is a unit every instance `Requires=`; a rule that does
+   not load is a panel that does not start, never one that starts open.
 
    Every mode of every kind has a sentence in both languages
    (`TestEveryModeHasWords`), the files the panel writes can never be shared

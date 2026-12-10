@@ -58,9 +58,6 @@ write_files:
       [accounts.anthropic-team]
       kind = "anthropic"
       key_file = "/etc/vibepanel/secrets/anthropic-team.key"
-  - path: /etc/vibepanel/secrets/anthropic-team.key
-    permissions: "0600"
-    content: "sk-ant-…"
   - path: /etc/vibepanel/instances/alice.toml
     content: |
       preset = "team"
@@ -83,11 +80,22 @@ passwords back is `vibepanel fleet run --host vm3 -- show alice` for the login
 and the port, and `ssh root@vm3 cat /etc/vibepanel/instances/alice.password`
 for the password.
 
-The key in user-data is in the hypervisor's metadata store for as long as the
-VM exists. Where that matters, leave `key_file` out of user-data and push it
-afterwards (`scp`, your secrets manager's agent); `apply` reports the account as
-unreadable until it arrives, and the key proxy answers 503 for that one account
-rather than refusing to start.
+**The key is not in that user-data, on purpose.** User-data is served by the
+cloud's metadata service (169.254.169.254, `fd00:ec2::254` on AWS over IPv6)
+to any process on the VM that asks, with no credential, for as long as the VM
+exists: an agent in any session could have read the key the key proxy exists
+to keep from it. The fleet's firewall refuses every instance's user the
+metadata addresses and all of link-local (169.254.0.0/16, `fe80::/10`) —
+whatever its egress, `all` included — so an instance cannot ask. Root and any
+other user on the machine still can, and a cloud's console keeps user-data
+where people with access to the project can read it. So push the key after
+boot (`scp`, your secrets manager's agent) into the `key_file` named above, then
+`vibepanel host apply`; until it arrives the plan says the key file is missing
+and the key proxy answers 503 for that one account rather than refusing to
+start. If it has to travel in user-data, delete it from the instance's
+metadata after the first boot (and from `/var/lib/cloud/instance/user-data.txt`
+on the VM), or use a provider whose metadata service can be turned off after
+boot.
 
 ### libvirt / virt-install
 
