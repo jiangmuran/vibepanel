@@ -31144,3 +31144,72 @@ failed `doctor` on a fresh machine, before `host init` had made the proxy's
 user to ask as; and a `/srv/open` volume showed `+` in the plan and `x` only
 at apply, because the trust check was in the step's `do` and not its `check`.
 Both are where an operator reads first.
+
+
+## 2026-12-09 — agy's "unknown" model was its subagents
+
+The spend view's model chart had a slice called "unknown" — 8% of the last
+seven days here — and every row of it was agy. The reader learned a response's
+model only from the sentence agy writes when someone switches models, so a
+conversation where nobody switched had none. Every subagent is such a
+conversation: it is handed a task by another conversation rather than started
+from a prompt. Asking the running panel which sessions those were found 22
+conversations, 239M tokens, filed under no model *and* no directory, because
+the directory comes from agy's prompt history and a subagent has no prompt.
+
+Both were in the transcript. agy now writes `"model"` on every
+`PLANNER_RESPONSE`, and the reader takes it, falling back to the settings
+sentence only for responses from before the field. A subagent's step 0 is a
+`SYSTEM_MESSAGE` whose content names its parent as `sender=<id>`; the reader
+follows that up, at most four levels, to a conversation the history knows.
+Only step 0: a parent's own transcript fills with messages its subagents send
+back, and the first of those would make a parent the child of its own
+subagent. Against this machine's transcripts: unknown model 239M → 0, no
+directory 239M → 0.08M (two top-level conversations missing from the
+history). `ReaderVersion` is 3, so every agy transcript is read again.
+
+Mutation-checked: the response's model, the parent fallback, the step-0
+restriction and the depth each turn a test red when removed. A `seen` set
+against cycles did not, because the depth bound already ends one, and was
+taken out.
+
+
+## 2026-12-09 — A switch for whether the token total counts cache reads
+
+The total the spend view shows is fresh input + output + cache reads + cache
+writes, and on this machine cache reads are 96% of it: 52.2B of the reading,
+against 0.84B fresh input, 0.98B cache writes and 0.21B output. A cache read
+is the conversation's context read again on every turn, so with it the total
+mostly says how long the conversations were. Asked whether the figure should
+mean only what missed the cache, the answer was a setting, on by default, so
+nothing changes for anyone who does not go looking.
+
+`usage.countCacheReads` in the settings table; `GET`/`PUT
+/api/token-usage/settings`, beside the endpoint it governs rather than under
+`/api/settings/tokens`, which is API credentials. Off, every total is input +
+output + cache writes. Nothing is re-read: all four columns are stored per
+row and the total is added up when asked for, so the next answer is already
+in the other mode. What follows it:
+
+- The token-usage answer carries `countCacheReads`, and the browser's
+  `totalOf` follows the last answer's value. Module state rather than an
+  argument on purpose: a total is added up in a dozen places, and an
+  argument each had to remember is a figure that disagrees with the one
+  beside it. Every answer passes through `usageArrived` before it is stored.
+- The ranked queries (projects, sessions, models, directories) sort by the
+  same total, so the biggest row is first by what is shown.
+- Share snapshots: every `total` follows the owner's setting, and
+  `spend.countsCacheReads` says which, in the SDK's types too. The setting is
+  part of the snapshot cache's key, so turning it does not wait out the cache.
+- The headline reads 「总量（不含缓存读取）」 when off, and the breakdown keeps
+  cache reads in its legend with 「不计入总量」 beside them, with no segment in
+  the bar, since a segment is a share of the total.
+
+The switch is under 面板 → Token 统计: a fact about the server, which every
+viewer and every share link sees, not a preference of one browser.
+
+Mutation-checked: the default, the store's ordering, the project sort, the
+response field, the share cache key, the share totals for days, buckets and
+models, the frontend flag and its "no field means on" reading each turn a test
+red when removed. `render-check` unticks the switch in the settings page and
+reads the total card and the breakdown.

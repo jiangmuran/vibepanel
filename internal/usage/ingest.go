@@ -37,7 +37,9 @@ const MinInterval = 30 * time.Second
 //	   opencode's cursor includes its write-ahead log.
 //	2  Claude requests carry a key, and a request another transcript already
 //	   counts is not counted again (migration 036).
-const ReaderVersion = 2
+//	3  agy takes a response's model from the response itself, and a subagent's
+//	   directory from its parent's.
+const ReaderVersion = 3
 
 // sessionLimit bounds the per-session table an API response carries.
 const sessionLimit = 200

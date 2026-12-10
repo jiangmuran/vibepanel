@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -387,9 +388,11 @@ type shareSpendTotals struct {
 	CacheRead  int64 `json:"cacheRead"`
 	CacheWrite int64 `json:"cacheWrite"`
 	Requests   int64 `json:"requests"`
-	// Total is the four token columns added up. Sent rather than summed on the
-	// client so that every board showing "what did it cost" is showing the same
-	// arithmetic.
+	// Total is the token columns added up: all four, or all but cache reads
+	// when the owner's panel is set not to count them (countCacheReadsKey;
+	// Spend.CountsCacheReads says which). Sent rather than summed on the
+	// client so that every board showing "what did it cost" is showing the
+	// same arithmetic as the owner's own panel.
 	Total int64 `json:"total"`
 }
 
@@ -486,6 +489,10 @@ type shareSpend struct {
 	HoursToday float64 `json:"hoursToday"`
 	// WindowDays is the range the grouped figures below cover.
 	WindowDays int `json:"windowDays"`
+	// CountsCacheReads is whether every Total here includes cache reads. The
+	// owner's setting, so a board can say which total it is showing; the
+	// four columns are sent either way.
+	CountsCacheReads bool `json:"countsCacheReads"`
 
 	Today shareSpendTotals `json:"today"`
 	// Yesterday and LastMonth are what makes Today and Month mean anything. A
@@ -1414,11 +1421,14 @@ type spendSnapshot struct {
 	// days keeps the store's own rows rather than the wire's buckets, because
 	// the totals derived from them -- today, yesterday, this month, the window
 	// -- want the input/output/cache split that a bucket has thrown away.
-	days     []store.UsageDay
-	months   []store.UsageDay
-	tools    []shareSpendGroup
-	models   []shareSpendGroup
-	projects []spendProjectRow
+	days   []store.UsageDay
+	months []store.UsageDay
+	// withCache is the owner's countCacheReadsKey when this was built. Part
+	// of the cache key too, so turning it does not wait out the cache.
+	withCache bool
+	tools     []shareSpendGroup
+	models    []shareSpendGroup
+	projects  []spendProjectRow
 }
 
 func emptySpend() spendSnapshot {
@@ -1489,7 +1499,8 @@ func (s *Server) spendNow(ctx context.Context, projects []store.Project,
 			archivedID[p.ID] = true
 		}
 	}
-	key := strings.Join(append([]string{cwdPrefix}, exclude...), "\x00")
+	withCache := s.countCacheReads(ctx)
+	key := strings.Join(append([]string{strconv.FormatBool(withCache), cwdPrefix}, exclude...), "\x00")
 
 	s.spendMu.Lock()
 	defer s.spendMu.Unlock()
@@ -1536,6 +1547,7 @@ func (s *Server) spendNow(ctx context.Context, projects []store.Project,
 	snap.hoursToday = now.Sub(midnight).Hours()
 	from := dayShift(s.loc(ctx), now, -(shareSpendHistoryDays - 1))
 
+	snap.withCache = withCache
 	history := store.UsageFilter{From: from, To: snap.date, CWDPrefix: cwdPrefix, Exclude: exclude}
 	days, err := s.DB.UsageByDay(ctx, history)
 	if err != nil {
@@ -1558,10 +1570,11 @@ func (s *Server) spendNow(ctx context.Context, projects []store.Project,
 	}
 
 	window := store.UsageFilter{
-		From:      dayShift(s.loc(ctx), now, -(shareSpendWindowDays - 1)),
-		To:        snap.date,
-		CWDPrefix: cwdPrefix,
-		Exclude:   exclude,
+		From:        dayShift(s.loc(ctx), now, -(shareSpendWindowDays - 1)),
+		To:          snap.date,
+		CWDPrefix:   cwdPrefix,
+		Exclude:     exclude,
+		NoCacheRead: !withCache,
 	}
 	if byTool, terr := s.DB.UsageByTool(ctx, window); terr == nil {
 		// Every agent this panel can read appears, spend or none, so that one
@@ -1571,7 +1584,7 @@ func (s *Server) spendNow(ctx context.Context, projects []store.Project,
 			row := byTool[string(tool)]
 			snap.tools = append(snap.tools, shareSpendGroup{
 				ID: string(tool), Name: string(tool),
-				Total: row.Total(), Requests: row.Requests})
+				Total: row.Counted(withCache), Requests: row.Requests})
 		}
 	} else {
 		s.Log.Debug("share spend by tool", "err", terr)
@@ -1584,7 +1597,7 @@ func (s *Server) spendNow(ctx context.Context, projects []store.Project,
 			// carried as both id and name because there is nothing to redact:
 			// under `counts` the client shows the id, and it is the same word.
 			snap.models = append(snap.models, shareSpendGroup{
-				ID: m.Model, Name: m.Model, Total: m.Total(), Requests: m.Requests})
+				ID: m.Model, Name: m.Model, Total: m.Counted(withCache), Requests: m.Requests})
 		}
 	} else {
 		s.Log.Debug("share spend by model", "err", merr)
@@ -1594,12 +1607,12 @@ func (s *Server) spendNow(ctx context.Context, projects []store.Project,
 		// groupByProject, and then the fields are restated one at a time. Its
 		// own row type carries the project's path, which is the first thing on
 		// the list of what a share link never sends.
-		for _, p := range groupByProject(dirs, projects) {
+		for _, p := range groupByProject(dirs, projects, withCache) {
 			if p.ID != "" && archivedID[p.ID] {
 				continue
 			}
 			snap.projects = append(snap.projects, spendProjectRow{
-				id: p.ID, name: p.Name, total: p.Total(), requests: p.Requests})
+				id: p.ID, name: p.Name, total: p.Counted(withCache), requests: p.Requests})
 		}
 	} else {
 		s.Log.Debug("share spend by directory", "err", derr)
@@ -1641,6 +1654,7 @@ func (s *Server) shareSpendFor(ctx context.Context, projects []store.Project, se
 	snap := s.spendNow(ctx, projects, scope.cwd)
 	out.Readable, out.ScannedAt, out.Date = snap.readable, snap.scannedAt, snap.date
 	out.HoursToday = snap.hoursToday
+	out.CountsCacheReads = snap.withCache
 
 	month, lastMonth := "", ""
 	yesterday := ""
@@ -1660,17 +1674,17 @@ func (s *Server) shareSpendFor(ctx context.Context, projects []store.Project, se
 	for _, d := range snap.days {
 		switch {
 		case d.Day == snap.date:
-			addDay(&out.Today, d)
+			addDay(&out.Today, d, snap.withCache)
 		case yesterday != "" && d.Day == yesterday:
-			addDay(&out.Yesterday, d)
+			addDay(&out.Yesterday, d, snap.withCache)
 		}
 		if month != "" && strings.HasPrefix(d.Day, month) {
-			addDay(&out.Month, d)
+			addDay(&out.Month, d, snap.withCache)
 		}
 		if windowFrom != "" && d.Day >= windowFrom {
-			addDay(&out.Window, d)
+			addDay(&out.Window, d, snap.withCache)
 		}
-		bucket := bucketOf(d.Day, d)
+		bucket := bucketOf(d.Day, d, snap.withCache)
 		if daysCut != "" && d.Day >= daysCut {
 			out.Days = append(out.Days, bucket)
 		}
@@ -1680,15 +1694,15 @@ func (s *Server) shareSpendFor(ctx context.Context, projects []store.Project, se
 	}
 	for _, m := range snap.months {
 		if m.Day == lastMonth {
-			addDay(&out.LastMonth, m)
+			addDay(&out.LastMonth, m, snap.withCache)
 		}
 		// Every month there has ever been is already in hand, so the running
 		// total of everything is an addition rather than a query. The odometer
 		// is the only figure on a board that only goes up, and it would be a
 		// sixth GROUP BY if it were asked for separately.
-		addDay(&out.AllTime, m)
+		addDay(&out.AllTime, m, snap.withCache)
 		if needs.SpendMonths {
-			out.Months = append(out.Months, bucketOf(m.Day, m))
+			out.Months = append(out.Months, bucketOf(m.Day, m, snap.withCache))
 		}
 	}
 
@@ -1724,9 +1738,9 @@ func (s *Server) shareSpendFor(ctx context.Context, projects []store.Project, se
 // store.UsageDay, for the reason everything in this file is restated: that row
 // carries the day's own columns and a column added to it must not become a
 // column on a chart on a wall without somebody writing the line.
-func bucketOf(label string, d store.UsageDay) shareSpendBucket {
+func bucketOf(label string, d store.UsageDay, withCache bool) shareSpendBucket {
 	return shareSpendBucket{
-		Label: label, Total: d.Total(), Requests: d.Requests,
+		Label: label, Total: d.Counted(withCache), Requests: d.Requests,
 		Input: d.Input, Output: d.Output, CacheRead: d.CacheRead, CacheWrite: d.CacheWrite,
 	}
 }
@@ -1736,13 +1750,13 @@ func bucketOf(label string, d store.UsageDay) shareSpendBucket {
 // Restated rather than embedding store.UsageTotals, for the reason the rest of
 // this file restates everything: a column added to the store's rollup is not
 // disclosed by a share link until somebody writes the line that discloses it.
-func addDay(into *shareSpendTotals, d store.UsageDay) {
+func addDay(into *shareSpendTotals, d store.UsageDay, withCache bool) {
 	into.Input += d.Input
 	into.Output += d.Output
 	into.CacheRead += d.CacheRead
 	into.CacheWrite += d.CacheWrite
 	into.Requests += d.Requests
-	into.Total += d.Total()
+	into.Total += d.Counted(withCache)
 }
 
 // spendDaysFrom is the oldest day a range of n days reaches back to.
