@@ -147,7 +147,7 @@ func closeOthers(path string) error {
 		return err
 	}
 	defer f.Close()
-	return unix.Fchmod(int(f.Fd()), (st.Mode&0o7777)&^0o007)
+	return unix.Fchmod(int(f.Fd()), uint32(st.Mode&0o7777)&^0o007)
 }
 
 // prepareKey makes a key file root's, readable by the host daemon's group
