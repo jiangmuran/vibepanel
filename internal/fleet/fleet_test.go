@@ -136,12 +136,15 @@ func TestProfilesAreRefusedRatherThanHalfRead(t *testing.T) {
 
 func TestTheFilesThePanelWritesAreNeverShared(t *testing.T) {
 	for _, rel := range []string{".claude", ".claude/settings.json", ".claude.json", ".codex/hooks.json",
-		".kimi-code/config.toml", ".zcode/cli/config.json", ".claude/projects/x", ".local/share/vibepanel"} {
+		".kimi-code/config.toml", ".zcode/cli/config.json", ".claude/projects/x", ".local/share/vibepanel",
+		".gemini", ".gemini/config", ".gemini/config/hooks.json",
+		".pi/agent/extensions", ".omp/agent", ".omp/agent/extensions/vibepanel.ts"} {
 		if err := checkHomeShareable(rel, Read); err == nil {
 			t.Errorf("%s may be shared", rel)
 		}
 	}
-	for _, rel := range []string{".claude/CLAUDE.md", ".claude/skills", ".gitconfig", ".config/git/ignore"} {
+	for _, rel := range []string{".claude/CLAUDE.md", ".claude/skills", ".gitconfig", ".config/git/ignore",
+		".pi/agent/extensions/someone-elses.ts"} {
 		if err := checkHomeShareable(rel, Read); err != nil {
 			t.Errorf("%s refused: %v", rel, err)
 		}

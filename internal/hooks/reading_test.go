@@ -160,3 +160,23 @@ func TestEveryEventReadHasARuleForIsInstalled(t *testing.T) {
 		}
 	}
 }
+
+// agy's documents are camelCase and carry the conversation that fired them;
+// measured on agy 1.5.27, a subagent fires every event with its own id.
+func TestAgyDocumentsNameTheirConversation(t *testing.T) {
+	stop := Read("done", []byte(`{"hookEventName":"Stop","conversationId":"2f5031e0-sub"}`))
+	if stop.State != "done" || stop.Conversation != "2f5031e0-sub" || stop.Starts {
+		t.Errorf("Stop = %+v", stop)
+	}
+	// SessionStart opens the conversation on its first prompt: working, and
+	// the server learns the main conversation from it. Older installs wrote
+	// it as done.
+	start := Read("done", []byte(`{"hookEventName":"SessionStart","conversationId":"9cf62648-main"}`))
+	if start.State != "working" || !start.Starts || start.Conversation != "9cf62648-main" {
+		t.Errorf("SessionStart = %+v", start)
+	}
+	// Claude Code's SessionStart is untouched by any of this.
+	if r := Read("done", []byte(`{"hook_event_name":"SessionStart","source":"startup"}`)); r.State != "done" || r.Starts || r.Conversation != "" {
+		t.Errorf("Claude's SessionStart = %+v", r)
+	}
+}

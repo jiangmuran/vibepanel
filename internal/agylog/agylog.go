@@ -224,6 +224,10 @@ type watched struct {
 	path       string
 	raw        []byte
 	title      string
+	// conversation is the id of the conversation whose presence lock the agy
+	// process holds, as of the last Title call that read /proc; "" when none
+	// is held or /proc was not read.
+	conversation string
 }
 
 // Title returns the conversation title for an agy session. fromProc reports
@@ -272,6 +276,12 @@ func (w *Watcher) Title(sessionID string, panePID int, transcriptPath string, no
 		}
 	}
 
+	if fromProc {
+		e.conversation = strings.TrimSuffix(filepath.Base(annot), ".pbtxt")
+		if annot == "" {
+			e.conversation = ""
+		}
+	}
 	if !fromProc && transcriptPath != "" {
 		annot = AnnotationFromTranscript(transcriptPath)
 	}
@@ -283,6 +293,19 @@ func (w *Watcher) Title(sessionID string, panePID int, transcriptPath string, no
 		e.path, e.raw, e.title = annot, nil, ""
 	}
 	return readAnnotationFile(e), fromProc
+}
+
+// Conversation returns the foreground conversation of the session's agy, as
+// the poller's last look at /proc found it: the one whose presence lock the
+// process holds, which a subagent never holds. "" when unknown -- no lock held,
+// no /proc, or the session's title is not automatic and so never asked.
+func (w *Watcher) Conversation(sessionID string) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if e := w.entry[sessionID]; e != nil {
+		return e.conversation
+	}
+	return ""
 }
 
 func readAnnotationFile(e *watched) string {

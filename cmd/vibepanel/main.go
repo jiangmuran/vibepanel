@@ -1171,8 +1171,22 @@ not affect agents you start from an ordinary terminal.
 ── agy (Antigravity CLI) ──  add this named hook to ~/.gemini/config/hooks.json
 
 %s
-`, hooks.ClaudeSettings(script), hooks.CodexHooks(script), hooks.KimiHooks(script), hooks.ZcodeHooks(script), hooks.AgyHooks(script))
+── pi, omp ──  an extension file, installed from the panel's settings page:
+  %s
+  %s
+Without it their state is read off their screen (pi) and title (omp).
+`, hooks.ClaudeSettings(script), hooks.CodexHooks(script), hooks.KimiHooks(script), hooks.ZcodeHooks(script), hooks.AgyHooks(script),
+		piPathOrErr("pi"), piPathOrErr("omp"))
 	return nil
+}
+
+// piPathOrErr is where the pi or omp extension goes, for the printout.
+func piPathOrErr(agent string) string {
+	p, err := hooks.PiExtensionPath(agent)
+	if err != nil {
+		return err.Error()
+	}
+	return p
 }
 
 // hookRemove takes the panel's hooks out of every agent's configuration.
@@ -1220,6 +1234,9 @@ func hookRemove(args []string) error {
 	_, err = hooks.UninstallAgy(script)
 	say("agy", err)
 	say("opencode", hooks.UninstallOpencode())
+	for _, agent := range hooks.PiFamily {
+		say(agent, hooks.UninstallPiExtension(agent))
+	}
 
 	// The script itself last, and only when nothing still refers to it.
 	if failed == 0 {

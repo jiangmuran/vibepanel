@@ -31457,3 +31457,127 @@ is for a Linux system unit. The one test of a Linux-only helper moved to
 which is how this would have been seen at the commit rather than at the tag.
 Removing `prepare_other.go` turns it red. The release is v1.63.1; v1.63.0 is
 a tag with no release behind it, left as it is rather than moved.
+
+
+## 2026-12-10 — agy, pi and omp say what they are doing
+
+「重构agy和pi、omp的状态显示和上报 现在问题太大了」. Asked of the running
+panel first: four agy sessions, every one of them **working**, one of them
+sitting at `? for shortcuts` with its answer on the screen. Nothing on that
+machine had installed agy's hook (`~/.gemini/config/hooks.json` did not
+exist), and pi and omp had no state source at all -- not even a place in
+`IsAgentCommand`, so the notice that a session's state is guessed never
+appeared on the sessions it was about. For all three the heuristic's answer
+for an agent in the foreground is working, from launch to exit.
+
+What each one actually emits was measured on a throwaway tmux socket (agy
+1.5.27, pi 1.0.0, omp 19.4.1), recording the raw pane output, the pane title
+every second, and every hook or extension event with a timestamp:
+
+- **No bells.** agy drew "Run this command?" and wrote no BEL at all; the
+  one signal the heuristic has for "a person is needed" never fires for any
+  of the three.
+- **agy's hooks work, but cannot say waiting.** PreToolUse fires, the
+  permission dialog is drawn, and nothing arrives until it is answered. The
+  `ask_user` dialog is the same.
+- **agy's SessionStart is the first prompt**, not the launch: it fired 80 ms
+  before the turn's first PreInvocation, and was installed as done.
+- **agy's subagents fire every hook**, Stop included, under their own
+  `conversationId`. In the run recorded, the main conversation stopped, its
+  subagent went on, the subagent's message woke the main one, and the
+  subagent's Stop arrived while the main one was working again. As installed,
+  that Stop was the session finishing.
+- **pi and omp share an extension API** (`pi.on(...)`), and the events map
+  cleanly: `agent_start`, `agent_end` (Escape too), pi's `agent_settled` and
+  `ui_prompt_start`/`ui_prompt_end`, omp's `ask` tool as
+  `tool_execution_start`/`_end`.
+- **omp puts its state in its title**: `π >` at rest, a spinner frame while
+  working, `π !` on its ask dialog (its `title-generator.ts`, read out of the
+  binary). It also writes a purpose-built `OSC 7501;state=…`, which tmux drops.
+  pi's title is `π - <directory>` whatever pi is doing.
+- **pi draws busy in its input box's border**: `── ⠋ Working ───`. The word is
+  an extension's to change; the shape is not.
+
+So there are two layers now, and the second needs nothing installed.
+
+**Reporters.** Settings → State reporting has rows for pi and omp: one file,
+`internal/hooks/pi-extension.ts`, written into each agent's extensions
+directory (`~/.pi/agent/extensions/`, `~/.omp/agent/extensions/`, or under
+`PI_CODING_AGENT_DIR`, which omp kept). opencode's arrangement: a file the
+panel owns whole, byte-compared for "installed", deleted on remove. It posts
+Claude Code's vocabulary so the chat bridge gets the prompt, the question and
+the answer. It was run in both agents against a capture server before any Go
+was written; omp's `ask` arguments had already changed shape between 19.4.1
+and 19.4.10 (`questions[]` to an HTML form), and both are read.
+
+agy's hook keeps its installer. `hooks.Read` takes agy's camelCase document,
+turns SessionStart into working (so existing installs are corrected without a
+reinstall) and hands the server the `conversationId`. The server knows the
+main conversation from the presence lock agylog already finds in /proc, or
+from the last SessionStart, which a subagent never sends. A subagent's Stop is
+dropped; its working is kept under the subagent's name; its document is not
+recorded, because its transcript path would point the title and usage readers
+at the subagent.
+
+**Screens.** On the poller, for a pane running agy or pi, the visible screen
+is captured and classified (`session.ScreenState`); for omp, the title
+(`session.TitleState`). agy is waiting on a dialog heading -- "Requesting
+permission for:", "Allow access to this file?", "Do you trust the contents of
+this project?", "Question n/m:" -- with the `↑/↓ Navigate` footer under it,
+working on `esc to cancel`, done on `? for shortcuts`. The footer is what
+keeps a transcript that quotes "Run this command?" from reading as a dialog,
+and the heading is what keeps /model's picker from reading as a question.
+Every fixture in `internal/session/testdata/screens/` is a real capture with
+the account and paths replaced.
+
+The classification goes to the detector as a log statement dated from when it
+**changed**, not from the tick. Dated from the tick it would be newer than
+every hook there is; dated from the change, the screen and the hooks are
+ordered by what happened when, which is the rule the detector already applies
+to Codex's rollout. One rule had to grow: a subagent's working report does not
+answer a waiting the screen shows, for the reason it already could not answer
+one a hook reported -- agy's subagents keep calling tools under the main
+conversation's dialog. And a pane whose agent changes forgets what the last
+one's screen said (`Detector.ForgetLog`).
+
+The end-to-end tests drive a compiled stand-in named `agy`, `pi` or `omp`
+that draws the captured screens and titles on a real tmux. The first version
+used a shell script, and its "working" passed by accident: tmux names a pane
+after argv[0], a script's is `sh`, and the heuristic says working for a
+launched agent anyway.
+
+Red line 3's list of files carrying state strings gains the pi/omp extension;
+the fleet's `panelWrites` gains it and agy's `hooks.json`, which it had been
+missing since agy arrived.
+
+Two audits read the change before it was committed, and a test panel on a
+throwaway socket ran the real three agents through it (agy with its hook in
+the project's own `.agents/hooks.json`, pi and omp with `--extension`, so the
+person's own configuration was never written): working, done, agy's
+permission prompt and omp's `ask` as waiting, and back. What the audits found
+that the tests had not:
+
+- **A subagent left alone kept the session working.** The main conversation
+  stopped, the screen said done, a subagent's PreToolUse arrived after it and
+  stood -- and the subagent's Stop, rightly dropped, was the last thing anyone
+  would say. A dropped Stop now re-dates what the screen shows, so the screen
+  answers it: done if the main conversation is at rest.
+- **After `/new`, the wrong conversation was the main one.** The /proc lock
+  was preferred to SessionStart, and it is read at most once a tick and never
+  once the title is somebody's. SessionStart, which only the main conversation
+  sends, now comes first.
+- A heading anywhere on the screen above any `↑/↓ Navigate` footer read as a
+  dialog; it must now be within sixteen lines of it. The audit's other title
+  case, `π - <dir>`, was not one: `-` is omp's line spinner, measured, and
+  pi's title is never read as omp's. A letter or digit is not a state.
+- The installer wrote a fixed temporary name, and both directions acted on any
+  `vibepanel.ts`. A temporary file is now created exclusively, and install and
+  remove both leave a `vibepanel.ts` alone unless it begins with the
+  reporter's first line. The extension kept a path in `VIBEPANEL_URL` only by
+  accident of there being none (`new URL('/api/…', base)` drops it), held an
+  exiting agent open for up to two seconds, and closed a dialog outside a turn
+  with a Stop carrying no answer for the chat bridge to forward.
+
+Not changed: on omp, and on a pi's first turn before it has shown it sends
+`agent_settled`, done follows `agent_end` by 250 ms, so a retry that takes
+longer shows done and then working again.

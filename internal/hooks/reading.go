@@ -49,6 +49,19 @@ type Reading struct {
 	// Answerable marks a prompt a keystroke answers. See
 	// session.HookReport.Answerable.
 	Answerable bool
+
+	// Conversation is agy's conversationId: which conversation inside the agy
+	// process fired the hook. agy runs its subagents in the same process and
+	// fires every hook for them too, so the server compares this with the
+	// session's main conversation to tell a subagent's Stop from the turn's.
+	// Empty for every other agent.
+	Conversation string
+
+	// Starts marks a report that opens a conversation: agy's SessionStart,
+	// which only the main conversation fires (measured: a subagent's first
+	// event is PreInvocation). The server learns the main conversation from it
+	// where /proc cannot say.
+	Starts bool
 }
 
 // news lists the notification types that are not a person being needed: a
@@ -91,7 +104,10 @@ var agentWork = map[string]bool{
 
 // readingDocument is the part of a hook document the state is read from.
 type readingDocument struct {
-	Event            string  `json:"hook_event_name"`
+	Event string `json:"hook_event_name"`
+	// agy encodes its hook context as protojson, in camelCase.
+	EventCamel       string  `json:"hookEventName"`
+	ConversationID   string  `json:"conversationId"`
 	NotificationType *string `json:"notification_type"`
 	Source           string  `json:"source"`
 	AgentID          string  `json:"agent_id"`
@@ -119,6 +135,18 @@ func Read(reported string, raw []byte) Reading {
 		return r
 	}
 	r.Agent = Clean(doc.AgentID, 128)
+
+	// agy: the only agent whose documents are camelCase, and whose events
+	// share Claude Code's names without sharing their meaning.
+	if doc.Event == "" && doc.EventCamel != "" {
+		r.Conversation = Clean(doc.ConversationID, 128)
+		if doc.EventCamel == "SessionStart" {
+			// Installed as done by builds before this one; it fires on the
+			// first prompt of a conversation, so it is the turn starting.
+			r.State, r.Starts = "working", true
+		}
+		return r
+	}
 
 	switch doc.Event {
 	case "Notification":

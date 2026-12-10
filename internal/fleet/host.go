@@ -498,6 +498,8 @@ var panelWrites = []string{
 	".codex", ".codex/hooks.json", ".codex/config.toml",
 	".kimi-code", ".kimi-code/config.toml",
 	".zcode", ".zcode/cli/config.json",
+	".gemini/config/hooks.json",
+	".pi/agent/extensions/vibepanel.ts", ".omp/agent/extensions/vibepanel.ts",
 	".config/opencode", ".local/share/vibepanel", ".config/vibepanel.env",
 }
 

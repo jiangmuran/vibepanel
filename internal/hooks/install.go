@@ -124,6 +124,14 @@ type Status struct {
 	AgyInstalled bool     `json:"agyInstalled"`
 	AgyEvents    []string `json:"agyEvents"`
 	AgySnippet   string   `json:"agySnippet"`
+
+	// PiPath and OmpPath are the extension files for pi and omp, and
+	// PiInstalled and OmpInstalled whether the one in place is this build's.
+	// Byte equality, as for opencode.
+	PiPath       string `json:"piPath"`
+	PiInstalled  bool   `json:"piInstalled"`
+	OmpPath      string `json:"ompPath"`
+	OmpInstalled bool   `json:"ompInstalled"`
 }
 
 // events maps a hook event to the state it reports.
@@ -187,6 +195,8 @@ func Inspect(scriptPath string) (Status, error) {
 	zcodeEventsInstalled := zcodeHookEvents(zcodePath)
 	agyPath, _ := AgyHooksPath()
 	agyEventsInstalled := agyHookEvents(agyPath)
+	piPath, _ := PiExtensionPath("pi")
+	ompPath, _ := PiExtensionPath("omp")
 
 	st := Status{
 		SettingsPath:      settingsPath,
@@ -212,6 +222,10 @@ func Inspect(scriptPath string) (Status, error) {
 		AgyInstalled:      len(agyEventsInstalled) == len(agyEvents),
 		AgyEvents:         agyEventsInstalled,
 		AgySnippet:        AgyHooks(scriptPath),
+		PiPath:            piPath,
+		PiInstalled:       PiExtensionInstalled("pi"),
+		OmpPath:           ompPath,
+		OmpInstalled:      PiExtensionInstalled("omp"),
 		Events:            []string{},
 		// Empty here rather than normalised at the end, because there are two
 		// returns and the early one -- no settings file, which is the state of

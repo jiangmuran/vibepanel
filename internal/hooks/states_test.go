@@ -162,6 +162,24 @@ func TestEveryStateAHookReportsIsARealState(t *testing.T) {
 			t.Errorf("the opencode plugin never reports %q, though the enum knows it", s)
 		}
 	}
+
+	// pi and omp: the same kind of mirror, in another embedded file, read the
+	// same way -- the first argument of every send('...').
+	piSaid := map[string]bool{}
+	for _, m := range regexp.MustCompile(`send\('([a-z]+)'`).FindAllStringSubmatch(string(piExtension), -1) {
+		if !valid[m[1]] {
+			t.Errorf("the pi extension reports %q, which is not a state the server accepts", m[1])
+		}
+		piSaid[m[1]] = true
+	}
+	if len(piSaid) == 0 {
+		t.Fatal("no send('...') calls found in the pi extension; the pattern has stopped matching")
+	}
+	for _, s := range session.AllStates {
+		if !piSaid[string(s)] {
+			t.Errorf("the pi extension never reports %q, though the enum knows it", s)
+		}
+	}
 }
 
 // The other direction: a snippet entry the events map does not know.

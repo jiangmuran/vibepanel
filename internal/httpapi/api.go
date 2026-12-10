@@ -68,7 +68,11 @@ type Server struct {
 	// matched through the presence lock agy holds open in /proc (or its hook's
 	// transcriptPath where /proc is absent), since agy never sets pane_title.
 	agyLogs agylog.Watcher
-	Sampler *sysmon.Sampler
+	// agentScreens is what agy's and pi's screens and omp's title last said,
+	// and agyMains each agy session's main conversation. See agentstate.go.
+	agentScreens agentScreens
+	agyMains     agyMains
+	Sampler      *sysmon.Sampler
 
 	// Resources is the memory governor. Nil where there is nothing to govern
 	// (not Linux) and in tests that do not build one.
@@ -1018,13 +1022,31 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreErr(w, err)
 		return
 	}
-	var note hookNote
-	if len(body) <= hooks.MaxPayload {
-		note = s.recordHookMessage(ctx, prev, body)
-	}
 	// What the hook was installed to report, corrected by what its document
 	// says happened. See hooks.Read for the cases, each one measured.
 	reading := hooks.Read(req.State, body)
+	// An agy subagent's report. Its working is the session working and is
+	// kept, under the subagent's name so it cannot answer the main
+	// conversation's prompt; its Stop is the subagent finishing, not the turn,
+	// and is dropped. Its document is not the session's either: its
+	// transcript path would point the title and usage readers at the
+	// subagent's conversation.
+	subagent := s.agySubagent(req.SessionID, reading)
+	if subagent {
+		if reading.State == string(session.StateDone) {
+			if st, ok := s.agentScreens.redate(req.SessionID, time.Now()); ok {
+				// The poller writes the row from this on its next tick.
+				s.Detector.ReportLog(req.SessionID, st, time.Now())
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		reading.Agent = reading.Conversation
+	}
+	var note hookNote
+	if len(body) <= hooks.MaxPayload && !subagent {
+		note = s.recordHookMessage(ctx, prev, body)
+	}
 	if reading.State == "" {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -1445,7 +1467,8 @@ func (s *Server) hooksAreInstalled() bool {
 			// added to Status has to be added here too; the guard walks the
 			// install functions rather than naming two of them.
 			installed = st.Installed || st.CodexInstalled || st.OpencodeInstalled ||
-				st.KimiInstalled || st.ZcodeInstalled || st.AgyInstalled
+				st.KimiInstalled || st.ZcodeInstalled || st.AgyInstalled ||
+				st.PiInstalled || st.OmpInstalled
 		}
 	}
 	s.hookInstalled, s.hookCheckedAt = installed, time.Now()
@@ -2675,6 +2698,8 @@ func (s *Server) pollOnce(ctx context.Context) error {
 		ids = append(ids, row.ID)
 	}
 	s.agyLogs.Retain(ids)
+	s.agentScreens.retain(ids)
+	s.agyMains.retain(ids)
 	if s.Detector != nil {
 		s.Detector.Retain(ids)
 		s.codexLogs.Retain(ids)
@@ -2798,6 +2823,7 @@ func (s *Server) pollOnce(ctx context.Context) error {
 			}
 		}
 		if s.Detector != nil {
+			s.readAgentScreen(ctx, row, info, now)
 			s.readInterrupt(ctx, row)
 			st, src := s.Detector.Evaluate(row.ID, session.Observation{
 				Dead: info.Dead,

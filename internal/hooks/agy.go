@@ -29,10 +29,22 @@ import (
 // are *flat*, handler objects directly in the list.
 //
 // agy has no permission-request event: PreToolUse is a gate that decides
-// allow, deny or ask, and says nothing about a person being needed. So this
-// reporter reports working and done and leaves "waiting" to the panel's own
-// reading of the screen, which is what every session without a hook gets
-// anyway.
+// allow, deny or ask, and says nothing about a person being needed. Measured
+// on 1.5.27: PreToolUse fires, the "Run this command?" dialog is drawn, and
+// nothing -- no hook, no bell -- arrives until the person answers. So this
+// reporter reports working and done, and "waiting" comes from the panel
+// reading agy's screen (session.ScreenState), which also works with no hook
+// installed at all.
+//
+// SessionStart is working, not done. It fires when the first prompt of a
+// conversation is submitted, not when agy starts -- measured, 80 ms before the
+// turn's first PreInvocation -- so it was a done a moment into every first
+// turn.
+//
+// Subagents fire every one of these events too, with their own
+// conversationId, Stop included: a subagent finishing while the main
+// conversation was mid-turn reported the session done. The reporter cannot
+// tell them apart; the server can, and hooks.Read hands it the id.
 const agyHookName = marker
 
 type agyEvent struct {
@@ -41,7 +53,7 @@ type agyEvent struct {
 }
 
 var agyEvents = []agyEvent{
-	{"SessionStart", "done", false},
+	{"SessionStart", "working", false},
 	{"PreInvocation", "working", false},
 	{"PreToolUse", "working", true},
 	{"PostToolUse", "working", true},

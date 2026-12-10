@@ -40,12 +40,12 @@ pane 回到 shell 提示符是*已完成*。安静的会话不会被当成跑完
 也就是说**「已完成」是猜不出来的**。agent 干完活并没有退出——它停在自己的提示符上等你——
 面板看见的仍然是一个在跑的进程，所以会话会一直是蓝的。新手教程第一件事就讲这个。
 
-**设置 → 状态上报**里每个 agent 一个按钮：Claude Code、Codex、Kimi Code、zcode、opencode、agy（Antigravity CLI）。
+**设置 → 状态上报**里每个 agent 一个按钮：Claude Code、Codex、Kimi Code、zcode、opencode、agy（Antigravity CLI）、pi、omp。
 它把一小段 hook 装进 agent 自己的配置，写之前先把内容原样显示出来，并备份被改的文件。每个
 agent 是不同的机制、不同的文件，坏也是各坏各的，所以是一行一个按钮，而不是一个「打开状态
 上报」。
 
-面板认识六个，默认只列三个：Claude Code、Codex、opencode。其余的在下面的勾选里打开；已经装
+面板认识八个，默认只列三个：Claude Code、Codex、opencode。其余的在下面的勾选里打开；已经装
 了 hook 的 agent 不管勾没勾都会显示，所以你开过的东西不会被藏起来。其中两个有额外条件：
 Codex 要在它里面执行一次 `/hooks` 信任之后才会跑；zcode 的 `hooks.enabled` 为 false 时什么
 hook 都不跑，安装会打开它，而卸载只在确认是面板打开的情况下才关回去。hook 读两个由面板注入到
@@ -69,7 +69,13 @@ hooks：装好之后在 Codex 里执行一次 `/hooks`。** 设置里那一行�
 面板顺着这个面板里 `codex` 进程打开的文件找到它自己的 rollout 记录，从里面读一轮的开始、
 结束和审批请求。
 
-opencode 装的是一个独立插件，不动它自己的配置文件；agy 是在 `~/.gemini/config/hooks.json` 里加一个以面板命名的 hook 块。
+opencode 装的是一个独立插件，不动它自己的配置文件；agy 是在 `~/.gemini/config/hooks.json` 里加一个以面板命名的 hook 块；pi 和 omp 各放一个扩展文件 `vibepanel.ts`，在 `~/.pi/agent/extensions/` 和 `~/.omp/agent/extensions/`。
+
+agy、pi、omp 不装这些也不靠猜。agy 和 pi 把状态画在屏幕的固定位置，omp 写在终端标题里，面板就从那里读：
+agy 的权限确认和提问对话框是「等待」（这两种 agy 既不触发 hook 也不响铃，所以装了 hook 的会话也靠这个看到它们），
+`esc to cancel` 是「工作中」，`? for shortcuts` 是「已完成」；pi 输入框边框上的转圈是「工作中」；
+omp 标题里的 `π >`、`π !` 和转圈分别是「已完成」「等待」「工作中」。agy 开子 agent 时，子 agent 的 hook
+不会再把整个会话标成已完成，只有主对话的 Stop 才算。
 
 别的 agent 也可以自己 POST 到 `/api/hook/state`，格式见 [docs/api.md](api.md)（英文）。
 

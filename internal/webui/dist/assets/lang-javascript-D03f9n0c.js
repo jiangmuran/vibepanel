@@ -1,1 +1,0 @@
-export{t as javascript}from"./dist-BI4X1lqs.js";

@@ -65,7 +65,7 @@ vibepanel doctor          # 面板看到的情况：tmux、hook、端口、每�
 | ✓ | **完成** | 做完了，或者是停在提示符的 shell |
 | × | **已退出** | 带退出码；正常退出是 □ |
 
-不装 hook 的话面板只能猜：有输出算工作中，响铃算等待。**设置 → 状态上报**可以给 **Claude Code、Codex、Kimi Code、zcode、opencode、agy** 装上 hook，让 agent 自己报告状态。写入前会先展示对配置文件的改动，并保留备份。
+不装 hook 的话面板只能猜：有输出算工作中，响铃算等待。**设置 → 状态上报**可以给 **Claude Code、Codex、Kimi Code、zcode、opencode、agy、pi、omp** 装上 hook，让 agent 自己报告状态。agy、pi、omp 不装也能从它们自己的屏幕或标题读出状态。写入前会先展示要写的内容，改动已有配置文件时会先备份。
 
 - **每个项目底下一个 shell。** 终端下方的那条属于项目，看 `git diff` 不用打断 agent。
 - **笔记**：每个项目一份，另有一份全局的，就在文件旁边。

@@ -325,6 +325,19 @@ func (d *Detector) ReportLog(id string, st State, at time.Time) {
 	}
 }
 
+// ForgetLog drops what the agent's own log or screen last said. Called when
+// the agent that said it is no longer the one in the pane: a pane that went
+// from agy back to a shell and then to an agent with nothing to read would
+// otherwise go on showing agy's last word, since a log statement stands until
+// a newer one.
+func (d *Detector) ForgetLog(id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if t, ok := d.track[id]; ok {
+		t.logState, t.logAt = "", time.Time{}
+	}
+}
+
 // LastHook is when a hook last reported for the session, zero if never.
 func (d *Detector) LastHook(id string) time.Time {
 	d.mu.Lock()
@@ -568,7 +581,14 @@ func (d *Detector) Evaluate(id string, obs Observation, now time.Time) (State, S
 	// The agent's own log, for an agent with no hooks. Newer than any hook
 	// report, it is the more recent statement of the two; the poller only
 	// feeds it while no hook has reported for a while.
-	if t.logState != "" && !obs.ShellOnly && (t.hookState == "" || releasedNotify || t.logAt.After(t.hookAt)) {
+	//
+	// A subagent's report does not answer a prompt the log or screen shows,
+	// for the reason Hook gives it cannot answer one a hook reported: agy's
+	// subagents go on calling tools while the main conversation's "Run this
+	// command?" dialog waits for a person, and that dialog is only on the
+	// screen.
+	subagentOverPrompt := t.logState == StateWaiting && t.hookAgent != "" && t.hookState == StateWorking
+	if t.logState != "" && !obs.ShellOnly && (t.hookState == "" || releasedNotify || t.logAt.After(t.hookAt) || subagentOverPrompt) {
 		// Except against a bell rung since. Codex writes no approval into its
 		// rollout -- 60,000 entries on this machine and not one -- so the log
 		// goes on saying working while Codex rings and waits for a y. Without
@@ -700,7 +720,11 @@ func IsShellCommand(cmd string) bool {
 // agents, and a notice that fires on them is one people stop reading.
 func IsAgentCommand(cmd string) bool {
 	switch cmd {
-	case "claude", "codex", "opencode", "kimi", "zcode", "agy":
+	// pi and omp were missing, so a pi session was "not an agent": the notice
+	// that its state is guessed never appeared on the sessions it was about.
+	// Both report their own names -- pi sets process.title, omp is a native
+	// binary -- measured with #{pane_current_command} on a throwaway socket.
+	case "claude", "codex", "opencode", "kimi", "zcode", "agy", "pi", "omp":
 		return true
 	}
 	return false

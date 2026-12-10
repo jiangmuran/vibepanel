@@ -32,8 +32,12 @@ Each of these exists because the alternative broke something real.
    strings `internal/hooks` writes into the reporter script, the hooks merged
    into `~/.codex/hooks.json`, the Kimi Code `[[hooks]]` blocks appended to
    `~/.kimi-code/config.toml`, the zcode `hooks.events` merged into
-   `~/.zcode/cli/config.json` and the block merged into
-   `~/.claude/settings.json`.
+   `~/.zcode/cli/config.json`, agy's named hook in
+   `~/.gemini/config/hooks.json`, the opencode plugin, the pi/omp extension
+   written to `~/.pi/agent/extensions/` and `~/.omp/agent/extensions/`, and the
+   block merged into `~/.claude/settings.json`. `internal/session`'s screen and
+   title readers (`agentscreen.go`) are the fourth thing, and the one that
+   needs no install: they turn what agy, pi and omp draw into states.
 
    This said "two things" until the third was looked for. The first two are
    pinned by tests. The third was not, and it is the one with no type system on

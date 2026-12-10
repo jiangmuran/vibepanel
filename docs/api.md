@@ -1169,7 +1169,7 @@ you agree to it.
 
 `POST` and `DELETE` take `?agent=`, one of `claude` (the default, and what the
 parameter-less request has always meant), `codex`, `kimi`, `zcode`,
-`opencode` or `agy`. Anything else is a `400`: the value decides which file in the user's
+`opencode`, `agy`, `pi` or `omp`. Anything else is a `400`: the value decides which file in the user's
 home directory gets edited, so an unrecognised one has to be refused rather than
 resolved to whichever agent is first in the code. Claude's four events are
 merged into `~/.claude/settings.json`; Codex's hooks into `~/.codex/hooks.json`,
@@ -1179,7 +1179,9 @@ appended to `~/.kimi-code/config.toml`; zcode's events are merged into
 on and the uninstall turns back off only if it was the one that turned it on
 *and* no events of anybody's are left in that file;
 opencode gets a plugin file of the panel's own, which it auto-discovers;
-agy gets a named hook block in `~/.gemini/config/hooks.json`.
+agy gets a named hook block in `~/.gemini/config/hooks.json`;
+pi and omp get one extension file each, `vibepanel.ts` in their
+`<agent-dir>/extensions/`, which both load with no settings entry.
 
 `PUT /api/settings/hooks/agents` takes `{"agents": ["claude", "codex"]}` and
 decides which of them the settings page and the first-run tour offer. `GET

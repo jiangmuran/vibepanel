@@ -305,6 +305,23 @@ function agentRow(
         testid: 'agy-hooks',
         snippet: status.agySnippet,
       }
+    // pi and omp load every file in their extensions directory, like
+    // opencode's plugins: one file of ours, written and deleted whole. Without
+    // it the panel reads pi's screen and omp's title.
+    case 'pi':
+      return {
+        value: status.piInstalled ? t('set.installedExtension') : t('set.notInstalled'),
+        file: status.piPath,
+        installed: status.piInstalled,
+        testid: 'pi-hooks',
+      }
+    case 'omp':
+      return {
+        value: status.ompInstalled ? t('set.installedExtension') : t('set.notInstalled'),
+        file: status.ompPath,
+        installed: status.ompInstalled,
+        testid: 'omp-hooks',
+      }
   }
 }
 
