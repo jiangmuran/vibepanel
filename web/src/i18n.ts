@@ -1263,6 +1263,8 @@ const DICT = {
   'set.hide': { zh: '收起', en: 'Hide' },
 
   'set.status': { zh: '状态', en: 'Status' },
+  'set.fleet': { zh: '这台机器给的', en: 'From this machine' },
+  'set.fleetWho': { zh: '实例 {name} · 预设 {preset}', en: 'Instance {name} · preset {preset}' },
 
   'acct.title': { zh: 'Claude 账号', en: 'Claude accounts' },
   'acct.why': {

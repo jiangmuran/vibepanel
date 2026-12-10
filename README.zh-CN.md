@@ -12,7 +12,7 @@
 
 [English](README.md) · **简体中文**
 
-[安装](#安装) · [会话](#会话) · [文件](#文件) · [Token 用量](#token-用量) · [手机](#手机上) · [聊天软件](#在聊天软件里) · [结构](#结构) · [命令行与 API](#命令行与-api)
+[安装](#安装) · [会话](#会话) · [文件](#文件) · [Token 用量](#token-用量) · [手机](#手机上) · [聊天软件](#在聊天软件里) · [多台机器](#多个面板多台机器) · [结构](#结构) · [命令行与 API](#命令行与-api)
 
 </div>
 
@@ -28,6 +28,7 @@ vibepanel 把每个会话放在 tmux 里，在一个页面上全部列出来，�
 - **直接打开项目里的文件**：代码、diff、Markdown、PDF、PowerPoint、笔记本、SQLite、压缩包。
 - **统计 token**：读磁盘上已有的记录，不往任何地方发。
 - **手机上能用**；没有浏览器时，用 Telegram、飞书或微信也行。
+- **每人一个面板**：同一台机器上，或者一批虚拟机上；只共享你列出来的东西。
 
 ## 安装
 
@@ -119,6 +120,26 @@ ls                         哪些在跑、哪些在等
 - **分享页。** 让 agent 做一个页面——状态看板、报告、原型——然后用链接发出去。页面跑在沙箱框里，只能看到你选择给它看的内容，链接也到达不了面板的其他任何地方。见 [docs/share-pages.md](docs/share-pages.md)。
 - **插件**可以加主题、面板、路由和后台进程，每项权限都在安装界面上逐条列出，由你批准。见 [docs/plugins.md](docs/plugins.md)。
 
+## 多个面板，多台机器
+
+一台机器可以给每个人跑一个面板。每个面板是一个独立的 Unix 用户，有自己的会话、登录和 agent 配置。共享什么由你列出来，一种资源一行，没写的一律不共享：
+
+- **AI 账号。** 密钥放在这台机器上，各实例经过代理使用，自己拿不到密钥。用量按实例统计，停掉一个实例只要改一行。
+- **文件。** 一份仓库、一个数据集、一个 skills 目录、一份 `.gitconfig`：只读、可写，或者只复制一次。
+- **网络。** 整个互联网、完全不能出网、只能访问名单上的域名，或者走另一个出口。
+- **资源。** 给每个实例的会话设内存和 CPU 上限。
+
+`sudo vibepanel host setup` 会问你要共享什么、给谁建面板，先列出要做的事，最后给出每个面板的地址和初始密码。写脚本时用这几条命令，效果一样：
+
+```sh
+sudo vibepanel host init --domain panel.example.com
+sudo vibepanel host add alice --preset team --login alice --memory 8G
+sudo vibepanel host add guest --login guest --egress none
+sudo vibepanel host list
+```
+
+到了多台机器（KVM 虚拟机、Proxmox 集群、云上的一批主机），`vibepanel fleet` 通过 SSH 在每台机器上执行同样的命令，配置放在一个用 git 管理的目录里。`fleet status` 按实例统计每台机器上在等人的会话，`fleet push` 下发实例声明，`fleet upgrade` 一台一台地升级，agent 全程不受影响。机器可以由 cloud-init 带着实例直接开起来，不需要有人在场。详见 [docs/fleet.md](docs/fleet.md) 和 [docs/fleet-vm.md](docs/fleet-vm.md)。
+
 ## 结构
 
 <picture>
@@ -166,6 +187,7 @@ curl -sX POST https://panel.example.com:18443/api/sessions \
 | [docs/file-preview.md](docs/file-preview.md) | 文件查看器能打开什么，限制是什么 |
 | [docs/cli.md](docs/cli.md) · [docs/api.md](docs/api.md) | 命令行与 HTTP API |
 | [docs/plugins.md](docs/plugins.md) | 插件，以及每项权限允许什么 |
+| [docs/fleet.md](docs/fleet.md) · [docs/fleet-vm.md](docs/fleet-vm.md) | 一台机器上的多个面板，以及多台机器：虚拟机、KVM、Proxmox、cloud-init |
 | [docs/design.md](docs/design.md) · [docs/runbook.md](docs/runbook.md) | 为什么这样设计；出问题时看哪里 |
 | [docs/build-log.md](docs/build-log.md) | 按时间记录做了什么、哪里出过错 |
 

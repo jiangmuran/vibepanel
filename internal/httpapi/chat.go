@@ -880,7 +880,7 @@ func (s *Server) RebuildAssistant(ctx context.Context) error {
 }
 
 func (s *Server) buildAssistant(ctx context.Context, cfg AssistantConfig) (chat.Assistant, error) {
-	var env []string
+	env := s.fleetEnv()
 	if cfg.ProfileID != "" {
 		profile, err := s.DB.GetLaunchProfile(ctx, cfg.ProfileID)
 		if err != nil {
@@ -890,7 +890,7 @@ func (s *Server) buildAssistant(ctx context.Context, cfg AssistantConfig) (chat.
 		if err != nil {
 			return nil, fmt.Errorf("launch profile: %w", err)
 		}
-		env = store.LaunchEnv(&profile, accountEnv)
+		env = s.launchEnv(&profile, accountEnv)
 	}
 	token, err := s.ChatToolsToken()
 	if err != nil {

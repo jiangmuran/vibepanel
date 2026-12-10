@@ -157,3 +157,29 @@ func TestASuppliedSecretIsRefusedWhereItWouldNotBeUsed(t *testing.T) {
 		t.Errorf("the refusal echoed what was sent: %s", body)
 	}
 }
+
+// An instance of `vibepanel host` does not upgrade itself, whatever its
+// binary's directory would allow: the binary is every instance's on the
+// machine, and the owner upgrades them together. Not even through sudo, which
+// is what the page offered an instance's user, with a password field.
+func TestAnInstanceLeavesUpgradesToTheMachine(t *testing.T) {
+	gh := newFakeGitHub(t, "v99.0.0", "new")
+	ts, srv, _ := updatable(t, gh)
+	srv.Cfg.FleetGrants = "/etc/vibepanel/instances/alice.grants.json"
+	srv.installable = func() error {
+		return fmt.Errorf("%w: /usr/local/bin", selfupdate.ErrNotWritable)
+	}
+	code, body := send(t, ts, http.MethodGet, "/api/update", "")
+	var out map[string]any
+	_ = json.Unmarshal([]byte(body), &out)
+	if code != http.StatusOK || !strings.Contains(fmt.Sprint(out["byHand"]), "vibepanel host upgrade") {
+		t.Errorf("the check does not send an instance to host upgrade: %d %s", code, body)
+	}
+	if out["elevate"] == true {
+		t.Error("an instance is offered sudo")
+	}
+	code, body = send(t, ts, http.MethodPost, "/api/update", `{"password":"hunter2"}`)
+	if code != http.StatusConflict || !strings.Contains(body, "vibepanel host upgrade") {
+		t.Errorf("an instance's upgrade was not refused for the machine's: %d %s", code, body)
+	}
+}

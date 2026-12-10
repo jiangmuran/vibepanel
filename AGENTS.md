@@ -289,6 +289,57 @@ Each of these exists because the alternative broke something real.
    `?safe=1`, and `vibepanel plugin disable --all` is the way back from a
    shell. `host.v` is the only contract it is given.
 
+11. **In a fleet, an instance is a Unix user, private is the default, and the
+   operating system enforces it.** `vibepanel host` (`internal/fleet`,
+   `docs/fleet.md`) runs several panels on one machine as `vp-<name>` users and
+   shares resources between them by a list: AI accounts through the host's key
+   proxy, volumes and home files by ACL, the network by nftables on the uid.
+   Three things undo it and each looks like an ordinary edit:
+
+   - **Making two panels one user** "to save a useradd". Every file the panel
+     writes into an agent's home (red line 3's list) becomes shared, and two
+     panels merging hooks into one settings.json undo each other. The user is
+     the isolation; nothing else had to learn about other panels because of it.
+   - **A control in the panel.** The panel reads the grants file and draws its
+     sentences; it must never decide anything from it. A share the panel
+     enforced would be a share the next handler forgets, the shape red lines 8
+     and 10 forbid. A new resource kind is enforced by the kernel or by the
+     host daemon, never by a check in `internal/httpapi`.
+   - **A list of what is private.** A resource is private to every instance
+     until a profile or a preset names it. `Resolve` starts every declared
+     resource at `private`; `TestPresetsStartWherePromisedAndLinesOverride`
+     and the isolated preset hold that.
+
+   An instance's processes are hidden from the others in two namespaces, not
+   one: the panel's (`ProtectProc=invisible`) and the tmux server's, which
+   the `+` `ExecStartPre` starts outside the unit's sandbox and which
+   `service prepare --hide-procs` gives a `hidepid` `/proc` of its own. A
+   property added to `vibepanel@.service` for the sessions' sake reaches them
+   only if prepare reproduces it; check it from a session, not the panel.
+
+   Root never walks a tree an instance can write by path: `TreeACL`
+   (`internal/fleet/acl.go`) opens each level with `O_NOFOLLOW` relative to
+   the one above, because `setfacl -R` can be raced onto `/etc` by a writer
+   swapping a directory for a link. Anything new that root does inside a
+   volume or a home goes through a descriptor too, or runs as the instance.
+
+   Every mode of every kind has a sentence in both languages
+   (`TestEveryModeHasWords`), the files the panel writes can never be shared
+   by link (`panelWrites`, `TestTheFilesThePanelWritesAreNeverShared`), a key
+   is never linked into several homes, and the sessions' caps go on their scope
+   and never on `vibepanel@<name>.service` (red line 9). `make fleet-check`
+   proves each enforcement against real systemd, ACLs and nftables, and each
+   has been removed once to watch it go red.
+
+   **Every new feature runs inside an instance too.** Before merging one,
+   answer the five questions at the end of `docs/fleet.md`: does it write
+   outside the data directory (then into the instance's home, and into
+   `panelWrites` if it is an agent's file), does it connect out (then through
+   `HTTPS_PROXY`, with a failure that says so), does it listen (then
+   authenticated, since loopback is shared), does it add a shared resource
+   (then a kind in `internal/fleet` with its words and its check), does it
+   change the grants file (then bump `GrantsVersion`).
+
 ## Conventions
 
 - **Comments explain why, and what breaks otherwise.** Not what the line does.
@@ -331,6 +382,7 @@ Each of these exists because the alternative broke something real.
   | `make restart-check` | kill the backend; the sessions and the login must outlive it |
   | `make scale-check` | two dozen sessions: snapshot size, sidebar reachability, poller |
   | `make resources-check` | the Resources tab and a session that really runs out of memory: isolation, modes, the question across the console, ending a process from it, the countdown, the panel answering throughout, layout at three widths. Needs a user manager for the pressure half |
+  | `make fleet-check` | several panels on one machine against real systemd 252, users, ACLs and nftables, with a second container as the internet: apply and a second apply that changes nothing; the key proxy (the provider sees the host's key, a stranger 401, an instance not given the account 403, use counted); egress all, none, an allow-list through the proxy (a listed name that resolves private refused unless a prefix covers it, no way around), an exit; volumes read, write and private with files made under umask 077; git in another instance's repository; home files linked, seeded and closed; caps on the sessions' scope and not the panel; restart, a lossy change marked, rm; the settings payload and a session's environment; `vibepanel fleet` from outside the machine. Needs docker |
   | `make isolation-check` | sessions moved into a scope of their own against real systemd 249, 252 and 259 as PID 1: fresh system unit, upgrade from the old layout, a failing root step, a user unit. Needs docker |
   | `make plugins-check` | plugins: a plugin arrives from a directory, the install screen in both languages with the danger line first, a box unticked is a grant withheld, a missing secret installs it disabled, the settings the panel draws, a plugin theme in the toggle and before first paint; a pane frame goes live and draws the view through handles, every escape from inside the sandbox refused (cookie, storage, origin, the panel's API, another host, the socket, a popup, framing the panel), `ui:notify` honoured when granted and answered with nothing when withheld, the settings section, the page at `/x/`, the header item, a draft change reloading the frame in dev mode; a process on the panel's port: a token minted on the card opens it, the process sees the caller and no cookie, a revoked token is refused; a declared download on the card ending in words; layout at three widths in both themes; remove takes everything; New plugin scaffolds a service, hands its project to the launch picker, and the scaffolded `server.js` answers its route |
   | `make chat-check` | the Chat page: a card per adapter, a saved token starting a channel, the 飞书 handshake, rules and their preview, the key table, the tools door, the deep link, layout at three widths in both themes and languages |
@@ -418,6 +470,11 @@ internal/resources/ placement, budget and the memory question (docs/design.md,
 internal/chat/      the chat bridge: sessions on a phone. One package per IM
                     under it (telegram, feishu, weixin), the PNG renderer
                     (shot) and the advanced mode's runner (assistant)
+internal/fleet/     several panels on one machine (docs/fleet.md): host.toml and
+                    profiles, apply, the key proxy and the egress proxy; the
+                    panel imports only its grants reader
+internal/netguard/  is this address public: one list for share-page sources
+                    and the egress proxy
 internal/plugins/   what a plugin may be: the manifest, the capability table,
                     the install screen, the theme lint, the bundle reader
                     (docs/plugins.md)

@@ -956,6 +956,8 @@ export interface SettingsInfo {
   username: string
   /** Whether the first-run tour has been put away. */
   tourDone: boolean
+  /** What this machine's host gave this panel; absent outside a fleet. */
+  fleet?: FleetInfo
   /** Where a screenshot pasted into a terminal lands: "panel" | "session". */
   pasteDir: string
   /** What happens to its path: "type" | "buffer" | "both". */
@@ -970,6 +972,23 @@ export interface SettingsInfo {
   timezone?: string
   timezoneOffset?: number
   panelDay?: string
+}
+
+/** One sentence about one resource an instance was given, in both
+ *  languages (internal/fleet/words.go). The page draws the words and never
+ *  phrases a mode itself, so a mode the host learns is on screen the same day. */
+export interface FleetLine {
+  kind: string
+  name: string
+  mode: string
+  en: string
+  zh: string
+}
+
+export interface FleetInfo {
+  instance: string
+  preset: string
+  lines: FleetLine[]
 }
 
 /** Which agent an install request is about. The server accepts exactly these
