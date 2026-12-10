@@ -16,7 +16,7 @@ import (
 // entryFor reads uid's named entry on a path, from the real file system.
 func entryFor(t *testing.T, path, name string, uid uint32) (uint16, bool) {
 	t.Helper()
-	fd, err := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open(path, openPath|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func entryFor(t *testing.T, path, name string, uid uint32) (uint16, bool) {
 
 func maskOf(t *testing.T, path string) (uint16, bool) {
 	t.Helper()
-	fd, err := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open(path, openPath|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -230,7 +230,7 @@ func getACL(fd int, name string) ([]aclEntry, bool, error) {
 func fixInode(fd int, st *unix.Stat_t, uid uint32, m Mode, apply bool) (bool, error) {
 	dir := st.Mode&unix.S_IFMT == unix.S_IFDIR
 	remove := m == Private
-	perm := treePerm(m, dir, st.Mode)
+	perm := treePerm(m, dir, uint32(st.Mode))
 	changed := false
 
 	have, ok, err := getACL(fd, aclAccess)
@@ -239,7 +239,7 @@ func fixInode(fd int, st *unix.Stat_t, uid uint32, m Mode, apply bool) (bool, er
 	}
 	base := have
 	if !ok {
-		base = fromMode(st.Mode)
+		base = fromMode(uint32(st.Mode))
 	}
 	want := withUser(base, uid, perm, remove, false)
 	if !(remove && !ok) && !sameACL(base, want) && !(ok && !remove && sameEffect(have, uid, perm)) {
@@ -264,7 +264,7 @@ func fixInode(fd int, st *unix.Stat_t, uid uint32, m Mode, apply bool) (bool, er
 	}
 	dbase := dhave
 	if !dok {
-		dbase = fromMode(st.Mode)
+		dbase = fromMode(uint32(st.Mode))
 	}
 	dwant := withUser(dbase, uid, perm, remove, true)
 	if !dok || !sameACL(dhave, dwant) {
@@ -284,7 +284,7 @@ func fixInode(fd int, st *unix.Stat_t, uid uint32, m Mode, apply bool) (bool, er
 // sockets and fifos are skipped and never followed; root itself must not be a
 // link.
 func TreeACL(root string, uid int, m Mode, apply bool) (bool, error) {
-	fd, err := unix.Open(root, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open(root, openPath|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return false, &os.PathError{Op: "open", Path: root, Err: err}
 	}
@@ -375,7 +375,7 @@ func walkACL(root int, uid uint32, m Mode, apply bool) (bool, error) {
 		}
 		n := top.names[0]
 		top.names = top.names[1:]
-		cfd, err := unix.Openat(top.fd, n, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		cfd, err := unix.Openat(top.fd, n, openPath|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if errors.Is(err, unix.ENOENT) {
 			continue // gone since the listing: nothing to share
 		}

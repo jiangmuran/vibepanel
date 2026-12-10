@@ -24,6 +24,10 @@ test:                 ## Go tests with the race detector, plus frontend units
 .PHONY: lint
 lint:                 ## vet, gofmt and eslint
 	go vet ./...
+	@# The release ships a darwin binary and nothing else here builds one: the
+	@# fleet's O_PATH and mount calls broke v1.63.0's release build while every
+	@# check passed on Linux.
+	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
 	@out="$$(gofmt -l . | grep -v '^web/' | grep -v '^\.claude/' || true)"; \
 	  if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 	cd web && npx tsc -b && npx eslint .

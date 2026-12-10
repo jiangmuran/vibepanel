@@ -31434,3 +31434,26 @@ text); the comparison that blamed main for them was run on the commit before
 #62. One more, an editor save answered with an error in one run of three, did
 not come back in four more runs; the check now writes the server's log next
 to its screenshots when anything fails, because that run left nothing to read.
+
+
+## 2026-12-10 — v1.63.0's release build stopped at darwin
+
+The tag built nothing. `build-release.sh` compiles linux/amd64, linux/arm64
+and darwin/arm64, and the fleet merge (#63) had added Linux-only code to
+packages the darwin binary links: `unix.O_PATH`, a `st.Mode` passed where a
+`uint32` is wanted (darwin's is `uint16`), and `cmd/vibepanel/prepare.go`'s
+mount namespace, `Cloneflags` and `MS_*` flags. Every check passed, because
+every check builds for the machine it runs on.
+
+The fleet runs under systemd and is Linux-only in practice, so the fix keeps
+behaviour on Linux exactly as it was and makes darwin compile: the modes are
+converted where they are passed, `openPath` is `O_PATH` on Linux and
+`O_RDONLY` elsewhere, `prepare.go` is `prepare_linux.go`, and
+`prepare_other.go` answers `vibepanel service prepare` with an error saying it
+is for a Linux system unit. The one test of a Linux-only helper moved to
+`prepare_linux_test.go`.
+
+`make lint` now also runs `go vet` for darwin/arm64, about ten seconds,
+which is how this would have been seen at the commit rather than at the tag.
+Removing `prepare_other.go` turns it red. The release is v1.63.1; v1.63.0 is
+a tag with no release behind it, left as it is rather than moved.
