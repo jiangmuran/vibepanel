@@ -329,16 +329,73 @@ type hookStatusResponse struct {
 	AgentsShown []string `json:"agentsShown"`
 }
 
-// agentsShown reads the setting, falling back to the default on anything it
+// agentsShown is the list the page draws and ticks: what was chosen (or the
+// default), and every agent a session on this panel runs or was started as,
+// less the ones somebody unticked.
+//
+// The second half is what the default list could not know. 「为什么还要手动
+// 勾选」: a panel with four agy sessions open listed agy only after somebody
+// went looking for a checkbox, under a heading that did not say it was there.
+// An agent the panel has watched run is one this person uses; an agent it has
+// not is one the default may go on hiding.
+func (s *Server) agentsShown(ctx context.Context) []string {
+	chosen := s.agentsChosen(ctx)
+	hidden := s.agentsList(ctx, reportingHiddenKey)
+	for _, agent := range s.agentsSeen(ctx) {
+		if !slices.Contains(hidden, agent) {
+			chosen = append(chosen, agent)
+		}
+	}
+	return agentsInOrder(chosen)
+}
+
+// agentsSeen is every agent a session on this panel is running now, or was
+// started as. Both, because each misses one: an agy typed into a shell is only
+// in the current command, and one that has exited back to its shell is only in
+// the launch command.
+func (s *Server) agentsSeen(ctx context.Context) []string {
+	rows, err := s.DB.ListSessions(ctx)
+	if err != nil {
+		return nil
+	}
+	var seen []string
+	for _, row := range rows {
+		names := []string{row.Command}
+		if len(row.LaunchCommand) > 0 {
+			names = append(names, filepath.Base(row.LaunchCommand[0]))
+		}
+		for _, name := range names {
+			if isHookAgent(name) && !slices.Contains(seen, name) {
+				seen = append(seen, name)
+			}
+		}
+	}
+	return seen
+}
+
+// agentsList reads a stored JSON list of agent names, nil when there is none.
+func (s *Server) agentsList(ctx context.Context, key string) []string {
+	raw, err := s.DB.GetSetting(ctx, key, "")
+	if err != nil || raw == "" {
+		return nil
+	}
+	var stored []string
+	if json.Unmarshal([]byte(raw), &stored) != nil {
+		return nil
+	}
+	return stored
+}
+
+// agentsChosen reads the setting, falling back to the default on anything it
 // does not recognise.
 //
 // An unreadable row is not a reason to draw nothing: the reporting section
 // with no rows in it reads as "this panel cannot install hooks", which is a
 // worse answer than the default list.
-func (s *Server) agentsShown(ctx context.Context) []string {
+func (s *Server) agentsChosen(ctx context.Context) []string {
 	raw, err := s.DB.GetSetting(ctx, reportingAgentsKey, "")
 	if err != nil || raw == "" {
-		return hookAgentsShownDefault
+		return slices.Clone(hookAgentsShownDefault)
 	}
 	// A JSON list rather than a comma-separated one, because "" has to mean
 	// "never set" and "[]" has to mean "none of them", and a comma list spells
@@ -346,7 +403,7 @@ func (s *Server) agentsShown(ctx context.Context) []string {
 	// back as the default list on the next page load.
 	var stored []string
 	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
-		return hookAgentsShownDefault
+		return slices.Clone(hookAgentsShownDefault)
 	}
 	// Order from hookAgents rather than from the stored list, so the rows do
 	// not reshuffle when somebody ticks one back on.
@@ -407,14 +464,34 @@ func (s *Server) handlePutHookAgents(w http.ResponseWriter, r *http.Request) {
 	// Stored even when it is empty, and empty is a real answer: somebody who
 	// runs one agent and installed its hooks from the CLI wants none of these
 	// rows. The installed ones are still drawn.
-	stored, err := json.Marshal(agentsInOrder(req.Agents))
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
+	//
+	// What was on and is now off is hidden, so an agent shown because a
+	// session runs it stays off once somebody unticks it. Ticking it again
+	// puts it in the chosen list, which hidden does not filter. An agent
+	// never shown is not hidden by a save
+	// that did not mention it, which is what lets it appear on its own the
+	// first time a session runs it.
+	ctx := r.Context()
+	before := s.agentsShown(ctx)
+	hidden := s.agentsList(ctx, reportingHiddenKey)
+	for _, agent := range before {
+		if !slices.Contains(req.Agents, agent) && !slices.Contains(hidden, agent) {
+			hidden = append(hidden, agent)
+		}
 	}
-	if err := s.DB.SetSetting(r.Context(), reportingAgentsKey, string(stored)); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
+	for key, list := range map[string][]string{
+		reportingAgentsKey: req.Agents,
+		reportingHiddenKey: hidden,
+	} {
+		stored, err := json.Marshal(agentsInOrder(list))
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if err := s.DB.SetSetting(ctx, key, string(stored)); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agentsShown": s.agentsShown(r.Context())})
 }
@@ -463,7 +540,12 @@ var hookAgents = []string{"claude", "codex", "kimi", "zcode", "opencode", "agy",
 // panel does not hide a file it has written.
 var hookAgentsShownDefault = []string{"claude", "codex", "opencode"}
 
-const reportingAgentsKey = "reporting.agents"
+const (
+	reportingAgentsKey = "reporting.agents"
+	// reportingHiddenKey is the agents somebody unticked, which a session
+	// running them does not bring back.
+	reportingHiddenKey = "reporting.agentsHidden"
+)
 
 func isHookAgent(name string) bool {
 	return slices.Contains(hookAgents, name)

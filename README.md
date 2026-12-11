@@ -65,7 +65,7 @@ A project is a name and a directory. A session starts as a shell in it, or from 
 | ✓ | **done** | finished, or a shell at its prompt |
 | × | **exited** | with its status; □ for a clean exit |
 
-Left alone the panel can only guess: output means working, a bell means waiting. **Settings → State reporting** installs hooks for **Claude Code, Codex, Kimi Code, zcode, opencode, agy, pi and omp** so the agents say it themselves. agy, pi and omp are read off their own screen or title even without one. It shows what it will write before it writes it, and backs up any config file it changes.
+Left alone the panel can only guess: output means working, a bell means waiting. **Settings → Agents → State reporting** installs hooks for **Claude Code, Codex, Kimi Code, zcode, opencode, agy, pi and omp** so the agents say it themselves. agy, pi and omp are read off their own screen or title even without one. It shows what it will write before it writes it, and backs up any config file it changes.
 
 - **A shell under every project.** The strip below the terminal belongs to the project, so `git diff` is one click from the agent without interrupting it.
 - **Notes**, per project and one global, next to the files.
