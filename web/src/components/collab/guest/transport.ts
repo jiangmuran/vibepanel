@@ -24,6 +24,9 @@ export interface SeatStatus {
   onlyOnline: boolean
   expiresAt: number
   proposals: ProposalView[]
+  /** The agent in the pane, for drawing a drive seat's typing ahead;
+   *  absent for any other seat or program. */
+  echo?: string
   /** From hello only: one more screen would be refused. */
   full?: boolean
 }
@@ -81,6 +84,9 @@ export interface ScreenLink {
   size(cols: number, rows: number): void
   takeover(): void
   release(): void
+  /** This page's light or dark, for the agent to draw for while the grid is
+   *  ours. Drive seats only, like everything else sent here. */
+  scheme(dark: boolean): void
 }
 
 /** A refusal with the server's machine-readable reason. */
@@ -280,6 +286,7 @@ export const realTransport: GuestTransport = {
       },
       takeover: () => sendText({ t: 'takeover' }),
       release: () => sendText({ t: 'release' }),
+      scheme: (dark) => sendText({ t: 'scheme', dark }),
     }
   },
 }

@@ -37,6 +37,7 @@ import { safeText } from './text'
 import { goesIn } from './tempTime'
 import { useFlip, usePill } from './flip'
 import { useSwipeDismiss } from './swipe'
+import { LivePill } from './collab/LiveMarks'
 
 export interface SidebarProps {
   projects: Project[]
@@ -778,6 +779,9 @@ export function Sidebar(props: SidebarProps) {
                       <span className="truncate">{projectLabel(into)}</span>
                     </span>
                   )}
+                  {/* Somebody else on this session, and what they are
+                      pressing (collab/LiveMarks.tsx). */}
+                  <LivePill sessionId={s.id} />
                   {props.frozen.includes(s.id) && (
                     <span
                       data-testid="session-frozen"

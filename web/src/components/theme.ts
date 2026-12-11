@@ -37,6 +37,27 @@ export function terminalTheme(): ITheme {
 }
 
 /**
+ * Which way round the page's palette is, read at the moment it is asked.
+ *
+ * From the computed token rather than from the stored choice, because
+ * "system" is not a value -- it is a deferral to the device, and the answer
+ * is whatever `prefers-color-scheme` resolved to. Reading the colour the page
+ * is actually painted in gets all three cases with one expression.
+ *
+ * The owner's socket and a guest's both say this to the server, which tells
+ * the agent in the pane; one reading, so the two cannot disagree about the
+ * same page.
+ */
+export function pageIsDark(): boolean {
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--vp-bg').trim()
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(bg)
+  if (!m) return true
+  const [r, g, b] = [m[1], m[2], m[3]].map((h) => parseInt(h, 16))
+  // Rec. 601 luma, which is enough to answer "is this a dark background".
+  return 0.299 * r + 0.587 * g + 0.114 * b < 128
+}
+
+/**
  * xterm's `minimumContrastRatio` for the current theme, from the same tokens.
  *
  * A theme that does not say (a plugin's) gets 1, xterm's own default: no

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Terminal as Xterm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { WebglAddon } from '@xterm/addon-webgl'
 import {
   ArrowDown,
   ArrowUp,
@@ -21,9 +23,12 @@ import {
 } from 'lucide-react'
 
 import { StateDot } from '../../StateDot'
+import type { EchoAgent } from '../../localEcho'
+import { attachLocalEcho, type LocalEcho } from '../../localEchoLayer'
+import { rendererPreference } from '../../renderer'
 import { isEnter } from '../../enter'
 import { safeText } from '../../text'
-import { terminalMinContrast, terminalTheme } from '../../theme'
+import { pageIsDark, terminalMinContrast, terminalTheme } from '../../theme'
 import { t, useLang } from '../../../i18n'
 import type { Key } from '../../../i18n'
 import { STATE_ORDER } from '../../../protocol/wire'
@@ -337,6 +342,7 @@ function SeatPage({ transport, seat, onEnded }: { transport: GuestTransport; sea
   // never resets would otherwise be kept whole in this tab; past the bound
   // a new terminal starts from what comes next.
   const earlyRef = useRef<Replay>({ chunks: [], bytes: 0 })
+  const echoRef = useRef<LocalEcho | null>(null)
 
   useEffect(() => {
     let gone = false
@@ -355,6 +361,7 @@ function SeatPage({ transport, seat, onEnded }: { transport: GuestTransport; sea
         setGrid({ cols, rows })
         const x = term.current
         if (x) {
+          echoRef.current?.reset()
           x.reset()
           x.resize(cols, rows)
         }
@@ -362,6 +369,7 @@ function SeatPage({ transport, seat, onEnded }: { transport: GuestTransport; sea
       onSize: (cols, rows, mine) => {
         setGrid({ cols, rows })
         setControlling(mine)
+        echoRef.current?.reset()
         term.current?.resize(cols, rows)
       },
       onData: (b) => {
@@ -397,6 +405,19 @@ function SeatPage({ transport, seat, onEnded }: { transport: GuestTransport; sea
     const timer = window.setTimeout(() => setTakeover('none'), 60_000)
     return () => clearTimeout(timer)
   }, [takeover])
+
+  // A drive seat says which theme this page is in, so that when the grid is
+  // its own the agent in the pane draws for this page and not the owner's:
+  // the server hands the palette over with the grid, as between two of the
+  // owner's own windows. Again on every connection, because the server's
+  // record goes with the socket, and on every theme change. Never from
+  // another seat: the server closes any other seat's socket on its first
+  // frame.
+  const themeTick = useThemeTick()
+  const driveSeat = status?.level === 'drive'
+  useEffect(() => {
+    if (driveSeat && link === 'open') linkRef.current?.scheme(pageIsDark())
+  }, [driveSeat, link, themeTick])
 
   // The tab says what it is, so a guest with several open can tell them apart.
   useEffect(() => {
@@ -483,7 +504,8 @@ function SeatPage({ transport, seat, onEnded }: { transport: GuestTransport; sea
         exited={status.exited && level === 'view'}
         dim={link !== 'open'}
         note={flash}
-        typing={drive ? { enabled: canType, send: (d) => linkRef.current?.type(d) ?? false } : null}
+        echoRef={echoRef}
+        typing={drive ? { enabled: canType, echo: echoAgentOf(status.echo), send: (d) => linkRef.current?.type(d) ?? false } : null}
         controlling={controlling}
         onFit={(cols, rows) => linkRef.current?.size(cols, rows)}
         waiting={state === 'waiting' && !status.exited}
@@ -688,6 +710,7 @@ const AWAY = { boxShadow: 'inset 0 0 0 1px var(--vp-ink-3)' }
 function Screen({
   termRef,
   earlyRef,
+  echoRef,
   grid,
   exited,
   dim,
@@ -701,13 +724,15 @@ function Screen({
 }: {
   termRef: React.RefObject<Xterm | null>
   earlyRef: React.RefObject<Replay>
+  /** The typing drawn ahead of the round trip; reset with the screen. */
+  echoRef: React.RefObject<LocalEcho | null>
   grid: { cols: number; rows: number } | null
   exited: boolean
   dim: boolean
   /** A passing word over the screen: a takeover's answer, dropped keys. */
   note: Key | null
   /** A drive seat's keyboard, or null for a seat that only looks. */
-  typing: { enabled: boolean; send: (data: string) => boolean } | null
+  typing: { enabled: boolean; echo: EchoAgent | null; send: (data: string) => boolean } | null
   /** The grid is this window's: fill it, and say its size in cells. */
   controlling: boolean
   onFit: (cols: number, rows: number) => void
@@ -765,9 +790,15 @@ function Screen({
   useEffect(() => {
     const el = host.current
     if (!el) return
+    // The owner's terminal, option for option where it is about drawing
+    // (Terminal.tsx says why each): the guest's screen was the same
+    // session on a slower terminal, and on a busy agent it showed.
     const x = new Xterm({
+      allowProposedApi: true,
       cols: grid?.cols ?? 80,
       rows: grid?.rows ?? 24,
+      customGlyphs: true,
+      rescaleOverlappingGlyphs: true,
       disableStdin: true,
       cursorBlink: false,
       cursorStyle: 'bar',
@@ -780,7 +811,25 @@ function Screen({
     })
     const fitter = new FitAddon()
     x.loadAddon(fitter)
+    const unicode = new Unicode11Addon()
+    x.loadAddon(unicode)
+    x.unicode.activeVersion = '11'
     x.open(el)
+    // The GPU renderer, as the owner's terminal draws: xterm's DOM renderer
+    // is a span per cell, and an agent redrawing its screen many times a
+    // second kept a laptop's main thread busy here while the owner's tab,
+    // on WebGL, was idle. A lost context falls back to the DOM renderer.
+    if (rendererPreference() !== 'dom') {
+      try {
+        const webgl = new WebglAddon()
+        webgl.onContextLoss(() => webgl.dispose())
+        x.loadAddon(webgl)
+      } catch {
+        // No WebGL here: the DOM renderer is already in place.
+      }
+    }
+    const echo = attachLocalEcho(x, () => typingRef.current?.echo ?? null)
+    echoRef.current = echo
     termRef.current = x
     fitRef.current = fitter
     for (const b of earlyRef.current.chunks) x.write(b)
@@ -799,24 +848,29 @@ function Screen({
     }
     const events = ['keydown', 'mousedown', 'mouseup', 'mousemove', 'wheel', 'paste', 'compositionend', 'input', 'touchend'] as const
     for (const e of events) el.addEventListener(e, touch, { capture: true, passive: true })
-    const forward = (data: string) => {
+    // Binary input is bytes, not characters: sent, never drawn ahead, as
+    // the owner's terminal does.
+    const forward = (data: string, predict: boolean) => {
       const ty = typingRef.current
       if (!ty?.enabled || performance.now() - touched > 1000 || isReply(data)) return
-      ty.send(data)
+      if (ty.send(data) && predict) echo.input(data)
+      else echo.reset()
     }
-    const dataSub = x.onData(forward)
-    const binarySub = x.onBinary(forward)
+    const dataSub = x.onData((d) => forward(d, true))
+    const binarySub = x.onBinary((d) => forward(d, false))
     return () => {
       for (const e of events) el.removeEventListener(e, touch, { capture: true })
       dataSub.dispose()
       binarySub.dispose()
+      echo.dispose()
+      echoRef.current = null
       x.dispose()
       termRef.current = null
       fitRef.current = null
     }
     // Once: the grid follows through resize, not through a new terminal.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [termRef, earlyRef])
+  }, [termRef, earlyRef, echoRef])
 
   useEffect(() => {
     if (termRef.current) termRef.current.options.fontSize = size
@@ -1295,4 +1349,9 @@ function MineRow({ m }: { m: ProposalView }) {
       </span>
     </li>
   )
+}
+
+/** The status's agent, if it is one the page knows how to draw ahead for. */
+function echoAgentOf(v: string | undefined): EchoAgent | null {
+  return v === 'claude' || v === 'codex' || v === 'opencode' || v === 'agy' || v === 'omp' ? v : null
 }

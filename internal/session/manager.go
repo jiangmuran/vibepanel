@@ -1599,10 +1599,7 @@ func (l *Live) broadcastLocked(ev Event) {
 		// viewer under the event count can still be holding megabytes.
 		n := int64(ev.byteLen())
 		if sub.queued.Load()+n > subscriberBytes {
-			sub.dropped.Store(true)
-			delete(l.subs, sub)
-			close(sub.Events)
-			l.releaseControlLocked(sub)
+			l.dropLocked(sub)
 			continue
 		}
 		select {
@@ -1614,10 +1611,31 @@ func (l *Live) broadcastLocked(ev Event) {
 		default:
 			// Full queue: this viewer cannot keep up. Cut it loose rather than
 			// slowing the pump; it will reconnect and replay.
-			sub.dropped.Store(true)
-			delete(l.subs, sub)
-			close(sub.Events)
-			l.releaseControlLocked(sub)
+			l.dropLocked(sub)
+		}
+	}
+}
+
+// dropLocked cuts a viewer loose for falling behind: its queue closes with
+// Dropped set, and a grid it held is released as when it leaves.
+func (l *Live) dropLocked(sub *Subscriber) {
+	sub.dropped.Store(true)
+	delete(l.subs, sub)
+	close(sub.Events)
+	l.releaseControlLocked(sub)
+}
+
+// FallBehindForTest drops every subscription of clientID exactly as falling
+// behind does. Another package's tests need it: whether a viewer falls behind
+// depends on how fast tmux hands the pump output, and under -race tmux
+// discards most of a flood before it reaches anybody's queue. Nothing in the
+// panel calls it.
+func (l *Live) FallBehindForTest(clientID string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for sub := range l.subs {
+		if sub.ClientID == clientID {
+			l.dropLocked(sub)
 		}
 	}
 }
@@ -1789,8 +1807,8 @@ func (l *Live) TakeControl(clientID string, cols, rows int) error {
 // owner it controls the session; its terminal fits itself on hearing it.
 func (l *Live) HandBack(from, to string, eligible func(clientID string) bool) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	if l.closed || l.controller != from {
+		l.mu.Unlock()
 		return
 	}
 	pick := ""
@@ -1809,7 +1827,17 @@ func (l *Live) HandBack(from, to string, eligible func(clientID string) bool) {
 	l.controller = pick
 	l.lastController = ""
 	l.lastControllerAt = time.Time{}
+	// The palette goes back with the grid, as it came with it (TakeControl):
+	// a guest on the dark theme handing back to a desk on the light one left
+	// the desk's agent drawing for dark.
+	var report []byte
+	var ptmx *os.File
+	if dark, ok := l.schemes[pick]; ok && pick != "" {
+		report, ptmx = l.adoptSchemeLocked(dark)
+	}
 	l.broadcastLocked(Event{Kind: EventSize, Cols: l.cols, Rows: l.rows})
+	l.mu.Unlock()
+	writeSchemeReport(ptmx, report)
 }
 
 func (l *Live) awaitPump() {

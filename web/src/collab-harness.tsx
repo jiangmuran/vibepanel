@@ -89,7 +89,7 @@ const fake: GuestTransport = {
     return status()
   },
   screen(seat, h: ScreenHandlers): ScreenLink {
-    const idle: ScreenLink = { close() {}, type: () => false, size() {}, takeover() {}, release() {} }
+    const idle: ScreenLink = { close() {}, type: () => false, size() {}, takeover() {}, release() {}, scheme() {} }
     if (seat === 'revoked') return idle
     push = h.onStatus
     if (params.get('offline')) {
@@ -133,6 +133,7 @@ const fake: GuestTransport = {
         h.onTakeover('none')
         h.onSize(COLS, ROWS, false)
       },
+      scheme() {},
     }
   },
   key: async (_seat, key) => {

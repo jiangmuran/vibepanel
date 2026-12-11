@@ -212,6 +212,48 @@ func TestThePaletteFollowsWhoeverDrivesTheGrid(t *testing.T) {
 	}
 }
 
+// A guest given the grid by the owner takes its palette, as any controller
+// does; handing the grid back has to hand the palette back too. HandBack moved
+// only the grid, so a guest on the dark theme left the owner's light desk with
+// an agent drawing for dark after the takeover ended.
+func TestHandingTheGridBackHandsThePaletteBack(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close() //nolint:errcheck // test
+	defer w.Close() //nolint:errcheck // test
+	read := func() string {
+		_ = r.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+		buf := make([]byte, 64)
+		n, _ := r.Read(buf)
+		return string(buf[:n])
+	}
+	desk := &Subscriber{ClientID: "desk", Events: make(chan Event, subscriberQueue)}
+	guest := &Subscriber{ClientID: "guest", background: true, Events: make(chan Event, subscriberQueue)}
+	l := &Live{ptmx: w, schemeReports: true, controller: "desk", cols: 80, rows: 24,
+		subs: map[*Subscriber]struct{}{desk: {}, guest: {}}}
+	l.SetScheme("desk", false)
+	l.SetScheme("guest", true)
+	_ = read()
+	_ = l.TakeControl("guest", 80, 24)
+	if !l.Dark() {
+		t.Fatal("the guest took the grid and not its palette")
+	}
+	_ = read()
+
+	l.HandBack("guest", "desk", nil)
+	if l.Controller() != "desk" {
+		t.Fatalf("controller = %q, want the desk", l.Controller())
+	}
+	if l.Dark() {
+		t.Error("the grid went back to the light desk and the session stayed dark")
+	}
+	if got := read(); got != "\x1b[?997;2n" {
+		t.Errorf("handing back sent %q, want the light report", got)
+	}
+}
+
 // Nobody has ever driven it: whoever speaks is the audience there is.
 func TestAnUndrivenSessionTakesThePaletteItIsGiven(t *testing.T) {
 	l := &Live{subs: map[*Subscriber]struct{}{}}

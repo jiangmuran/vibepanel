@@ -9,6 +9,8 @@ import (
 	"math/big"
 	"net/http"
 	"path"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -341,7 +343,46 @@ type seatStatus struct {
 	OnlyOnline bool            `json:"onlyOnline"`
 	ExpiresAt  int64           `json:"expiresAt"`
 	Proposals  []guestProposal `json:"proposals"`
+	// Echo is the agent the pane runs, when it is one the page draws a
+	// guest's typing ahead for (web/src/components/localEcho.ts), and only
+	// to a seat that types. Without it every key a guest typed waited a
+	// round trip to appear -- the owner's terminal has drawn ahead since
+	// 「打字太卡了」, and a guest across an ocean was back to 300 ms a key.
+	Echo string `json:"echo,omitempty"`
 }
+
+// echoAgentOf is echoAgent in web/src/components/localEcho.ts, which the
+// owner's terminal uses for the same decision; TestEchoAgentMatchesTheClient
+// holds the two to the same cases. The name of a program is all it says:
+// never the argv, the profile or the path.
+func echoAgentOf(sess store.Session) string {
+	agents := []string{"claude", "codex", "opencode", "agy", "omp"}
+	for _, a := range agents {
+		if sess.LaunchProfileID == "builtin:"+a {
+			return a
+		}
+	}
+	if len(sess.LaunchCommand) > 0 {
+		argv0 := sess.LaunchCommand[0]
+		if i := strings.LastIndexByte(argv0, '/'); i >= 0 {
+			argv0 = argv0[i+1:]
+		}
+		if slices.Contains(agents, argv0) {
+			return argv0
+		}
+	}
+	if sess.Command == "claude" || claudeVersionCommand.MatchString(sess.Command) {
+		return "claude"
+	}
+	if slices.Contains(agents[1:], sess.Command) {
+		return sess.Command
+	}
+	return ""
+}
+
+// claudeVersionCommand is how tmux names Claude Code's native install: the
+// binary is named after its version.
+var claudeVersionCommand = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
 // ownerHere is whether the owner has the panel open anywhere: a /ws socket
 // is a signed-in page.
@@ -359,6 +400,9 @@ func (s *Server) seatStatus(ctx context.Context, seat store.CollabSeat) (seatSta
 		Session: guestTitle(sess), State: string(sess.State), Exited: sess.Exited,
 		OwnerHere: s.ownerHere(), OnlyOnline: seat.OnlyOnline, ExpiresAt: seat.ExpiresAt,
 		Proposals: []guestProposal{},
+	}
+	if collab.Can(collab.Level(seat.Level), collab.CapType) {
+		st.Echo = echoAgentOf(sess)
 	}
 	if collab.Can(collab.Level(seat.Level), collab.CapPropose) {
 		props, err := s.DB.SeatProposals(ctx, seat.ID, 3, time.Now().Unix())
@@ -469,7 +513,15 @@ func (s *Server) handleSeatKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(ctx, "collab.keys", "", s.clientIP(r), fmt.Sprintf("seat=%s session=%s %s key=%s", sc.seat.ID, sess.ID, seatName(sc.seat), req.Key))
+	s.collabKeys(sc.seat, []string{seatKeyGlyph(string(req.Key))}, time.Now())
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// collabKeys shows a seat's keys on the owner's pages, gathered per seat.
+func (s *Server) collabKeys(seat store.CollabSeat, glyphs []string, now time.Time) {
+	s.collab.keys.add(seat.ID, seat.SessionID, seat.Label, glyphs, now, func(sessionID, label string, g []string) {
+		s.collabTell(sessionID, collabKindKeys, label, strings.Join(g, "\n"))
+	})
 }
 
 func seatName(seat store.CollabSeat) string {
@@ -594,16 +646,26 @@ const (
 	collabKindSent     collabKind = "sent"
 	collabKindTyping   collabKind = "typing"
 	collabKindTakeover collabKind = "takeover"
+	// collabKindKeys carries a guest's keys as glyphs, one per line
+	// (collabkeys.go), at most every keysEvery per seat.
+	collabKindKeys collabKind = "keys"
 )
 
 var allCollabKinds = []collabKind{
-	collabKindChanged, collabKindJoined, collabKindProposal, collabKindSent, collabKindTyping, collabKindTakeover,
+	collabKindChanged, collabKindJoined, collabKindProposal, collabKindSent, collabKindTyping, collabKindTakeover, collabKindKeys,
 }
 
 func (s *Server) collabChanged(sessionID string, kind collabKind, label, text string) {
 	if sessionID != "" {
 		s.collab.wakeSession(sessionID)
 	}
+	s.collabTell(sessionID, kind, label, text)
+}
+
+// collabTell tells the owner's pages without waking the session's guests:
+// for what changes nothing a guest's status shows, a guest's keys above all,
+// where waking every guest re-reads every seat a dozen times a second.
+func (s *Server) collabTell(sessionID string, kind collabKind, label, text string) {
 	if s.Hub == nil {
 		return
 	}

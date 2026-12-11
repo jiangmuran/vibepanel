@@ -31581,3 +31581,138 @@ that the tests had not:
 Not changed: on omp, and on a pi's first turn before it has shown it sends
 `agent_settled`, done follows `agent_end` by 250 ms, so a retry that takes
 longer shows done and then working again.
+
+## 2026-12-10 — A guest who takes over gets its own light or dark
+
+Reported from use: with a guest in control, the agent in the pane still drew
+for the owner's theme. The panel already moves the palette with the grid
+between the owner's own windows (`Live.SetScheme`, `TakeControl`): each tab
+says light or dark on subscribe, and the session answers the agent's colour
+query for whoever drives. The guest's page never said, so `TakeControl`
+found nothing to adopt; and `HandBack` moved only the grid, so once a guest
+had set a palette the owner would have been left with it.
+
+The guest's screen socket takes a fourth frame, `{"t":"scheme","dark"}`,
+from drive seats only (any other seat's frame still closes the socket; the
+page sends it only when the seat is drive, and `collab-check` fails if a
+seat below that does). The server keeps it on the socket rather than on the
+session, because the session forgets a palette with its subscription and a
+guest dropped for falling behind is subscribed again without saying it
+twice; it is given to the session just before `TakeControl`, and while
+driving on every change. Not through `Manager.SetScheme`: that also makes
+it the default for the next session the owner attaches. `HandBack` now
+adopts the next holder's recorded palette. The owner's dark-reading moved
+from the socket class into `theme.pageIsDark` so both pages answer with the
+same expression.
+
+Each of the three server lines was removed and the tests went red: no
+record before `TakeControl`, a switch while driving ignored, `HandBack`
+without the palette.
+
+## 2026-12-10 — A takeover that outlasts the owner, and a guest screen that keeps up
+
+Two reports from use, the same afternoon as the palette.
+
+"With every permission on and the session taken over, the takeover is gone
+as soon as I go offline." The log showed a drive seat changed to type while
+the owner is away (`onlyOnline=false`), a takeover allowed, and `keepGrid`
+handing the grid back on the next look because the owner had no page open
+-- whatever the seat said. The test pinned exactly that, on a seat created
+with `onlyOnline:false`. Now a seat that types alone keeps the grid; a seat
+that types only while the owner is here gives it back once the owner has
+been gone fifteen seconds, so a laptop lid or a reconnect is not the owner
+leaving. Falling behind was a third way to lose it: the drop handed the grid
+back. It is kept and taken again on resubscribing, and that found a second
+bug: a size still queued when the subscription closed was read after the
+drop had released the grid, looked like the owner taking it, and told the
+guest "taken". Only somebody else holding the grid is that now.
+
+"The guest page often freezes." Nothing in the log; measured instead. The
+guest's screen sent one websocket frame per chunk the pane produced, where
+the owner's socket gathers them (`readOutputBatch`). 40,000 one-line
+redraws, two seconds of output, reached a reader that spends a millisecond
+a frame in 9,600 frames over twelve seconds: the screen stood still and
+jumped. Gathering only what was already queued halved it, because the
+backlog sits in the socket's buffers, not the queue. A frame per 16 ms at
+most, the first after a quiet spell sent at once, a TUI frame never cut in
+two, and 32 KiB at most per frame: 11 frames, on time.
+
+`TestAGuestInControlWhoFallsBehindKeepsTheGrid` could not make a guest fall
+behind under `-race`: tmux discards what a slow pump cannot take, so a
+flood never reaches the queue. `Live.FallBehindForTest` drops a viewer the
+way the pump does (both go through `dropLocked`).
+
+Each new line was removed once and its test went red: the seat's choice,
+the grace, the retake, "nobody" read as taken, the owner taking it
+meanwhile, the throttle.
+
+## 2026-12-10 — A guest's terminal as fast as the owner's
+
+"Same browser, same network, the guest page is laggy and sometimes stuck."
+Measured before guessing, with a panel, a pane drawing like an agent and a
+browser on each page, through a proxy that adds a round trip and a bandwidth
+cap. Every server-side difference came out even: frames, how far behind the
+screen was, the main thread's load at a sixth of this machine's speed, a
+takeover with the person switching between the two tabs (no resize fight).
+What was not even was the page. The owner's terminal draws on WebGL and
+draws typing ahead of the round trip (localEcho.ts, after 「打字太卡了」);
+the guest's had neither, and had the DOM renderer this panel left behind
+because it cracked box drawing and cost a laptop its main thread. With a
+pane that draws Claude Code's input box and a 300 ms round trip, a guest's
+keys took 311-315 ms each to appear and the owner's 4-6; with the owner's
+renderer options and local echo on the guest page, the two are the same.
+
+A headless browser has no GPU, so the renderer half of this is reasoned and
+not measured here: the checks still read the screen as DOM text, now by
+setting the renderer preference in every context, and `renderer-gpu` in
+collab-check opens one guest page on the default and fails if a browser with
+WebGL drew it on the DOM.
+
+The agent the local echo is for has to come from the server, because the
+guest never sees the session row. It is the program's name, only to a seat
+that types: `TestOnlyASeatThatTypesIsToldTheAgent` checks the other three
+levels hear nothing and that no seat sees the command line, and lost its
+assertion when the level check was removed; `TestEchoAgentMatchesTheClient`
+went red when the launch-command branch was.
+
+## 2026-12-10 — Which sessions somebody else is on, and what they are pressing
+
+Asked for: every session somebody else controls or watches marked so they
+can be found at a glance, the guest's keys and actions answered by a small
+animation on the owner's side, and a notice when that happens in a session
+the owner is not looking at or while the panel is behind another tab. A
+recorded demo of the design went to the owner first (light and dark, the
+session in front, another session, another tab) and was approved as drawn.
+
+One colour, `--vp-live`, kept off the accent, the states and the danger red,
+and never alone: a hand, a keyboard or an eye, with a name or a number. The
+title's mark is the old one while nobody has the screen open, so the checks
+that read it before anybody joins still read the same thing.
+
+The keys needed an event. "Started typing" was one event per two minutes of
+quiet, by design, and drawing every key needs every key; so `keys` carries
+glyphs, gathered per seat to an event every 80 ms, and goes through a new
+`collabTell` that does not wake the session's guests -- `collabChanged`
+would have had every guest re-read its seat a dozen times a second while
+somebody typed. A paste is one glyph and never its text; what a terminal
+reports by itself (focus, mouse) is no glyph. The four guards there were
+each removed and went red.
+
+The owner's side is imperative where it is hot: a keycap is a DOM node with
+a Web Animation, appended and removed by the component that hosts it, not a
+render per key. The corner card and the tab's title are timed by the
+activity store, so nothing on screen keeps a clock; that was also what the
+React lint asked for.
+
+
+The audit before release found five small things, all fixed with a test where
+one can hold them. The Stop notification carried the keys typed before the
+Stop onto a lock screen; it says who and where now, never what. A seat that
+went with its session never reached `forget`, so its entry stayed in the key
+book; entries quiet for a minute are dropped when a new seat arrives, and a
+timer that fires after `forget` says nothing. An X10 mouse report (`CSI M`
+and three raw bytes) drew its coordinates as keys. The corner card and the
+tab's title named an empty session after one was deleted; they draw nothing
+instead. And render-check's faded scan caught the ring as a control at
+opacity 0 on every screen: it is `visibility: hidden` while nobody is here,
+flipped after the fade.

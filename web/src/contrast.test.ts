@@ -81,6 +81,10 @@ describe('text contrast', () => {
         expect(block.length, `no block found for ${label}`).toBeGreaterThan(100)
       })
 
+      it('--vp-live-ink on --vp-live, the name at a guest\'s cursor, is at least 4.5:1', () => {
+        expect(ratio(token(block, '--vp-live-ink').rgb, token(block, '--vp-live').rgb)).toBeGreaterThanOrEqual(4.5)
+      })
+
       for (const ink of ['--vp-ink', '--vp-ink-2', '--vp-ink-3']) {
         for (const [name, bg] of surfaces) {
           it(`${ink} on ${name} is at least 4.5:1`, () => {
@@ -173,6 +177,14 @@ describe('text contrast', () => {
         })
         it(`--ui-done-ink on ${name} is at least 4.5:1`, () => {
           expect(ratio(token(block, '--ui-done-ink').rgb, bg)).toBeGreaterThanOrEqual(4.5)
+        })
+        // The live pill is --vp-live text on 13% of itself over the ground
+        // (styles.css .vp-live-pill), at 11px: body-text contrast.
+        it(`--vp-live on ${name}, plain and on its pill, is at least 4.5:1`, () => {
+          const live = token(block, '--vp-live').rgb
+          const tint = live.map((c, i) => c * 0.13 + bg[i] * 0.87) as typeof live
+          expect(ratio(live, bg)).toBeGreaterThanOrEqual(4.5)
+          expect(ratio(live, tint)).toBeGreaterThanOrEqual(4.5)
         })
         it(`--vp-danger-ink on ${name} is at least 4.5:1`, () => {
           expect(ratio(token(block, '--vp-danger-ink').rgb, bg)).toBeGreaterThanOrEqual(4.5)
