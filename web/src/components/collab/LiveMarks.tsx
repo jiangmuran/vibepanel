@@ -191,7 +191,8 @@ export function LiveCard({
 }) {
   useLang()
   const line = useCardLine()
-  if (!line || line.sessionId === current) return null
+  // Nothing to open for a session deleted since the keys came.
+  if (!line || line.sessionId === current || !sessionName(line.sessionId)) return null
   return (
     <div
       role="status"
@@ -248,7 +249,10 @@ export function useTabSignal(sessionName: (id: string) => string): string | null
     return badgeFavicon()
   }, [active])
   if (!active || !line) return null
-  return t('collab.live.tab', { name: seatName(line.label), session: safeText(sessionName(line.sessionId)) })
+  // A session deleted since the keys came has no name to put in the title.
+  const name = sessionName(line.sessionId)
+  if (!name) return null
+  return t('collab.live.tab', { name: seatName(line.label), session: safeText(name) })
 }
 
 /** Puts a dot on the tab's icon; the returned function takes it off. */

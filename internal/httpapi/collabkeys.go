@@ -89,20 +89,28 @@ func keyGlyphs(b []byte) []string {
 // it is. Escape alone is Esc; the arrows and a few named keys are their
 // symbols; anything else -- a mouse report, a focus report, a function key --
 // is consumed and drawn as nothing.
+// namedEscapes is read for every escape a guest sends: a package value, not
+// a map built per call.
+var namedEscapes = []struct{ seq, glyph string }{
+	{"\x1b[A", "↑"}, {"\x1b[B", "↓"}, {"\x1b[C", "→"}, {"\x1b[D", "←"},
+	{"\x1bOA", "↑"}, {"\x1bOB", "↓"}, {"\x1bOC", "→"}, {"\x1bOD", "←"},
+	{"\x1b[Z", "⇧⇥"}, {"\x1b[3~", "Del"}, {"\x1b[H", "Home"}, {"\x1b[F", "End"},
+	{"\x1b[5~", "PgUp"}, {"\x1b[6~", "PgDn"}, {"\x1b\r", "⌥⏎"},
+}
+
 func escapeGlyph(s string) (string, int) {
 	if len(s) == 1 {
 		return "Esc", 1
 	}
-	named := map[string]string{
-		"\x1b[A": "↑", "\x1b[B": "↓", "\x1b[C": "→", "\x1b[D": "←",
-		"\x1bOA": "↑", "\x1bOB": "↓", "\x1bOC": "→", "\x1bOD": "←",
-		"\x1b[Z": "⇧⇥", "\x1b[3~": "Del", "\x1b[H": "Home", "\x1b[F": "End",
-		"\x1b[5~": "PgUp", "\x1b[6~": "PgDn", "\x1b\r": "⌥⏎",
-	}
-	for seq, g := range named {
-		if strings.HasPrefix(s, seq) {
-			return g, len(seq)
+	for _, n := range namedEscapes {
+		if strings.HasPrefix(s, n.seq) {
+			return n.glyph, len(n.seq)
 		}
+	}
+	// An X10 mouse report is CSI M and three raw bytes, which the CSI rule
+	// below would end at the M and draw as three keys.
+	if strings.HasPrefix(s, "\x1b[M") {
+		return "", min(len(s), 6)
 	}
 	// A CSI or SS3 sequence: up to its final byte.
 	if s[1] == '[' || s[1] == 'O' {
@@ -149,6 +157,13 @@ func (k *keyBook) add(seatID, sessionID, label string, glyphs []string, now time
 	}
 	r := k.seat[seatID]
 	if r == nil {
+		// A seat that went with its session never reaches forget; one
+		// that has said nothing for a while is dropped here instead.
+		for id, old := range k.seat {
+			if old.timer == nil && now.Sub(old.sent) > time.Minute {
+				delete(k.seat, id)
+			}
+		}
 		r = &keyRun{}
 		k.seat[seatID] = r
 	}
@@ -171,6 +186,12 @@ func (k *keyBook) add(seatID, sessionID, label string, glyphs []string, now time
 	}
 	r.timer = time.AfterFunc(wait, func() {
 		k.mu.Lock()
+		// A seat forgotten while this waited says nothing more; Stop
+		// cannot always stop a timer that has already started.
+		if k.seat[seatID] != r {
+			k.mu.Unlock()
+			return
+		}
 		out, sid, lbl := r.glyphs, r.sessionID, r.label
 		r.glyphs, r.sent, r.timer = nil, time.Now(), nil
 		k.mu.Unlock()

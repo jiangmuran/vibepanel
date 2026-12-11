@@ -3423,15 +3423,23 @@ html[data-vp-dragging] * {
   z-index: 4;
   pointer-events: none;
   border-radius: inherit;
+  /* Hidden, not only transparent, while nobody is here: render-check's
+     faded scan counts a transparent element with a testid as a control
+     nobody can see. The visibility flips after the fade out. */
   opacity: 0;
+  visibility: hidden;
   box-shadow:
     inset 0 0 0 1.5px var(--vp-live),
     inset 0 0 0 5px color-mix(in srgb, var(--vp-live) 9%, transparent);
-  transition: opacity 0.25s ease;
+  transition:
+    opacity 0.25s ease,
+    visibility 0s linear 0.25s;
 }
 
 .vp-live-ring[data-on='true'] {
   opacity: 0.8;
+  visibility: visible;
+  transition: opacity 0.25s ease;
 }
 
 .vp-live-ring[data-on='true'].vp-live-hit {

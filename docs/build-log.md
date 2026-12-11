@@ -31704,3 +31704,15 @@ render per key. The corner card and the tab's title are timed by the
 activity store, so nothing on screen keeps a clock; that was also what the
 React lint asked for.
 
+
+The audit before release found five small things, all fixed with a test where
+one can hold them. The Stop notification carried the keys typed before the
+Stop onto a lock screen; it says who and where now, never what. A seat that
+went with its session never reached `forget`, so its entry stayed in the key
+book; entries quiet for a minute are dropped when a new seat arrives, and a
+timer that fires after `forget` says nothing. An X10 mouse report (`CSI M`
+and three raw bytes) drew its coordinates as keys. The corner card and the
+tab's title named an empty session after one was deleted; they draw nothing
+instead. And render-check's faded scan caught the ring as a control at
+opacity 0 on every screen: it is `visibility: hidden` while nobody is here,
+flipped after the fade.

@@ -579,7 +579,8 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
           takeKeys(e)
           if (/(^|\n)(\^C|Stop)$/.test(e.text)) {
             const s = sessionsRef.current.find((x) => x.id === e.sessionId)
-            notifyOnCollab('collab.notifyStop', e, s ? sessionLabel(s) : '', document.hasFocus())
+            // What was typed before the Stop stays off the lock screen.
+            notifyOnCollab('collab.notifyStop', { ...e, text: '' }, s ? sessionLabel(s) : '', document.hasFocus())
           }
           return
         }

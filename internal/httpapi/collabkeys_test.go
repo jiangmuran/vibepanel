@@ -34,6 +34,7 @@ func TestKeyGlyphs(t *testing.T) {
 		{"\x1b[<0;10;5M", nil},
 		{"\x1b[I", nil},
 		{"\x1b[15~", nil},
+		{"\x1b[M #!x", []string{"x"}},
 		// A paste is one glyph and never its text.
 		{"\x1b[200~secret words\x1b[201~", []string{"⧉"}},
 		{"a pasted line", []string{"⧉"}},
@@ -72,6 +73,38 @@ func TestKeysAreGatheredPerSeat(t *testing.T) {
 	}
 	if len(got[2]) != keysMax {
 		t.Errorf("a gathered event carries %d glyphs, want %d", len(got[2]), keysMax)
+	}
+}
+
+// A seat forgotten while its keys wait says nothing more, and one gone
+// quiet without being forgotten does not stay in the book.
+func TestAForgottenSeatSaysNothing(t *testing.T) {
+	var mu sync.Mutex
+	var got [][]string
+	send := func(_, _ string, g []string) {
+		mu.Lock()
+		got = append(got, g)
+		mu.Unlock()
+	}
+	var k keyBook
+	now := time.Now()
+	k.add("s1", "sess", "", []string{"a"}, now, send)
+	k.add("s1", "sess", "", []string{"b"}, now, send)
+	k.forget("s1")
+	time.Sleep(3 * keysEvery)
+	mu.Lock()
+	if len(got) != 1 {
+		t.Errorf("%d events, want only the first: %q", len(got), got)
+	}
+	mu.Unlock()
+
+	k.add("old", "sess", "", []string{"a"}, now, send)
+	k.add("new", "sess", "", []string{"a"}, now.Add(2*time.Minute), send)
+	k.mu.Lock()
+	_, kept := k.seat["old"]
+	k.mu.Unlock()
+	if kept {
+		t.Error("a seat quiet for two minutes is still in the book")
 	}
 }
 
