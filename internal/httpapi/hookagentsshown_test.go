@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"regexp"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/jiangmuran/vibepanel/internal/hooks"
+	"github.com/jiangmuran/vibepanel/internal/store"
 )
 
 // The reporting section does not offer every agent the panel knows about, and
@@ -183,6 +185,8 @@ func TestTheAuditEntryNamesTheFileEachAgentWasInstalledInto(t *testing.T) {
 		ZcodePath:    "/h/.zcode/cli/config.json",
 		OpencodePath: "/h/.config/opencode/plugin/vibepanel.js",
 		AgyPath:      "/h/.gemini/config/hooks.json",
+		PiPath:       "/h/.pi/agent/extensions/vibepanel.ts",
+		OmpPath:      "/h/.omp/agent/extensions/vibepanel.ts",
 	}
 	want := map[string]string{
 		"claude":   st.SettingsPath,
@@ -191,6 +195,8 @@ func TestTheAuditEntryNamesTheFileEachAgentWasInstalledInto(t *testing.T) {
 		"zcode":    st.ZcodePath,
 		"opencode": st.OpencodePath,
 		"agy":      st.AgyPath,
+		"pi":       st.PiPath,
+		"omp":      st.OmpPath,
 	}
 	for _, agent := range hookAgents {
 		if got := hookTarget(agent, st); got != want[agent] {
@@ -214,4 +220,56 @@ func TestAgentsShownIsOrderedByTheServerNotByWhatWasStored(t *testing.T) {
 		t.Errorf("read back %v, want them in the order the page draws them with the duplicate gone",
 			st.AgentsShown)
 	}
+}
+
+// An agent a session on this panel runs is listed without a tick. Reported as
+// 「为什么还要手动勾选」: four agy sessions open, and agy's row was behind a
+// checkbox at the bottom of a section.
+func TestAnAgentASessionRunsIsShownWithoutATick(t *testing.T) {
+	ts, _ := newTestServer(t)
+	if slices.Contains(hookStatusOf(t, ts.URL, ts.Client()).AgentsShown, "agy") {
+		t.Fatal("agy is shown before anything runs it; the test proves nothing")
+	}
+	startAgent(t, ts, "agy")
+	if st := hookStatusOf(t, ts.URL, ts.Client()); !slices.Contains(st.AgentsShown, "agy") {
+		t.Errorf("a session runs agy and the page offers %v", st.AgentsShown)
+	}
+}
+
+// Unticked, it stays unticked while sessions go on running it; ticked again,
+// it is back. The list the page sends is the whole list it shows, so the
+// server works out what was taken off.
+func TestUntickingAnAgentASessionRunsSticks(t *testing.T) {
+	ts, _ := newTestServer(t)
+	startAgent(t, ts, "agy")
+	putHookAgents(t, ts.URL, ts.Client(), `{"agents":["claude","codex","opencode"]}`, http.StatusOK)
+	startAgent(t, ts, "agy")
+	if st := hookStatusOf(t, ts.URL, ts.Client()); slices.Contains(st.AgentsShown, "agy") {
+		t.Errorf("agy was unticked and came back: %v", st.AgentsShown)
+	}
+	putHookAgents(t, ts.URL, ts.Client(), `{"agents":["claude","codex","opencode","agy"]}`, http.StatusOK)
+	putHookAgents(t, ts.URL, ts.Client(), `{"agents":["claude","codex","opencode","agy"]}`, http.StatusOK)
+	if st := hookStatusOf(t, ts.URL, ts.Client()); !slices.Contains(st.AgentsShown, "agy") {
+		t.Errorf("agy ticked again is not shown: %v", st.AgentsShown)
+	}
+}
+
+// A save that never mentioned an agent the panel had not seen yet does not
+// hide it: it appears the first time a session runs it.
+func TestASaveDoesNotHideAnAgentNotYetSeen(t *testing.T) {
+	ts, _ := newTestServer(t)
+	putHookAgents(t, ts.URL, ts.Client(), `{"agents":["claude"]}`, http.StatusOK)
+	startAgent(t, ts, "omp")
+	if st := hookStatusOf(t, ts.URL, ts.Client()); !slices.Contains(st.AgentsShown, "omp") {
+		t.Errorf("omp, first run after a save, is not shown: %v", st.AgentsShown)
+	}
+}
+
+// startAgent starts a session whose program is named agent, the way the
+// panel's poller sees one.
+func startAgent(t *testing.T, ts *httptest.Server, agent string) {
+	t.Helper()
+	bin, next := fakeScreenAgent(t, agent)
+	project := postJSON[store.Project](t, ts, "/api/projects", `{"path":"`+t.TempDir()+`","name":"`+agent+`"}`)
+	postJSON[store.Session](t, ts, "/api/sessions", `{"projectId":"`+project.ID+`","command":["`+bin+`","`+next+`"]}`)
 }

@@ -1185,7 +1185,11 @@ pi and omp get one extension file each, `vibepanel.ts` in their
 
 `PUT /api/settings/hooks/agents` takes `{"agents": ["claude", "codex"]}` and
 decides which of them the settings page and the first-run tour offer. `GET
-/api/settings/hooks` carries it back as `agentsShown`. Unticking an agent hides
+/api/settings/hooks` carries back as `agentsShown` what is offered: that list,
+plus every agent a session on this panel runs or was started as, less any that
+a `PUT` has taken off. The page sends the whole list it shows, so an agent in
+the previous `agentsShown` and missing from the new list is remembered as
+unticked, and a session running it does not bring it back. Unticking an agent hides
 a row nobody on this machine needs; it does not hide an agent whose hooks *are*
 installed, because that row carries the only button that takes them out again.
 `[]` is a real answer and is stored as one. A name the server does not know is a

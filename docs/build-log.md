@@ -31581,3 +31581,32 @@ that the tests had not:
 Not changed: on omp, and on a pi's first turn before it has shown it sends
 `agent_settled`, done follows `agent_end` by 250 ms, so a retry that takes
 longer shows done and then working again.
+
+
+## 2026-12-11 — An agent the panel has seen running is listed without a tick
+
+「为什么还要手动勾选」, after v1.65.0 shipped pi and omp reporting and the
+answer to "where do I install it" turned out to be: Settings → Agents, the
+State reporting section, and a checkbox under it. The panel had four agy
+sessions open and still hid agy's row, because the list a fresh panel shows
+was three names written into the code (`hookAgentsShownDefault`) and nothing
+else. It was made a fixed list for a good reason -- eight rows of install
+buttons on a machine that runs one agent -- and the panel already knew which
+agents this machine runs.
+
+`agentsShown` is now what the page draws: the chosen list (or the default),
+plus every agent a session on this panel is running or was started as, less
+the ones somebody unticked. Both the current command and the launch command
+count, because each misses one: an agy typed into a shell, and an agy that has
+exited back to it. Unticking is remembered in `reporting.agentsHidden`,
+computed on the server from the list the page sends (which is the whole list
+it shows) against the one it showed before, so a save that never mentioned an
+agent the panel had not yet seen does not hide it. A line that removed an
+agent from the hidden list when it was ticked again went: ticking puts it in
+the chosen list, which the hidden list does not filter, and the mutation that
+dropped the line stayed green.
+
+The docs called the place "Settings → State reporting", which reads as a tab
+and is a section; they now give the tab. The audit-entry test for hook
+targets gained pi and omp, which it had been passing for by comparing two
+empty strings.

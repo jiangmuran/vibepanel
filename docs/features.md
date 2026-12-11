@@ -57,15 +57,17 @@ not exited -- it is sitting at its own prompt waiting for you -- so what the
 panel sees is a running process, and the session stays blue until you look. The
 first-run tour opens on this for a reason.
 
-**Settings → State reporting** has a button per agent: Claude Code, Codex, Kimi
+**Settings → Agents → State reporting** has a button per agent: Claude Code, Codex, Kimi
 Code, zcode, opencode, agy (Antigravity CLI), pi and omp. It installs a hook into the agent's own configuration,
 showing what it will write and backing up the file first. Each is a different
 mechanism in a different file and they fail separately, which is why there is a
 row each rather than one "turn reporting on".
 
-The panel knows eight and offers three -- Claude Code, Codex and opencode. Tick
-the rest below the rows; an agent whose hooks are installed is shown whatever
-the ticks say, so nothing you have turned on can be hidden from you. Two of them
+The panel knows eight. It lists Claude Code, Codex and opencode, and any other
+agent as soon as a session on this panel runs it, with no tick needed; the
+ticks below the rows add the rest, and an agent unticked stays off however many
+sessions run it. An agent whose hooks are installed is shown whatever the
+ticks say, so nothing you have turned on can be hidden from you. Two of them
 have a wrinkle worth knowing: Codex runs a hook only after `/hooks` has trusted
 it, and zcode ignores every hook until `hooks.enabled` is `true`, which the
 install turns on and only turns back off if it was the one that turned it on. The hook reads two environment

@@ -201,7 +201,7 @@ Claude and Codex are configured by different mechanisms and fail separately, so
 check which one is quiet before assuming the panel is at fault.
 
 Codex reports through its own hooks in `~/.codex/hooks.json` (or
-`$CODEX_HOME/hooks.json`). Settings → State reporting says three things about
+`$CODEX_HOME/hooks.json`). Settings → Agents → State reporting says three things about
 it, in the order they go wrong:
 
 1. **Installed** -- every event has the panel's hook. If it says the old
@@ -276,7 +276,7 @@ What each symptom was, when it was measured:
 
 ## Kimi Code, zcode, agy, pi and omp sessions never report their state
 
-Each is wired through Settings → State reporting like the other agents,
+Each is wired through Settings → Agents → State reporting like the other agents,
 each into its own file, and each fails separately:
 
 - Kimi Code: `[[hooks]]` blocks appended to `~/.kimi-code/config.toml`
@@ -330,10 +330,12 @@ are in `internal/session/agentscreen.go`, and a new capture belongs in
 `internal/session/testdata/screens/`.
 
 If an agent has no row on that page at all, it is not turned off -- it is not
-being offered. Settings → State reporting has a tick per agent below the rows,
-and a fresh panel offers Claude Code, Codex and opencode; tick the one you want and
-the row appears. An agent whose hooks are already installed keeps its row
-whatever the ticks say, so this cannot hide hooks the panel has written.
+being offered. Settings → Agents → State reporting lists Claude Code, Codex
+and opencode on a fresh panel, and adds by itself any agent a session on this
+panel runs or was started as (`reporting.agentsHidden` in the settings table
+is what somebody unticked, and keeps it off). The ticks below the rows add any
+other. An agent whose hooks are already installed keeps its row whatever the
+ticks say, so this cannot hide hooks the panel has written.
 
 An agent reads its hooks when it starts, so sessions that were already running
 when the install happened stay on the heuristic until restarted — which, in a
