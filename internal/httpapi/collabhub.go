@@ -46,6 +46,8 @@ type collabState struct {
 	// typed is when each seat last typed into a terminal, so the owner is
 	// told when a guest starts typing and not at every key.
 	typed map[string]time.Time
+	// keys gathers each seat's keys for the owner's pages.
+	keys keyBook
 }
 
 type takeoverAsk struct {
@@ -362,6 +364,7 @@ func (c *collabState) endSeat(seatID, why string) {
 	delete(c.asks, seatID)
 	delete(c.typed, seatID)
 	c.mu.Unlock()
+	c.keys.forget(seatID)
 }
 
 // collabBucket is a token bucket: rate per second, burst at most.

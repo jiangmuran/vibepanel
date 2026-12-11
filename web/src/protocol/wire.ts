@@ -2786,7 +2786,7 @@ export interface PluginModule {
  * this list is the one the server's must match: collabKind in
  * internal/httpapi/collab.go, compared by TestCollabKindsMatchTheClient.
  */
-export const COLLAB_KINDS = ['changed', 'joined', 'proposal', 'sent', 'typing', 'takeover'] as const
+export const COLLAB_KINDS = ['changed', 'joined', 'proposal', 'sent', 'typing', 'takeover', 'keys'] as const
 
 export interface CollabEvent {
   kind: (typeof COLLAB_KINDS)[number]

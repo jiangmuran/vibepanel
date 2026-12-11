@@ -382,8 +382,39 @@ line over the screen. The owner's side of a takeover is a prompt at the top
 of the panel, and the card's row says "in control" with "take back" beside
 it while it holds.
 
+**Somebody else on a session.** Every mark of it is one colour,
+`--vp-live` (a rose in both themes, away from the accent, the states and the
+danger red), and never the colour alone: a hand for a guest in control, a
+keyboard for guests who can press keys, an eye for guests watching, each
+with a name or a number. `presenceOf` ranks them; only a guest with the
+screen open counts, and an invite nobody has open is a grey eye with no
+tint. The sidebar row and the title wear it as a pill, and the terminal of
+a session somebody is on wears a ring inside its edge. A guest's keys reach
+the owner's pages as `keys` events (`collabkeys.go`): glyphs -- `a`, `␣`,
+`⏎`, `⌫`, `^C`, `Esc`, arrows, `⧉` for a paste, never a paste's text, and
+nothing for what the terminal reports by itself -- gathered per seat to an
+event every 80 ms, and sent without waking the session's guests. On the
+owner's side (`collab/activity.ts`, `collab/LiveMarks.tsx`) each key is a
+keycap rising from the row and the title; the ring brightens and the
+guest's name sits at the cursor while they type; Ctrl-C, Esc and a keys
+seat's Stop bounce the pill. In another session the same keys are a card in
+the corner -- who, which session, the line as they type it, "show" -- one
+card updated in place, gone four seconds after the last key. Behind another
+tab the title starts with who is in which session and the icon carries a
+dot, for eight seconds after the last key; Stop and Ctrl-C also notify, as a
+takeover request and a suggestion do. The toast for a guest starting to type
+is gone: the keys say it every time.
+
+The keys a guest types are shown to the owner as they type them, which the
+terminal itself does not always do -- a password at a prompt that does not
+echo. The owner's terminal is the owner's: tmux, the audit log and the
+panel's own socket already put every byte typed into it within the owner's
+reach, and a guest is told by the invite that what they press is pressed in
+somebody else's terminal.
+
 Motion is only what `styles.css` already has: `vp-panel-in`, `vp-sheet-up`,
-`vp-fold`, `vp-collapse`, `vp-pop-in`, `useSlidingMarker`.
+`vp-fold`, `vp-collapse`, `vp-pop-in`, `useSlidingMarker` -- and the live
+marks' own, `vp-live-*`, which stop under reduced motion.
 
 ## 7. Phases
 
@@ -445,6 +476,9 @@ Each of these was removed and the named test watched fail, then restored:
 | a guest's output gathered to a frame per 16 ms | `TestAGuestScreenKeepsUpWithAChattyPane` |
 | only a seat that types is told the agent, and only its name | `TestOnlyASeatThatTypesIsToldTheAgent` |
 | the guest's agent rule is the owner's | `TestEchoAgentMatchesTheClient` |
+| keys become glyphs; a paste is one, never its text; reports are none | `TestKeyGlyphs` |
+| keys gathered per seat, sixteen at most | `TestKeysAreGatheredPerSeat` |
+| a drive seat's typing and a keys seat's Stop reach the owner's pages | `TestAGuestsKeysReachTheOwnersPages` |
 | a drive seat says its theme, another never does | `collab-check` (the frames the guest page sends) |
 | `HandBack`: only by the holder, never to a guest or a tab behind | `TestHandingBackABorrowedGridGivesItToTheOwnerAtOnce` |
 | the event kinds the page knows | `TestCollabKindsMatchTheClient` |

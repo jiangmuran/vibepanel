@@ -239,7 +239,7 @@ export function notifyOnNotice(n: SessionNotice, focused: boolean) {
  * body text, never the title.
  */
 export function notifyOnCollab(
-  key: 'collab.notifyProposal' | 'collab.notifyTakeover',
+  key: 'collab.notifyProposal' | 'collab.notifyTakeover' | 'collab.notifyStop',
   e: CollabEvent,
   sessionName: string,
   focused: boolean,

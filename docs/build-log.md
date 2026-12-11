@@ -31675,3 +31675,32 @@ levels hear nothing and that no seat sees the command line, and lost its
 assertion when the level check was removed; `TestEchoAgentMatchesTheClient`
 went red when the launch-command branch was.
 
+## 2026-12-10 — Which sessions somebody else is on, and what they are pressing
+
+Asked for: every session somebody else controls or watches marked so they
+can be found at a glance, the guest's keys and actions answered by a small
+animation on the owner's side, and a notice when that happens in a session
+the owner is not looking at or while the panel is behind another tab. A
+recorded demo of the design went to the owner first (light and dark, the
+session in front, another session, another tab) and was approved as drawn.
+
+One colour, `--vp-live`, kept off the accent, the states and the danger red,
+and never alone: a hand, a keyboard or an eye, with a name or a number. The
+title's mark is the old one while nobody has the screen open, so the checks
+that read it before anybody joins still read the same thing.
+
+The keys needed an event. "Started typing" was one event per two minutes of
+quiet, by design, and drawing every key needs every key; so `keys` carries
+glyphs, gathered per seat to an event every 80 ms, and goes through a new
+`collabTell` that does not wake the session's guests -- `collabChanged`
+would have had every guest re-read its seat a dozen times a second while
+somebody typed. A paste is one glyph and never its text; what a terminal
+reports by itself (focus, mouse) is no glyph. The four guards there were
+each removed and went red.
+
+The owner's side is imperative where it is hot: a keycap is a DOM node with
+a Web Animation, appended and removed by the component that hosts it, not a
+render per key. The corner card and the tab's title are timed by the
+activity store, so nothing on screen keeps a clock; that was also what the
+React lint asked for.
+

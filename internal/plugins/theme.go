@@ -38,6 +38,7 @@ var BaseTokens = []string{
 	"--vp-tok-comment", "--vp-tok-keyword", "--vp-tok-string", "--vp-tok-number", "--vp-tok-function", "--vp-tok-type", "--vp-tok-property", "--vp-tok-tag", "--vp-tok-regex", "--vp-tok-variable", "--vp-tok-punct", "--vp-tok-inserted", "--vp-tok-deleted",
 	"--vp-state-waiting", "--vp-state-working", "--vp-state-done", "--vp-state-dead", "--vp-state-crashed",
 	"--vp-danger-ink",
+	"--vp-live", "--vp-live-ink",
 	"--vp-term-fg", "--vp-term-cursor",
 	"--vp-term-black", "--vp-term-red", "--vp-term-green", "--vp-term-yellow",
 	"--vp-term-blue", "--vp-term-magenta", "--vp-term-cyan", "--vp-term-white",

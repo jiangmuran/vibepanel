@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, Eye, Keyboard, Lock, ScreenShare, UserPlus, X } from 'lucide-react'
+import { Check, ChevronDown, Eye, Hand, Keyboard, Lock, ScreenShare, UserPlus, X } from 'lucide-react'
 
 import { t, useLang } from '../../i18n'
 import type { Session } from '../../protocol/wire'
@@ -10,6 +10,8 @@ import { safeBody, safeText } from '../text'
 import { useNow } from '../pages/usePages'
 import { showToast } from '../toasts'
 import { ShareDialog } from './ShareDialog'
+import { LiveKeys } from './LiveMarks'
+import { presenceOf, type KeysBurst } from './activity'
 import { LEVELS, collab, forSession, refreshCollab, setCollabCardOpen, useCollab } from './store'
 import type { Proposal, Seat } from './store'
 import { LEVEL_ICON, LEVEL_LABEL, seatName, sinceText, untilText } from './words'
@@ -106,6 +108,19 @@ export function SessionTitle({ session, label, narrow }: { session: Session; lab
   const waiting = mine.proposals.length
   const typing = live.some((s) => s.level === 'drive' && s.claimedAt > 0)
   const SharedIcon = typing ? Keyboard : Eye
+  // Somebody has it open now: the mark is the live one the sidebar wears,
+  // and the guest's keys rise from it (LiveMarks.tsx).
+  const presence = presenceOf(mine.seats, now)
+  const here = presence !== null && presence.mode !== 'invited' ? presence : null
+  const LiveIcon = here?.mode === 'control' ? Hand : here?.mode === 'type' ? Keyboard : Eye
+  const pill = useRef<HTMLSpanElement>(null)
+  const onBurst = useCallback((b: KeysBurst) => {
+    const el = pill.current
+    if (!el || !b.action || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    el.classList.remove('vp-live-bounce')
+    void el.offsetWidth
+    el.classList.add('vp-live-bounce')
+  }, [])
 
   const body = (
     <CardBody
@@ -139,7 +154,28 @@ export function SessionTitle({ session, label, narrow }: { session: Session; lab
         }`}
       >
         <span className="min-w-0 truncate text-vp-base font-semibold tracking-tight text-ink">{label}</span>
-        {invited && (
+        {here && (
+          <span
+            ref={pill}
+            data-testid="session-shared"
+            data-mode={here.mode}
+            title={
+              here.mode === 'control'
+                ? t('collab.live.control', { name: seatName(here.name) })
+                : t(here.mode === 'type' ? 'collab.live.type' : 'collab.live.watch', { n: here.n })
+            }
+            className="vp-live-pill relative h-5 gap-1 text-vp-sm"
+          >
+            <LiveKeys sessionId={session.id} onBurst={onBurst} />
+            <LiveIcon size={13} aria-hidden="true" className="shrink-0" />
+            {here.mode === 'control' ? (
+              <span className="max-w-40 truncate">{t('collab.live.inControl', { name: seatName(here.name) })}</span>
+            ) : (
+              here.n
+            )}
+          </span>
+        )}
+        {invited && !here && (
           <span
             data-testid="session-shared"
             title={seats > 0 ? t(typing ? 'collab.typing' : 'collab.watching', { n: seats }) : t('collab.invitedOnly')}

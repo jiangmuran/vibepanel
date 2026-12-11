@@ -514,6 +514,7 @@ func (g *guestScreen) typed(ctx context.Context, seat store.CollabSeat, b []byte
 	default:
 		return g.refuse(ctx, "slow")
 	}
+	g.s.collabKeys(seat, keyGlyphs(b), now)
 	// Not every key: the first after a quiet spell, which is when the owner
 	// wants to know somebody else's hands are on the keyboard.
 	if g.s.collab.startedTyping(g.seatID, now) {

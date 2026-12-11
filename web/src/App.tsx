@@ -78,6 +78,8 @@ import { LaunchPicker } from './components/LaunchPicker'
 import { TempChip } from './components/TempChip'
 import { SessionTitle } from './components/collab/SessionCard'
 import { TakeoverPrompt } from './components/collab/TakeoverPrompt'
+import { LiveCard, LiveRing, useTabSignal } from './components/collab/LiveMarks'
+import { takeKeys } from './components/collab/activity'
 import { collabCardOpen, followCollab } from './components/collab/store'
 import { filesFrom, uploadErrorText } from './components/upload'
 import { copyTextInGesture } from './clipboard'
@@ -570,6 +572,20 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
     () =>
       socket.onCollab((e) => {
         if (e.kind === 'changed') return
+        // A guest's keys are drawn where they happen -- the row, the title,
+        // the ring, the corner card -- not said in a toast (LiveMarks.tsx).
+        // Only Stop is also news for a page in the background.
+        if (e.kind === 'keys') {
+          takeKeys(e)
+          if (/(^|\n)(\^C|Stop)$/.test(e.text)) {
+            const s = sessionsRef.current.find((x) => x.id === e.sessionId)
+            notifyOnCollab('collab.notifyStop', e, s ? sessionLabel(s) : '', document.hasFocus())
+          }
+          return
+        }
+        // The keys say it better, and say it every time, not every two
+        // minutes; the event is still the audit log's.
+        if (e.kind === 'typing') return
         // The card for this session is open in front of the owner and shows
         // this news itself -- who is here, what is waiting -- and a toast
         // would cover it on a phone. Only that news: a line typed or a guest
@@ -589,9 +605,7 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
             ? 'collab.toast.joined'
             : e.kind === 'proposal'
               ? 'collab.toast.proposal'
-              : e.kind === 'typing'
-                ? 'collab.toast.typing'
-                : 'collab.toast.sent'
+              : 'collab.toast.sent'
         showToast({ kind: 'info', key, params: { name }, detail: e.text || (s ? sessionLabel(s) : undefined) })
         if (e.kind === 'proposal') notifyOnCollab('collab.notifyProposal', e, s ? sessionLabel(s) : '', document.hasFocus())
       }),
@@ -692,9 +706,16 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
   const waiting =
     state.sessions.filter((s) => s.state === 'waiting').length +
     state.archived.reduce((n, p) => n + p.waiting, 0)
+  // A guest in one of the sessions while this tab is behind another one says
+  // so first: the reason to come back is what somebody else is doing in it.
+  const guestTab = useTabSignal((id) => {
+    const s = state.sessions.find((x) => x.id === id)
+    return s ? sessionLabel(s) : ''
+  })
   useEffect(() => {
-    document.title = waiting > 0 ? `(${waiting}) vibepanel` : 'vibepanel'
-  }, [waiting])
+    const base = waiting > 0 ? `(${waiting}) vibepanel` : 'vibepanel'
+    document.title = guestTab ? `${guestTab} · ${base}` : base
+  }, [waiting, guestTab])
 
   useEffect(() => writeStored(SELECTED_KEY, selected), [selected])
   useEffect(() => writeStored(SIDEBAR_KEY, docked ? 'open' : 'collapsed'), [docked])
@@ -2132,6 +2153,7 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
               {t('app.clipboardOffer', { n: blockedClip.length })}
             </button>
           )}
+          {current && <LiveRing sessionId={current.id} />}
           {current ? (
             mounted.map((id) => (
               <div
@@ -2176,6 +2198,18 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
         {/* Before the phone's compose box and key bar, and after the terminal:
             on a narrow screen the stack anchors itself here. See ToastStack. */}
         <ToastStack narrow={narrow} />
+        <LiveCard
+          current={current?.id ?? null}
+          narrow={narrow}
+          sessionName={(id) => {
+            const s = state.sessions.find((x) => x.id === id)
+            return s ? labelOf(s) : ''
+          }}
+          onOpen={(id) => {
+            selectSession(id)
+            focusTerminal(id)
+          }}
+        />
         <TakeoverPrompt
           sessionName={(id) => {
             const s = state.sessions.find((x) => x.id === id)
