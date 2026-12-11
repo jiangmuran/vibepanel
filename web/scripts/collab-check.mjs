@@ -272,6 +272,15 @@ try {
   const setState = (state) => api(`/api/sessions/${sid}`, { method: 'PATCH', body: JSON.stringify({ state }) })
 
   browser = await chromium.launch({ headless: true })
+  // Every page here reads the guest's screen as DOM text, which only xterm's
+  // DOM renderer draws; the guest's page is on WebGL like the owner's now.
+  // 'renderer-gpu' below is the one context left on the default.
+  const gpuContext = browser.newContext.bind(browser)
+  browser.newContext = async (opts) => {
+    const c = await gpuContext(opts)
+    await c.addInitScript(() => localStorage.setItem('vibepanel.renderer', 'dom'))
+    return c
+  }
   const watch = (p) => p.on('pageerror', (e) => pageErrors.push(String(e)))
 
   // ── Owner on a desktop, a guest on a desktop ───────────────────────────
@@ -579,6 +588,37 @@ try {
     await op.screenshot({ path: join(SHOTS, `owner-${area}-dialog.png`) })
     await octx.close()
     await ctx.close()
+  }
+
+  // ── The guest's terminal draws as the owner's does ─────────────────────
+  {
+    const area = 'renderer-gpu'
+    const made = await json(`/api/sessions/${sid}/collab`, {
+      method: 'POST',
+      body: JSON.stringify({ level: 'drive', expiry: 'hour', label: 'Gpu', code: false, onlyOnline: false }),
+    })
+    const ctx = await gpuContext({ serviceWorkers: 'block' })
+    const p = await ctx.newPage()
+    watch(p)
+    await p.goto(`${BASE}${made.path}`, { waitUntil: 'domcontentloaded' })
+    await p.locator('[data-testid="guest-join"]').click()
+    await p.locator('[data-testid="guest-seat"]').waitFor({ timeout: 8000 })
+    await sleep(1200)
+    const drawn = await p.evaluate(() => {
+      const scr = document.querySelector('[data-testid="guest-screen"]')
+      return {
+        canvas: !!scr?.querySelector('.xterm-screen canvas'),
+        rows: !!scr?.querySelector('.xterm-rows'),
+        echo: !!scr?.querySelector('[data-testid="local-echo"]'),
+        gl: !!document.createElement('canvas').getContext('webgl2'),
+      }
+    })
+    // A browser without WebGL keeps the DOM renderer, which is the fallback
+    // working; only a browser that has it and did not use it is a failure.
+    if (drawn.gl && !drawn.canvas) note('FAIL', area, 'the guest screen is on the DOM renderer in a browser with WebGL')
+    if (!drawn.echo) note('FAIL', area, 'the guest screen has no local echo layer')
+    await ctx.close()
+    await api(`/api/collab/seats/${made.seat.id}`, { method: 'DELETE' })
   }
 
   // ── A session that goes while a guest watches ──────────────────────────

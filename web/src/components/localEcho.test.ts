@@ -544,3 +544,14 @@ describe('EchoPredictor with omp', () => {
     expect(del.view()?.cursorX).toBe(3)
   })
 })
+
+describe('echoAgent and the server', () => {
+  it('answers the cases the server is held to', async () => {
+    const { cases } = (await import('./echoAgentCases.json')).default as {
+      cases: { launchProfileId: string; launchCommand: string[]; command: string; want: string }[]
+    }
+    for (const c of cases) {
+      expect(echoAgent({ launchProfileId: c.launchProfileId, launchCommand: c.launchCommand, command: c.command } as never) ?? '', JSON.stringify(c)).toBe(c.want)
+    }
+  })
+})

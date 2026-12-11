@@ -24,6 +24,9 @@ export interface SeatStatus {
   onlyOnline: boolean
   expiresAt: number
   proposals: ProposalView[]
+  /** The agent in the pane, for drawing a drive seat's typing ahead;
+   *  absent for any other seat or program. */
+  echo?: string
   /** From hello only: one more screen would be refused. */
   full?: boolean
 }

@@ -1737,3 +1737,63 @@ func TestCollabKindsMatchTheClient(t *testing.T) {
 		}
 	}
 }
+
+// The guest's page draws typing ahead for the agents the owner's does, and
+// the server decides which for the guest: the same cases as localEcho.test.ts.
+func TestEchoAgentMatchesTheClient(t *testing.T) {
+	const path = "../../web/src/components/echoAgentCases.json"
+	src, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("cannot read %s, so the two ends were not compared: %v", path, err)
+	}
+	var f struct {
+		Cases []struct {
+			LaunchProfileID string   `json:"launchProfileId"`
+			LaunchCommand   []string `json:"launchCommand"`
+			Command         string   `json:"command"`
+			Want            string   `json:"want"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(src, &f); err != nil || len(f.Cases) == 0 {
+		t.Fatalf("no cases in %s: %v", path, err)
+	}
+	for _, c := range f.Cases {
+		got := echoAgentOf(store.Session{LaunchProfileID: c.LaunchProfileID, LaunchCommand: c.LaunchCommand, Command: c.Command})
+		if got != c.Want {
+			t.Errorf("%+v: %q, want %q", c, got, c.Want)
+		}
+	}
+}
+
+// A seat that types is told which agent it types into, so its page can draw
+// the keys ahead of the round trip as the owner's does; one that cannot type
+// is not told, and a pane that is not one of those agents says nothing.
+func TestOnlyASeatThatTypesIsToldTheAgent(t *testing.T) {
+	ts, srv := newTestServer(t)
+	sess := collabSession(t, ts)
+	drive := seated(t, ts, sess.ID, "drive")
+	if _, st := drive.hello(); st.Echo != "" {
+		t.Fatalf("a pane running cat is %q to the guest", st.Echo)
+	}
+	if _, err := srv.DB.SQL().Exec(`UPDATE sessions SET launch_command = ? WHERE id = ?`, `["/usr/local/bin/claude","--dangerously-skip-permissions"]`, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	status, st := drive.hello()
+	if status != http.StatusOK || st.Echo != "claude" {
+		t.Fatalf("a drive seat on Claude Code: %d echo=%q", status, st.Echo)
+	}
+	for _, level := range []string{"view", "keys", "propose"} {
+		g := seated(t, ts, sess.ID, level)
+		if _, st := g.hello(); st.Echo != "" {
+			t.Errorf("a %s seat is told the agent: %q", level, st.Echo)
+		}
+		_, body := g.do(http.MethodGet, g.at("/"), "")
+		if strings.Contains(string(body), "dangerously") || strings.Contains(string(body), "/usr/local") {
+			t.Errorf("a %s seat sees the command line: %s", level, body)
+		}
+	}
+	_, body := drive.do(http.MethodGet, drive.at("/"), "")
+	if strings.Contains(string(body), "dangerously") || strings.Contains(string(body), "/usr/local") {
+		t.Errorf("the drive seat sees more than the agent's name: %s", body)
+	}
+}

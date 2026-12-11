@@ -9,6 +9,8 @@ import (
 	"math/big"
 	"net/http"
 	"path"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -341,7 +343,46 @@ type seatStatus struct {
 	OnlyOnline bool            `json:"onlyOnline"`
 	ExpiresAt  int64           `json:"expiresAt"`
 	Proposals  []guestProposal `json:"proposals"`
+	// Echo is the agent the pane runs, when it is one the page draws a
+	// guest's typing ahead for (web/src/components/localEcho.ts), and only
+	// to a seat that types. Without it every key a guest typed waited a
+	// round trip to appear -- the owner's terminal has drawn ahead since
+	// 「打字太卡了」, and a guest across an ocean was back to 300 ms a key.
+	Echo string `json:"echo,omitempty"`
 }
+
+// echoAgentOf is echoAgent in web/src/components/localEcho.ts, which the
+// owner's terminal uses for the same decision; TestEchoAgentMatchesTheClient
+// holds the two to the same cases. The name of a program is all it says:
+// never the argv, the profile or the path.
+func echoAgentOf(sess store.Session) string {
+	agents := []string{"claude", "codex", "opencode", "agy", "omp"}
+	for _, a := range agents {
+		if sess.LaunchProfileID == "builtin:"+a {
+			return a
+		}
+	}
+	if len(sess.LaunchCommand) > 0 {
+		argv0 := sess.LaunchCommand[0]
+		if i := strings.LastIndexByte(argv0, '/'); i >= 0 {
+			argv0 = argv0[i+1:]
+		}
+		if slices.Contains(agents, argv0) {
+			return argv0
+		}
+	}
+	if sess.Command == "claude" || claudeVersionCommand.MatchString(sess.Command) {
+		return "claude"
+	}
+	if slices.Contains(agents[1:], sess.Command) {
+		return sess.Command
+	}
+	return ""
+}
+
+// claudeVersionCommand is how tmux names Claude Code's native install: the
+// binary is named after its version.
+var claudeVersionCommand = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
 // ownerHere is whether the owner has the panel open anywhere: a /ws socket
 // is a signed-in page.
@@ -359,6 +400,9 @@ func (s *Server) seatStatus(ctx context.Context, seat store.CollabSeat) (seatSta
 		Session: guestTitle(sess), State: string(sess.State), Exited: sess.Exited,
 		OwnerHere: s.ownerHere(), OnlyOnline: seat.OnlyOnline, ExpiresAt: seat.ExpiresAt,
 		Proposals: []guestProposal{},
+	}
+	if collab.Can(collab.Level(seat.Level), collab.CapType) {
+		st.Echo = echoAgentOf(sess)
 	}
 	if collab.Can(collab.Level(seat.Level), collab.CapPropose) {
 		props, err := s.DB.SeatProposals(ctx, seat.ID, 3, time.Now().Unix())

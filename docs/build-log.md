@@ -31646,3 +31646,32 @@ Each new line was removed once and its test went red: the seat's choice,
 the grace, the retake, "nobody" read as taken, the owner taking it
 meanwhile, the throttle.
 
+## 2026-12-10 — A guest's terminal as fast as the owner's
+
+"Same browser, same network, the guest page is laggy and sometimes stuck."
+Measured before guessing, with a panel, a pane drawing like an agent and a
+browser on each page, through a proxy that adds a round trip and a bandwidth
+cap. Every server-side difference came out even: frames, how far behind the
+screen was, the main thread's load at a sixth of this machine's speed, a
+takeover with the person switching between the two tabs (no resize fight).
+What was not even was the page. The owner's terminal draws on WebGL and
+draws typing ahead of the round trip (localEcho.ts, after 「打字太卡了」);
+the guest's had neither, and had the DOM renderer this panel left behind
+because it cracked box drawing and cost a laptop its main thread. With a
+pane that draws Claude Code's input box and a 300 ms round trip, a guest's
+keys took 311-315 ms each to appear and the owner's 4-6; with the owner's
+renderer options and local echo on the guest page, the two are the same.
+
+A headless browser has no GPU, so the renderer half of this is reasoned and
+not measured here: the checks still read the screen as DOM text, now by
+setting the renderer preference in every context, and `renderer-gpu` in
+collab-check opens one guest page on the default and fails if a browser with
+WebGL drew it on the DOM.
+
+The agent the local echo is for has to come from the server, because the
+guest never sees the session row. It is the program's name, only to a seat
+that types: `TestOnlyASeatThatTypesIsToldTheAgent` checks the other three
+levels hear nothing and that no seat sees the command line, and lost its
+assertion when the level check was removed; `TestEchoAgentMatchesTheClient`
+went red when the launch-command branch was.
+

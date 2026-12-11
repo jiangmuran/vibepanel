@@ -1,0 +1,18 @@
+{
+  "why": "echoAgent (localEcho.ts) and echoAgentOf (internal/httpapi/collab.go) answer the same question for the owner's terminal and for a guest's; both tests read these cases.",
+  "cases": [
+    { "launchProfileId": "builtin:claude", "launchCommand": [], "command": "bash", "want": "claude" },
+    { "launchProfileId": "builtin:codex", "launchCommand": [], "command": "", "want": "codex" },
+    { "launchProfileId": "builtin:omp", "launchCommand": [], "command": "", "want": "omp" },
+    { "launchProfileId": "", "launchCommand": ["/opt/bin/opencode", "--x"], "command": "", "want": "opencode" },
+    { "launchProfileId": "", "launchCommand": ["claude", "--dangerously-skip-permissions"], "command": "node", "want": "claude" },
+    { "launchProfileId": "", "launchCommand": ["/root/.local/bin/agy"], "command": "", "want": "agy" },
+    { "launchProfileId": "", "launchCommand": [], "command": "claude", "want": "claude" },
+    { "launchProfileId": "", "launchCommand": [], "command": "2.1.283", "want": "claude" },
+    { "launchProfileId": "", "launchCommand": [], "command": "codex", "want": "codex" },
+    { "launchProfileId": "", "launchCommand": [], "command": "bash", "want": "" },
+    { "launchProfileId": "", "launchCommand": ["bash", "-l"], "command": "vim", "want": "" },
+    { "launchProfileId": "builtin:shell", "launchCommand": [], "command": "2.1", "want": "" },
+    { "launchProfileId": "custom-1", "launchCommand": ["claudette"], "command": "python3", "want": "" }
+  ]
+}

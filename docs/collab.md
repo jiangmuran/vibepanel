@@ -363,6 +363,15 @@ only while the session is waiting. `propose` shows its latest proposal and its
 state, the earlier ones folded, and one input. Ended states are a whole page
 with one sentence: revoked, expired, session ended.
 
+The guest's terminal draws as the owner's does: the WebGL renderer (the
+renderer setting of the browser applies, and a lost context falls back to
+the DOM one), the Unicode 11 widths, geometric box drawing, and the owner's
+local echo for a drive seat on one of the agents it knows. The status tells
+a seat that types which agent it is (`echo`, the program's name and nothing
+else, `echoAgentOf`); `echoAgentCases.json` holds the two ends of that rule
+to the same cases. Over a 300 ms round trip a guest's keys took 311 ms each
+to appear while the owner's took 4.
+
 `drive` on a desktop has no box: the terminal takes the keys once clicked,
 and the dock is the state, a hint, and Stop. On a phone it keeps the box and
 an always-open key row with Esc and Tab. Its header carries "take over",
@@ -434,6 +443,8 @@ Each of these was removed and the named test watched fail, then restored:
 | the owner's page reconnecting does not end a takeover | `TestATakeoverEndsWhenTheOwnerLeavesOrTheLevelDrops` |
 | falling behind keeps the grid; a size read after the drop is not "taken"; the owner taking it meanwhile is | `TestAGuestInControlWhoFallsBehindKeepsTheGrid` |
 | a guest's output gathered to a frame per 16 ms | `TestAGuestScreenKeepsUpWithAChattyPane` |
+| only a seat that types is told the agent, and only its name | `TestOnlyASeatThatTypesIsToldTheAgent` |
+| the guest's agent rule is the owner's | `TestEchoAgentMatchesTheClient` |
 | a drive seat says its theme, another never does | `collab-check` (the frames the guest page sends) |
 | `HandBack`: only by the holder, never to a guest or a tab behind | `TestHandingBackABorrowedGridGivesItToTheOwnerAtOnce` |
 | the event kinds the page knows | `TestCollabKindsMatchTheClient` |
