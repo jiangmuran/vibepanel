@@ -57,8 +57,11 @@ describe('the bundle', () => {
     // opens, so a fetch there would be a card that opens late. The guest
     // page itself is a build of its own and adds nothing here. Each raised
     // the limit from the same base on its own branch, so the two met in a
-    // merge at 1.468 MB.
-    expect(main!.bytes, `${main!.name}`).toBeLessThanOrEqual(1_475_000)
+    // merge at 1.468 MB. Who else is on a session (collab/LiveMarks.tsx,
+    // activity.ts) added about 8.5 KB: the row's and the title's pill, the
+    // ring, the corner card, the keycaps and their strings, all drawn by
+    // the sidebar and the terminal from the first paint.
+    expect(main!.bytes, `${main!.name}`).toBeLessThanOrEqual(1_485_000)
     // 48 KB in batch 1; Prism's core joined it in batch 2, about 22 KB; 7a's
     // page keys, footer and the PDF view's wiring, about 2 KB; 7b's notebook
     // parser -- needed here, to know a notebook is one before drawing it --

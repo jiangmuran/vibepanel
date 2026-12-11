@@ -932,6 +932,12 @@ const (
 	outputBurstFloor = 1024
 )
 
+// FrameOpen reports whether b ends inside a frame a TUI is still drawing:
+// the cursor hidden and not shown again, or a synchronized update begun and
+// not ended. The guest's screen (httpapi.guestScreen.gather) holds a batch
+// open across one for the same reason readOutputBatch does.
+func FrameOpen(b []byte) bool { return frameOpen(b) }
+
 func frameOpen(b []byte) bool {
 	if bytes.LastIndex(b, []byte("\x1b[?25l")) > bytes.LastIndex(b, []byte("\x1b[?25h")) {
 		return true

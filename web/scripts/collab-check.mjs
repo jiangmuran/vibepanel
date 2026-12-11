@@ -272,6 +272,15 @@ try {
   const setState = (state) => api(`/api/sessions/${sid}`, { method: 'PATCH', body: JSON.stringify({ state }) })
 
   browser = await chromium.launch({ headless: true })
+  // Every page here reads the guest's screen as DOM text, which only xterm's
+  // DOM renderer draws; the guest's page is on WebGL like the owner's now.
+  // 'renderer-gpu' below is the one context left on the default.
+  const gpuContext = browser.newContext.bind(browser)
+  browser.newContext = async (opts) => {
+    const c = await gpuContext(opts)
+    await c.addInitScript(() => localStorage.setItem('vibepanel.renderer', 'dom'))
+    return c
+  }
   const watch = (p) => p.on('pageerror', (e) => pageErrors.push(String(e)))
 
   // ── Owner on a desktop, a guest on a desktop ───────────────────────────
@@ -311,6 +320,23 @@ try {
   const guestCtx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 }, colorScheme: 'dark', locale: 'zh-CN' })
   const guest = await guestCtx.newPage()
   watch(guest)
+  // What the guest page says about its theme, on the screen socket. A drive
+  // seat says it so a takeover hands the agent the guest's palette; any other
+  // seat must never say it, because the server closes a socket that sends a
+  // frame its seat may not.
+  const schemes = []
+  guest.on('websocket', (ws) => {
+    if (!ws.url().endsWith('/screen')) return
+    ws.on('framesent', (f) => {
+      if (typeof f.payload !== 'string') return
+      try {
+        const m = JSON.parse(f.payload)
+        if (m.t === 'scheme') schemes.push(m.dark)
+      } catch {
+        // Not JSON: typing, which is binary anyway.
+      }
+    })
+  })
   {
     const area = 'guest-desktop'
     await claimAs(guest, area, ana, { wrongFirst: true })
@@ -383,17 +409,22 @@ try {
     await guest.locator('[data-testid="guest-key-y"]').click()
     await until(area, 'a key from the guest never reached the pane', async () => /^y\s*$/m.test(await screenText(guest)))
 
+    if (schemes.length) note('FAIL', area, `a seat that may not drive sent its theme (${schemes}); the server closes it for that`)
     // Co-drive: the terminal is a keyboard, as on another device of the
     // owner's, while the owner is here; a desktop has no box to type into.
     await setLevel(owner, ana.seat, 'drive')
     await until(area, 'the guest page did not follow the level change', async () => (await guest.locator('[data-testid="guest-seat"]').getAttribute('data-level')) === 'drive')
+    // The guest is on dark and the owner on light: a takeover would leave the
+    // agent drawing for the owner's light unless the page says which it is.
+    await until(area, 'a drive seat on the dark theme never said so', async () => schemes.at(-1) === true)
     if ((await guest.locator('[data-testid="guest-input"]').count()) > 0) note('FAIL', area, 'a co-drive desktop still has a box to type into')
     await until(area, 'the terminal never took keys for co-drive', async () => (await guest.locator('[data-testid="guest-screen"]').getAttribute('data-typing')) === 'true')
-    // Watched from before the first key: the toast says it once and goes.
+    // Watched from before the first key: a keycap rises from the title and
+    // the row for the keys, and lives half a second.
     const toldTyping = owner
-      .getByText(/started typing|开始在终端里打字/)
+      .locator('[data-testid="live-key"]')
       .first()
-      .waitFor({ timeout: 10000 })
+      .waitFor({ state: 'attached', timeout: 10000 })
       .then(() => true, () => false)
     await guest.locator('[data-testid="guest-screen"]').click()
     await guest.keyboard.type('drive-keys')
@@ -406,7 +437,17 @@ try {
     await guest.keyboard.press('Enter')
     await until(area, 'Ctrl-U from the guest did not reach the pane as a key', async () => /^whole-line\s*$/m.test(await screenText(guest)))
     await guest.screenshot({ path: join(SHOTS, `${area}-drive.png`) })
-    if (!(await toldTyping)) note('FAIL', 'owner-desktop', 'the owner was not told the guest started typing')
+    if (!(await toldTyping)) note('FAIL', 'owner-desktop', 'the guest typed and no keycap rose on the owner page')
+    // The marks of somebody on the session: the row's pill, the ring.
+    {
+      const row = owner.locator('[data-testid="session-live"]').first()
+      if ((await row.getAttribute('data-mode').catch(() => null)) !== 'type') note('FAIL', 'owner-desktop', `the row of a session a guest types in is marked ${await row.getAttribute('data-mode').catch(() => 'nothing')}`)
+      if ((await owner.locator('[data-testid="live-ring"]').getAttribute('data-on')) !== 'true') note('FAIL', 'owner-desktop', 'the terminal a guest is on has no ring')
+      await guest.locator('[data-testid="guest-screen"]').click()
+      await guest.keyboard.type('marks', { delay: 60 })
+      await owner.screenshot({ path: join(SHOTS, 'owner-desktop-live-typing.png') })
+      await guest.keyboard.press('Enter')
+    }
     const shared = await owner.locator('[data-testid="session-shared"] svg').getAttribute('class')
     if (!/keyboard/.test(shared ?? '')) note('FAIL', 'owner-desktop', `the title does not show that someone can type (${shared})`)
 
@@ -423,6 +464,8 @@ try {
     await until(area, 'the guest screen did not fill the window in control', async () => (await guest.locator('[data-testid="guest-pan"]').getAttribute('data-controlling')) === 'true')
     await until('owner-desktop', 'the prompt stayed after it was answered', async () => !(await ask.isVisible()))
     await until('owner-desktop', 'the owner is not offered the grid back on the terminal', () => owner.locator('[data-testid="take-control"]').isVisible())
+    await until('owner-desktop', 'the row of a session a guest holds is not marked in control', async () => (await owner.locator('[data-testid="session-live"]').first().getAttribute('data-mode')) === 'control')
+    if (!(await owner.locator('[data-testid="session-shared"]').innerText()).includes('Ana')) note('FAIL', 'owner-desktop', 'the title does not name who is in control')
     // The owner's pill names the session's grid, which is now the guest's.
     const sized = async () => (await owner.locator('[data-testid="take-control"]').innerText()).match(/\d+×\d+/)?.[0] ?? ''
     await sleep(600)
@@ -438,7 +481,57 @@ try {
     await until(area, 'taking it back did not reach the guest', async () => (await guest.locator('[data-testid="guest-takeover"]').getAttribute('data-state')) === 'none')
     await until(area, 'the guest was not told it was taken back', () => guest.locator('[data-testid="guest-flash"]').isVisible())
     await until('owner-desktop', 'the grid did not come back to the owner window', async () => !(await owner.locator('[data-testid="take-control"]').isVisible()))
+    // A theme switched on the guest's page is said again: system (dark here),
+    // then light.
+    {
+      const before = schemes.length
+      const themeBtn = guest.locator('[data-testid="guest-theme"]')
+      for (let i = 0; i < 3 && schemes.at(-1) !== false; i++) {
+        await themeBtn.click()
+        await sleep(200)
+      }
+      if (schemes.length === before || schemes.at(-1) !== false) note('FAIL', area, `switching the guest page to light was not said to the server (${schemes.slice(before)})`)
+      while ((await guest.evaluate(() => document.documentElement.dataset.theme ?? '')) !== 'dark') {
+        await themeBtn.click()
+        await sleep(200)
+      }
+      await until(area, 'switching back to dark was not said', async () => schemes.at(-1) === true)
+    }
     await owner.keyboard.press('Escape')
+    // In another session: the guest's keys come to the owner as a card in
+    // the corner, which goes back to the session.
+    {
+      const side = await json('/api/sessions', {
+        method: 'POST',
+        body: JSON.stringify({ projectId: proj.id, command: ['sh', '-c', 'exec cat'], title: 'side job' }),
+      })
+      const sideRow = owner.locator('[data-testid="session-row"]', { hasText: 'side job' })
+      await until('owner-desktop', 'the second session never reached the sidebar', () => sideRow.isVisible())
+      await sideRow.click()
+      await until('owner-desktop', 'the second session did not open', async () => (await owner.locator('[data-testid="session-title"]').innerText()).includes('side job'))
+      if ((await owner.locator('[data-testid="live-ring"]').getAttribute('data-on')) === 'true') note('FAIL', 'owner-desktop', 'a session nobody else is on wears the ring')
+      await guest.locator('[data-testid="guest-screen"]').click()
+      await guest.keyboard.type('away-keys', { delay: 40 })
+      const card = owner.locator('[data-testid="live-card"]')
+      await until('owner-desktop', 'keys in another session showed no card', () => card.isVisible())
+      await until('owner-desktop', 'the card does not show what the guest typed', async () => (await owner.locator('[data-testid="live-card-line"]').innerText()).includes('away-keys'))
+      await owner.screenshot({ path: join(SHOTS, 'owner-desktop-live-card.png') })
+      await owner.locator('[data-testid="live-card-open"]').click()
+      await until('owner-desktop', 'the card did not go to the session', async () => (await owner.locator('[data-testid="session-title"]').innerText()).includes('shared job'))
+      await until('owner-desktop', 'the card stayed over the session it is about', async () => !(await card.isVisible()))
+      // Behind another tab: the title says who is in which session, and
+      // stops saying it when the tab is in front again.
+      const setHidden = (h) => owner.evaluate((v) => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => v })
+        document.dispatchEvent(new Event('visibilitychange'))
+      }, h)
+      await setHidden(true)
+      await guest.keyboard.press('Enter')
+      await until('owner-desktop', 'the tab title does not say a guest is in a session', async () => (await owner.title()).includes('Ana'))
+      await setHidden(false)
+      await until('owner-desktop', 'the tab title kept the guest after the tab came back', async () => !(await owner.title()).includes('Ana'))
+      await api(`/api/sessions/${side.id}`, { method: 'DELETE' })
+    }
     // Asked again and refused.
     await sleep(400)
     await guest.locator('[data-testid="guest-takeover"]').click()
@@ -542,6 +635,37 @@ try {
     await op.screenshot({ path: join(SHOTS, `owner-${area}-dialog.png`) })
     await octx.close()
     await ctx.close()
+  }
+
+  // ── The guest's terminal draws as the owner's does ─────────────────────
+  {
+    const area = 'renderer-gpu'
+    const made = await json(`/api/sessions/${sid}/collab`, {
+      method: 'POST',
+      body: JSON.stringify({ level: 'drive', expiry: 'hour', label: 'Gpu', code: false, onlyOnline: false }),
+    })
+    const ctx = await gpuContext({ serviceWorkers: 'block' })
+    const p = await ctx.newPage()
+    watch(p)
+    await p.goto(`${BASE}${made.path}`, { waitUntil: 'domcontentloaded' })
+    await p.locator('[data-testid="guest-join"]').click()
+    await p.locator('[data-testid="guest-seat"]').waitFor({ timeout: 8000 })
+    await sleep(1200)
+    const drawn = await p.evaluate(() => {
+      const scr = document.querySelector('[data-testid="guest-screen"]')
+      return {
+        canvas: !!scr?.querySelector('.xterm-screen canvas'),
+        rows: !!scr?.querySelector('.xterm-rows'),
+        echo: !!scr?.querySelector('[data-testid="local-echo"]'),
+        gl: !!document.createElement('canvas').getContext('webgl2'),
+      }
+    })
+    // A browser without WebGL keeps the DOM renderer, which is the fallback
+    // working; only a browser that has it and did not use it is a failure.
+    if (drawn.gl && !drawn.canvas) note('FAIL', area, 'the guest screen is on the DOM renderer in a browser with WebGL')
+    if (!drawn.echo) note('FAIL', area, 'the guest screen has no local echo layer')
+    await ctx.close()
+    await api(`/api/collab/seats/${made.seat.id}`, { method: 'DELETE' })
   }
 
   // ── A session that goes while a guest watches ──────────────────────────

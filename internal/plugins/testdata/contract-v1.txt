@@ -44,6 +44,8 @@ token --vp-hairline-strong
 token --vp-ink
 token --vp-ink-2
 token --vp-ink-3
+token --vp-live
+token --vp-live-ink
 token --vp-radius
 token --vp-radius-control
 token --vp-radius-lg

@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -153,8 +154,15 @@ func inviteTo(t *testing.T, ts *httptest.Server, sessionID, body string) collabI
 
 func seated(t *testing.T, ts *httptest.Server, sessionID, level string) *guest {
 	t.Helper()
+	return seatedOnline(t, ts, sessionID, level, false)
+}
+
+// seatedOnline is seated with the seat's "types only while the owner is
+// here" set as given.
+func seatedOnline(t *testing.T, ts *httptest.Server, sessionID, level string, onlyOnline bool) *guest {
+	t.Helper()
 	expiry := "day"
-	inv := inviteTo(t, ts, sessionID, `{"level":"`+level+`","expiry":"`+expiry+`","onlyOnline":false}`)
+	inv := inviteTo(t, ts, sessionID, `{"level":"`+level+`","expiry":"`+expiry+`","onlyOnline":`+strconv.FormatBool(onlyOnline)+`}`)
 	g := newGuest(t, ts)
 	if status, body := g.claim(inv, ""); status != http.StatusOK {
 		t.Fatalf("claim: %d %s", status, body)
@@ -1161,16 +1169,261 @@ func TestATakeoverIsAllowedByTheOwnerAndEndsWithTheGridBack(t *testing.T) {
 	waitFor(t, "the grid to go back when the guest left", 3000, func() bool { return live.Controller() == "owner-desk" })
 }
 
+// The agent in the pane draws for the palette of whoever drives the grid, and
+// a guest given the grid is the one driving. The guest's page never said
+// which theme it was in, so a guest on the light theme took over a session
+// the owner drives in dark and got an agent drawing for dark on a light page.
+func TestATakeoverTakesTheGuestsPaletteAndGivesItBack(t *testing.T) {
+	ts, srv := newTestServer(t)
+	sess := collabSession(t, ts)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	owner := ownerOnline(t, ctx, ts, srv)
+	defer owner.CloseNow()
+
+	g := seated(t, ts, sess.ID, "drive")
+	c, err := g.screen(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	readUntil(t, ctx, c, "reset")
+	live, ok := srv.Manager.Get(sess.ID)
+	if !ok {
+		t.Fatal("not attached")
+	}
+	desk, _ := live.Subscribe("owner-desk")
+	defer live.Unsubscribe(desk)
+	if err := live.TakeControl("owner-desk", 120, 40); err != nil {
+		t.Fatal(err)
+	}
+	live.SetScheme("owner-desk", true)
+	send := func(v string) {
+		t.Helper()
+		if err := c.Write(ctx, websocket.MessageText, []byte(v)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answer := func(action string) {
+		t.Helper()
+		if st, _ := doJSON(t, ts, http.MethodPost, "/api/collab/seats/"+g.seat+"/takeover", `{"action":"`+action+`"}`); st != http.StatusNoContent {
+			t.Fatalf("%s = %d", action, st)
+		}
+	}
+
+	send(`{"t":"scheme","dark":false}`)
+	// Watching, the guest's palette is nobody's business but its own.
+	time.Sleep(200 * time.Millisecond)
+	if !live.Dark() {
+		t.Fatal("a guest who only watches repainted the owner's session light")
+	}
+
+	send(`{"t":"takeover"}`)
+	if st := readTakeover(t, ctx, c); st != "asked" {
+		t.Fatalf("state %q, want asked", st)
+	}
+	answer("allow")
+	if st := readTakeover(t, ctx, c); st != "on" {
+		t.Fatalf("state %q, want on", st)
+	}
+	if live.Dark() {
+		t.Error("the guest on the light theme took the grid and the agent still draws for dark")
+	}
+
+	// A theme switched on the guest's page while it drives.
+	send(`{"t":"scheme","dark":true}`)
+	waitFor(t, "the guest's switch to dark", 2000, live.Dark)
+	send(`{"t":"scheme","dark":false}`)
+	waitFor(t, "the guest's switch back to light", 2000, func() bool { return !live.Dark() })
+
+	answer("end")
+	if st := readTakeover(t, ctx, c); st != "taken" {
+		t.Fatalf("state %q, want taken", st)
+	}
+	if !live.Dark() {
+		t.Error("the owner took the grid back and the session kept the guest's light palette")
+	}
+}
+
+// A seat the owner let type while they are away keeps a takeover while they
+// are away. It was handed back the moment the owner's page closed, so a guest
+// the owner had trusted with the session alone lost it as soon as they were.
+func TestATakeoverOnASeatThatTypesAloneOutlastsTheOwner(t *testing.T) {
+	ts, srv := newTestServer(t)
+	srv.collab.recheck = 200 * time.Millisecond
+	srv.collab.awayGrace = 300 * time.Millisecond
+	sess := collabSession(t, ts)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	owner := ownerOnline(t, ctx, ts, srv)
+
+	g := seatedOnline(t, ts, sess.ID, "drive", false)
+	c, err := g.screen(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	readUntil(t, ctx, c, "reset")
+	live, _ := srv.Manager.Get(sess.ID)
+	desk, _ := live.Subscribe("owner-desk")
+	defer live.Unsubscribe(desk)
+	_ = live.TakeControl("owner-desk", 120, 40)
+
+	_ = c.Write(ctx, websocket.MessageText, []byte(`{"t":"takeover"}`))
+	if st := readTakeover(t, ctx, c); st != "asked" {
+		t.Fatalf("state %q, want asked", st)
+	}
+	if st, _ := doJSON(t, ts, http.MethodPost, "/api/collab/seats/"+g.seat+"/takeover", `{"action":"allow"}`); st != http.StatusNoContent {
+		t.Fatalf("allow = %d", st)
+	}
+	if st := readTakeover(t, ctx, c); st != "on" {
+		t.Fatalf("state %q, want on", st)
+	}
+
+	owner.Close(websocket.StatusNormalClosure, "")
+	waitFor(t, "the owner to be gone", 3000, func() bool { return !srv.ownerHere() })
+	time.Sleep(1200 * time.Millisecond) // the grace four times over, six rechecks
+	if ctl := live.Controller(); !strings.HasPrefix(ctl, guestClientPrefix) {
+		t.Fatalf("controller = %q with the owner away, want the guest still", ctl)
+	}
+	_ = c.Write(ctx, websocket.MessageBinary, []byte("echo alone-typed\r"))
+	waitForPane(t, srv, sess.TmuxName, "alone-typed")
+}
+
+// A guest in control whose screen falls behind is subscribed again, and still
+// in control. The drop handed the grid back, so on a slow link a busy screen
+// took the session from the guest and the owner had to be asked again.
+func TestAGuestInControlWhoFallsBehindKeepsTheGrid(t *testing.T) {
+	ts, srv := newTestServer(t)
+	sess := collabSession(t, ts)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	owner := ownerOnline(t, ctx, ts, srv)
+	defer owner.CloseNow()
+	g := seated(t, ts, sess.ID, "drive")
+	c, err := g.screen(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	readUntil(t, ctx, c, "reset")
+	live, _ := srv.Manager.Get(sess.ID)
+	desk, _ := live.Subscribe("owner-desk")
+	defer live.Unsubscribe(desk)
+	_ = live.TakeControl("owner-desk", 120, 40)
+
+	_ = c.Write(ctx, websocket.MessageText, []byte(`{"t":"takeover"}`))
+	if st := readTakeover(t, ctx, c); st != "asked" {
+		t.Fatalf("state %q, want asked", st)
+	}
+	if st, _ := doJSON(t, ts, http.MethodPost, "/api/collab/seats/"+g.seat+"/takeover", `{"action":"allow"}`); st != http.StatusNoContent {
+		t.Fatalf("allow = %d", st)
+	}
+	if st := readTakeover(t, ctx, c); st != "on" {
+		t.Fatalf("state %q, want on", st)
+	}
+	guestID := live.Controller()
+
+	// Dropped with a size still queued, several times over: the size is read
+	// after the drop released the grid, and "nobody" then is not the owner
+	// taking it.
+	for i := 0; i < 4; i++ {
+		_ = live.Resize(guestID, 100+i, 30)
+		live.FallBehindForTest(guestID)
+		// Subscribed again: the screen restarts, and nothing is said about
+		// the takeover, because nothing about it changed.
+		for {
+			_, b, err := c.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var m struct{ T, State string }
+			if json.Unmarshal(b, &m) != nil {
+				continue
+			}
+			if m.T == "takeover" {
+				t.Fatalf("round %d: the guest was told %q about its takeover when it fell behind", i, m.State)
+			}
+			if m.T == "reset" {
+				break
+			}
+		}
+		waitFor(t, "the guest to hold the grid again", 3000, func() bool { return live.Controller() == guestID })
+	}
+
+	// The owner pressing take-control while the guest is between
+	// subscriptions is the owner taking it.
+	live.FallBehindForTest(guestID)
+	if err := live.TakeControl("owner-desk", 120, 40); err != nil {
+		t.Fatal(err)
+	}
+	if st := readTakeover(t, ctx, c); st != "taken" {
+		t.Fatalf("state %q after the owner took the grid while the guest was dropped, want taken", st)
+	}
+	if ctl := live.Controller(); ctl != "owner-desk" {
+		t.Errorf("controller = %q, want the owner's", ctl)
+	}
+}
+
+// Output to a guest is gathered rather than sent a chunk at a time. Two
+// seconds of an agent redrawing one line reached a guest that spends a
+// millisecond on each frame in 9,600 frames over twelve seconds: the guest's
+// screen "froze" and jumped. Gathered, it is a handful of frames, on time.
+func TestAGuestScreenKeepsUpWithAChattyPane(t *testing.T) {
+	ts, srv := newTestServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	owner := ownerOnline(t, ctx, ts, srv)
+	defer owner.CloseNow()
+	project := postJSON[store.Project](t, ts, "/api/projects", `{"path":"`+t.TempDir()+`","name":"chatty"}`)
+	sess := postJSON[store.Session](t, ts, "/api/sessions", `{"projectId":"`+project.ID+`","command":["sh","-c","read x; i=0; while [ $i -lt 20000 ]; do printf '\\033[H\\033[2Kspinner %d ' $i; i=$((i+1)); done; echo DONE-CHATTING; exec cat"]}`)
+	g := seated(t, ts, sess.ID, "drive")
+	c, err := g.screen(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	c.SetReadLimit(1 << 24)
+	readUntil(t, ctx, c, "reset")
+	time.Sleep(300 * time.Millisecond)
+	_ = c.Write(ctx, websocket.MessageBinary, []byte("go\r"))
+	start := time.Now()
+	frames := 0
+	var tail string
+	for !strings.Contains(tail, "DONE-CHATTING") {
+		typ, b, err := c.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if typ != websocket.MessageBinary {
+			continue
+		}
+		time.Sleep(time.Millisecond) // a browser drawing each frame
+		frames++
+		tail += string(b)
+		if len(tail) > 64 {
+			tail = tail[len(tail)-64:]
+		}
+	}
+	// The pane makes it in about a second; a guest a frame per chunk behind
+	// is ten. The bound is loose against a slow machine, not against that.
+	if took := time.Since(start); frames > 2000 || took > 6*time.Second {
+		t.Errorf("%d frames over %v for a pane's burst of small redraws", frames, took.Round(time.Millisecond))
+	}
+}
+
 // A takeover holds only while its reasons do: the owner here, the seat drive.
 func TestATakeoverEndsWhenTheOwnerLeavesOrTheLevelDrops(t *testing.T) {
 	ts, srv := newTestServer(t)
 	srv.collab.recheck = 200 * time.Millisecond
+	srv.collab.awayGrace = 1500 * time.Millisecond
 	sess := collabSession(t, ts)
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	owner := ownerOnline(t, ctx, ts, srv)
 
-	g := seated(t, ts, sess.ID, "drive")
+	// A seat that types only while the owner is here.
+	g := seatedOnline(t, ts, sess.ID, "drive", true)
 	c, err := g.screen(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -1196,6 +1449,15 @@ func TestATakeoverEndsWhenTheOwnerLeavesOrTheLevelDrops(t *testing.T) {
 		}
 	}
 	grant()
+	// The owner's page reconnecting is not the owner leaving: gone for
+	// less than the grace, the takeover stands.
+	owner.Close(websocket.StatusNormalClosure, "")
+	time.Sleep(600 * time.Millisecond)
+	owner = ownerOnline(t, ctx, ts, srv)
+	time.Sleep(1500 * time.Millisecond)
+	if ctl := live.Controller(); !strings.HasPrefix(ctl, guestClientPrefix) {
+		t.Fatalf("controller = %q after the owner's page reconnected, want the guest still", ctl)
+	}
 	owner.Close(websocket.StatusNormalClosure, "")
 	if st := readTakeover(t, ctx, c); st != "away" {
 		t.Fatalf("state %q after the owner left, want away", st)
@@ -1473,5 +1735,65 @@ func TestCollabKindsMatchTheClient(t *testing.T) {
 		if loc := bare.FindIndex(b); loc != nil {
 			t.Errorf("%s sends a collab event with a bare kind: %s", f, b[loc[0]:min(loc[1]+20, len(b))])
 		}
+	}
+}
+
+// The guest's page draws typing ahead for the agents the owner's does, and
+// the server decides which for the guest: the same cases as localEcho.test.ts.
+func TestEchoAgentMatchesTheClient(t *testing.T) {
+	const path = "../../web/src/components/echoAgentCases.json"
+	src, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("cannot read %s, so the two ends were not compared: %v", path, err)
+	}
+	var f struct {
+		Cases []struct {
+			LaunchProfileID string   `json:"launchProfileId"`
+			LaunchCommand   []string `json:"launchCommand"`
+			Command         string   `json:"command"`
+			Want            string   `json:"want"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(src, &f); err != nil || len(f.Cases) == 0 {
+		t.Fatalf("no cases in %s: %v", path, err)
+	}
+	for _, c := range f.Cases {
+		got := echoAgentOf(store.Session{LaunchProfileID: c.LaunchProfileID, LaunchCommand: c.LaunchCommand, Command: c.Command})
+		if got != c.Want {
+			t.Errorf("%+v: %q, want %q", c, got, c.Want)
+		}
+	}
+}
+
+// A seat that types is told which agent it types into, so its page can draw
+// the keys ahead of the round trip as the owner's does; one that cannot type
+// is not told, and a pane that is not one of those agents says nothing.
+func TestOnlyASeatThatTypesIsToldTheAgent(t *testing.T) {
+	ts, srv := newTestServer(t)
+	sess := collabSession(t, ts)
+	drive := seated(t, ts, sess.ID, "drive")
+	if _, st := drive.hello(); st.Echo != "" {
+		t.Fatalf("a pane running cat is %q to the guest", st.Echo)
+	}
+	if _, err := srv.DB.SQL().Exec(`UPDATE sessions SET launch_command = ? WHERE id = ?`, `["/usr/local/bin/claude","--dangerously-skip-permissions"]`, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	status, st := drive.hello()
+	if status != http.StatusOK || st.Echo != "claude" {
+		t.Fatalf("a drive seat on Claude Code: %d echo=%q", status, st.Echo)
+	}
+	for _, level := range []string{"view", "keys", "propose"} {
+		g := seated(t, ts, sess.ID, level)
+		if _, st := g.hello(); st.Echo != "" {
+			t.Errorf("a %s seat is told the agent: %q", level, st.Echo)
+		}
+		_, body := g.do(http.MethodGet, g.at("/"), "")
+		if strings.Contains(string(body), "dangerously") || strings.Contains(string(body), "/usr/local") {
+			t.Errorf("a %s seat sees the command line: %s", level, body)
+		}
+	}
+	_, body := drive.do(http.MethodGet, drive.at("/"), "")
+	if strings.Contains(string(body), "dangerously") || strings.Contains(string(body), "/usr/local") {
+		t.Errorf("the drive seat sees more than the agent's name: %s", body)
 	}
 }

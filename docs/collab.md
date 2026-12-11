@@ -101,14 +101,29 @@ answer it (`POST /api/collab/seats/{seat}/takeover`, `allow` or `deny`).
 Allowed, the guest's viewer becomes the grid's controller (`Live.TakeControl`)
 and its window, in cells, sizes the session until the takeover ends: the
 owner presses take-control on their own terminal or "take back" on the
-card, the guest gives it back or leaves, the owner's last page closes, or
-the seat stops being `drive`. However it ends, the grid goes to the owner's
+card, the guest gives it back or leaves, the seat stops being `drive`, or
+-- only on a seat that types while the owner is here, the default -- the
+owner's last page has been closed for fifteen seconds (a reconnect is not
+leaving). A seat the owner let type while they are away keeps the grid
+while they are away; handing it back then took the session from the one
+guest the owner had trusted with it alone. A guest whose screen falls
+behind and is subscribed again keeps the grid too: that is its network,
+not the guest letting go. However it ends, the grid goes to the owner's
 window that held it before, or another of the owner's in front, at once
 (`Live.HandBack`): ending it the way a viewer leaving does would freeze the
 session at the guest's size for the grace period, with the owner sitting
 right there. A request waits a minute; asking is limited to one per ten
 seconds; there is nothing to ask while the owner is away. One request per
 seat, from the socket that asked.
+
+The palette goes with the grid, both ways. The agent in the pane asks the
+terminal what colour it is and draws for the answer, and the session answers
+for whoever drives (`Live.SetScheme`). A drive seat's page says whether it is
+light or dark on every connection and every theme change (`{"t":"scheme"}`);
+the server keeps it and hands it to the session with the grid, and
+`HandBack` gives the next holder's back. Before, the page never said, so a
+guest on the light theme who took over a session the owner drives in dark
+got an agent drawing for dark, and kept it after handing back.
 
 ## 3. Seats, not links
 
@@ -173,7 +188,8 @@ session is the seat's, never an id in a request.
 
 The screen socket has an input side for `drive` only, checked per frame
 against the table (the level can change while it is open): keystrokes as
-binary frames, and three JSON frames, `size`, `takeover`, `release`. Any
+binary frames, and four JSON frames, `size`, `takeover`, `release`,
+`scheme`. Any
 other level's first frame, or a frame `drive` may not send, closes it with a
 policy violation; a socket that opened as `drive` and was lowered is told
 its keys went nowhere instead. It subscribes to the session as a background
@@ -347,6 +363,15 @@ only while the session is waiting. `propose` shows its latest proposal and its
 state, the earlier ones folded, and one input. Ended states are a whole page
 with one sentence: revoked, expired, session ended.
 
+The guest's terminal draws as the owner's does: the WebGL renderer (the
+renderer setting of the browser applies, and a lost context falls back to
+the DOM one), the Unicode 11 widths, geometric box drawing, and the owner's
+local echo for a drive seat on one of the agents it knows. The status tells
+a seat that types which agent it is (`echo`, the program's name and nothing
+else, `echoAgentOf`); `echoAgentCases.json` holds the two ends of that rule
+to the same cases. Over a 300 ms round trip a guest's keys took 311 ms each
+to appear while the owner's took 4.
+
 `drive` on a desktop has no box: the terminal takes the keys once clicked,
 and the dock is the state, a hint, and Stop. On a phone it keeps the box and
 an always-open key row with Esc and Tab. Its header carries "take over",
@@ -357,8 +382,39 @@ line over the screen. The owner's side of a takeover is a prompt at the top
 of the panel, and the card's row says "in control" with "take back" beside
 it while it holds.
 
+**Somebody else on a session.** Every mark of it is one colour,
+`--vp-live` (a rose in both themes, away from the accent, the states and the
+danger red), and never the colour alone: a hand for a guest in control, a
+keyboard for guests who can press keys, an eye for guests watching, each
+with a name or a number. `presenceOf` ranks them; only a guest with the
+screen open counts, and an invite nobody has open is a grey eye with no
+tint. The sidebar row and the title wear it as a pill, and the terminal of
+a session somebody is on wears a ring inside its edge. A guest's keys reach
+the owner's pages as `keys` events (`collabkeys.go`): glyphs -- `a`, `␣`,
+`⏎`, `⌫`, `^C`, `Esc`, arrows, `⧉` for a paste, never a paste's text, and
+nothing for what the terminal reports by itself -- gathered per seat to an
+event every 80 ms, and sent without waking the session's guests. On the
+owner's side (`collab/activity.ts`, `collab/LiveMarks.tsx`) each key is a
+keycap rising from the row and the title; the ring brightens and the
+guest's name sits at the cursor while they type; Ctrl-C, Esc and a keys
+seat's Stop bounce the pill. In another session the same keys are a card in
+the corner -- who, which session, the line as they type it, "show" -- one
+card updated in place, gone four seconds after the last key. Behind another
+tab the title starts with who is in which session and the icon carries a
+dot, for eight seconds after the last key; Stop and Ctrl-C also notify, as a
+takeover request and a suggestion do. The toast for a guest starting to type
+is gone: the keys say it every time.
+
+The keys a guest types are shown to the owner as they type them, which the
+terminal itself does not always do -- a password at a prompt that does not
+echo. The owner's terminal is the owner's: tmux, the audit log and the
+panel's own socket already put every byte typed into it within the owner's
+reach, and a guest is told by the invite that what they press is pressed in
+somebody else's terminal.
+
 Motion is only what `styles.css` already has: `vp-panel-in`, `vp-sheet-up`,
-`vp-fold`, `vp-collapse`, `vp-pop-in`, `useSlidingMarker`.
+`vp-fold`, `vp-collapse`, `vp-pop-in`, `useSlidingMarker` -- and the live
+marks' own, `vp-live-*`, which stop under reduced motion.
 
 ## 7. Phases
 
@@ -412,6 +468,18 @@ Each of these was removed and the named test watched fail, then restored:
 | the owner's take-control ends a takeover | `TestATakeoverIsAllowedByTheOwnerAndEndsWithTheGridBack` |
 | one answer per request | `TestATakeoverIsAllowedByTheOwnerAndEndsWithTheGridBack` |
 | the grid handed back on every ending | `TestATakeover…` (both) |
+| the guest's palette taken with the grid, followed while it drives, given back | `TestATakeoverTakesTheGuestsPaletteAndGivesItBack` |
+| `HandBack` gives the next holder's palette back | `TestHandingTheGridBackHandsThePaletteBack` |
+| a seat that types alone keeps a takeover with the owner away | `TestATakeoverOnASeatThatTypesAloneOutlastsTheOwner` |
+| the owner's page reconnecting does not end a takeover | `TestATakeoverEndsWhenTheOwnerLeavesOrTheLevelDrops` |
+| falling behind keeps the grid; a size read after the drop is not "taken"; the owner taking it meanwhile is | `TestAGuestInControlWhoFallsBehindKeepsTheGrid` |
+| a guest's output gathered to a frame per 16 ms | `TestAGuestScreenKeepsUpWithAChattyPane` |
+| only a seat that types is told the agent, and only its name | `TestOnlyASeatThatTypesIsToldTheAgent` |
+| the guest's agent rule is the owner's | `TestEchoAgentMatchesTheClient` |
+| keys become glyphs; a paste is one, never its text; reports are none | `TestKeyGlyphs` |
+| keys gathered per seat, sixteen at most | `TestKeysAreGatheredPerSeat` |
+| a drive seat's typing and a keys seat's Stop reach the owner's pages | `TestAGuestsKeysReachTheOwnersPages` |
+| a drive seat says its theme, another never does | `collab-check` (the frames the guest page sends) |
 | `HandBack`: only by the holder, never to a guest or a tab behind | `TestHandingBackABorrowedGridGivesItToTheOwnerAtOnce` |
 | the event kinds the page knows | `TestCollabKindsMatchTheClient` |
 

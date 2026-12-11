@@ -15,6 +15,7 @@ import (
 	"github.com/jiangmuran/vibepanel/internal/collab"
 	"github.com/jiangmuran/vibepanel/internal/session"
 	"github.com/jiangmuran/vibepanel/internal/store"
+	"github.com/jiangmuran/vibepanel/internal/ws"
 )
 
 // The guest's screen: the owner's pane, the seat's status, and -- for a
@@ -36,6 +37,8 @@ import (
 //	                             while the guest holds the grid
 //	{"t":"takeover"}             ask the owner for the grid (CapTakeover)
 //	{"t":"release"}              give it back, or withdraw the request
+//	{"t":"scheme","dark"}        the page's light or dark; the session's
+//	                             palette only while the guest holds the grid
 //
 // Server to guest, text frames are JSON:
 //
@@ -55,7 +58,8 @@ import (
 // palette the pane is told about. TestAGuestNeverTakesTheGrid holds that.
 // The one way a guest's window becomes the grid is a takeover the owner
 // allowed, and it ends with the grid handed back to the owner (Live.HandBack)
-// rather than frozen at the guest's size.
+// rather than frozen at the guest's size. The palette travels with the grid
+// both ways.
 
 // collabRecheck is how often an open screen looks at its seat again: expiry,
 // a level change made in another process, the owner coming or going. The
@@ -181,6 +185,19 @@ type guestScreen struct {
 	// leave; handTo is the viewer that held it before, to give it back to.
 	controlling bool
 	handTo      string
+	// retake is set when this socket held the grid and its subscription was
+	// dropped for falling behind: the grid is taken again on resubscribing,
+	// unless somebody else took it in between. See run.
+	retake bool
+	// awaySince is when the owner was first seen gone while this socket
+	// held the grid; zero while they are here. See keepGrid.
+	awaySince time.Time
+	// dark is which way round the guest's palette is, as it last said; nil
+	// until it has. Kept here and given to the session when the grid is
+	// handed over, because the session's own record goes with the
+	// subscription (Live.forgetSchemeLocked) and a guest dropped for falling
+	// behind is subscribed again without saying it twice.
+	dark *bool
 	// refusedAt rate-limits telling the guest its keys were dropped, per
 	// reason: one note a second is information, one per key is a flood, and
 	// "away" a moment ago is no reason to keep quiet about "slow" now.
@@ -195,6 +212,8 @@ type guestScreen struct {
 	// a pane running `sleep` did not block), it reads only as fast as the
 	// tmux server takes from it, and a revoke must not wait on either.
 	keys chan keystrokes
+	// lastOut is when the last output frame went to the guest. See gather.
+	lastOut time.Time
 }
 
 type keystrokes struct {
@@ -328,6 +347,9 @@ func (g *guestScreen) run(ctx context.Context, first store.CollabSeat) string {
 				if l, aerr := g.s.Manager.Attach(ctx, sess.ID, sess.TmuxName, sess.Cols, sess.Rows); aerr == nil {
 					s, snap := l.SubscribeView(g.clientID, false, true, session.Resume{})
 					g.live, g.sub = l, s
+					if g.retake && !g.takeBack(ctx, seat) {
+						return ""
+					}
 					cols, rows := l.Size()
 					if !g.json(ctx, map[string]any{"t": "reset", "cols": cols, "rows": rows}) {
 						return ""
@@ -383,60 +405,20 @@ func (g *guestScreen) run(ctx context.Context, first store.CollabSeat) string {
 				return ""
 			}
 		case ev, ok := <-events:
-			if !ok {
-				// Dropped for falling behind, or the attachment ended. Either
-				// way: detach this subscriber and let the top of the loop try
-				// again, which replays from the ring. A grid held through it
-				// is not held any more: the attachment that had it is gone.
-				g.sub = nil
-				if g.controlling && !g.handBack(ctx, seat, "none") {
-					return ""
-				}
-				if why, ok := g.pause(ctx, seat); !ok {
-					return why
-				}
-				continue
+			if ok {
+				g.sub.Took(ev)
 			}
-			g.sub.Took(ev)
-			switch ev.Kind {
-			case session.EventOutput:
-				if !g.bytes(ctx, ev.Data) {
-					return ""
-				}
-			case session.EventSize:
-				mine := g.live.Controller() == g.clientID
-				if !g.json(ctx, map[string]any{"t": "size", "cols": ev.Cols, "rows": ev.Rows, "controlling": mine}) {
-					return ""
-				}
-				// The owner pressed take-control on their own terminal: the
-				// grid is theirs again, and the takeover is over.
-				if g.controlling && !mine {
-					g.controlling = false
-					g.s.collab.setDriving(g.seatID, nil)
-					g.s.collabChanged(seat.SessionID, collabKindChanged, "", "")
-					if !g.json(ctx, map[string]string{"t": "takeover", "state": "taken"}) {
-						return ""
-					}
-				}
-			case session.EventCatchUp:
-				if !g.json(ctx, map[string]any{"t": "reset", "cols": ev.Cols, "rows": ev.Rows}) {
-					return ""
-				}
-				if !g.bytes(ctx, ev.Replay.Data) {
-					return ""
-				}
-			case session.EventExit:
-				if g.controlling && !g.handBack(ctx, seat, "none") {
-					return ""
-				}
-				g.live.Unsubscribe(g.sub)
-				g.sub = nil
-				// The same pause as a drop: the exit is broadcast before the
-				// attachment is forgotten, so attaching again at once finds the
-				// dying one, and keeps finding it until the poller notices.
-				if why, ok := g.pause(ctx, seat); !ok {
+			// One event, and whatever gathering its output read past: the
+			// event after the batch, or the queue closing under it.
+			for {
+				next, why, keep := g.event(ctx, seat, ev, ok)
+				if !keep {
 					return why
 				}
+				if next == nil {
+					break
+				}
+				ev, ok = next.ev, next.ok
 			}
 		}
 	}
@@ -459,6 +441,7 @@ func (g *guestScreen) frame(ctx context.Context, seat store.CollabSeat, f guestF
 		T    string `json:"t"`
 		Cols int    `json:"cols"`
 		Rows int    `json:"rows"`
+		Dark *bool  `json:"dark"`
 	}
 	if json.Unmarshal(f.data, &msg) != nil {
 		g.violation = true
@@ -477,6 +460,24 @@ func (g *guestScreen) frame(ctx context.Context, seat store.CollabSeat, f guestF
 			if err := g.live.Resize(g.clientID, msg.Cols, msg.Rows); err != nil {
 				g.s.Log.Debug("guest resize", "err", err)
 			}
+		}
+		return true
+	case "scheme":
+		// The guest's light or dark, for when the grid is theirs: the agent
+		// in the pane asks the terminal its colours and draws for the
+		// answer, and a guest who took control of a session the owner drives
+		// in light got dark-theme text on a light page. Kept, and the
+		// session's only while this socket drives (see "allow"). Not through
+		// Manager.SetScheme, which also makes it the default for the next
+		// session the owner attaches.
+		if msg.Dark == nil {
+			g.violation = true
+			return false
+		}
+		d := *msg.Dark
+		g.dark = &d
+		if g.controlling && g.live != nil {
+			g.live.SetScheme(g.clientID, d)
 		}
 		return true
 	case "takeover":
@@ -513,6 +514,7 @@ func (g *guestScreen) typed(ctx context.Context, seat store.CollabSeat, b []byte
 	default:
 		return g.refuse(ctx, "slow")
 	}
+	g.s.collabKeys(seat, keyGlyphs(b), now)
 	// Not every key: the first after a quiet spell, which is when the owner
 	// wants to know somebody else's hands are on the keyboard.
 	if g.s.collab.startedTyping(g.seatID, now) {
@@ -585,6 +587,11 @@ func (g *guestScreen) takeover(ctx context.Context, seat store.CollabSeat, verdi
 		}
 		g.controlling = true
 		g.s.collab.setDriving(g.seatID, g.conn)
+		// Recorded first so that TakeControl adopts it with the grid, the
+		// way it adopts a window of the owner's.
+		if g.dark != nil {
+			g.live.SetScheme(g.clientID, *g.dark)
+		}
 		if err := g.live.TakeControl(g.clientID, cols, rows); err != nil {
 			g.controlling = false
 			g.s.collab.setDriving(g.seatID, nil)
@@ -592,6 +599,30 @@ func (g *guestScreen) takeover(ctx context.Context, seat store.CollabSeat, verdi
 		}
 		g.s.collabChanged(seat.SessionID, collabKindChanged, "", "")
 		return g.json(ctx, map[string]string{"t": "takeover", "state": "on"})
+	}
+	return true
+}
+
+// takeBack takes the grid again after a dropped subscription, if it is still
+// nobody's: the owner pressing take-control in the second between is the
+// owner taking it, and the takeover is over.
+func (g *guestScreen) takeBack(ctx context.Context, seat store.CollabSeat) bool {
+	g.retake = false
+	if ctl := g.live.Controller(); ctl != "" && ctl != g.clientID {
+		g.controlling = false
+		g.s.collab.setDriving(g.seatID, nil)
+		g.s.collabChanged(seat.SessionID, collabKindChanged, "", "")
+		return g.json(ctx, map[string]string{"t": "takeover", "state": "taken"})
+	}
+	if g.dark != nil {
+		g.live.SetScheme(g.clientID, *g.dark)
+	}
+	cols, rows := g.want[0], g.want[1]
+	if cols == 0 {
+		cols, rows = g.live.Size()
+	}
+	if err := g.live.TakeControl(g.clientID, cols, rows); err != nil {
+		return g.handBack(ctx, seat, "none")
 	}
 	return true
 }
@@ -606,10 +637,24 @@ func (g *guestScreen) keepGrid(ctx context.Context, seat store.CollabSeat) bool 
 	if !collab.Can(collab.Level(seat.Level), collab.CapTakeover) {
 		return g.handBack(ctx, seat, "none")
 	}
-	if !g.s.ownerHere() {
-		return g.handBack(ctx, seat, "away")
+	// A seat the owner let type while they are away keeps the grid while
+	// they are away: that is what they chose, and handing it back took the
+	// session from a guest the owner had trusted with exactly that. A seat
+	// that types only while the owner is here gives it back once the owner
+	// has been gone longer than a reconnect takes.
+	if !seat.OnlyOnline || g.s.ownerHere() {
+		g.awaySince = time.Time{}
+		return true
 	}
-	return true
+	now := time.Now()
+	if g.awaySince.IsZero() {
+		g.awaySince = now
+	}
+	if now.Sub(g.awaySince) < g.s.collab.awayGraceFor() {
+		return true
+	}
+	g.awaySince = time.Time{}
+	return g.handBack(ctx, seat, "away")
 }
 
 // handBack gives the grid to whoever held it before, or to the owner's
@@ -626,4 +671,155 @@ func (g *guestScreen) handBack(ctx context.Context, seat store.CollabSeat, state
 		return true
 	}
 	return g.json(ctx, map[string]string{"t": "takeover", "state": state})
+}
+
+// queued is an event read while gathering output, or the queue closing (ok
+// false), to be handled next.
+type queued struct {
+	ev session.Event
+	ok bool
+}
+
+// event handles one event from the session, or the subscription's queue
+// closing (ok false). keep false ends the screen with why.
+func (g *guestScreen) event(ctx context.Context, seat store.CollabSeat, ev session.Event, ok bool) (next *queued, why string, keep bool) {
+	if !ok {
+		// Dropped for falling behind, or the attachment ended. Either way:
+		// detach this subscriber and let the top of the loop try again,
+		// which replays from the ring.
+		//
+		// Falling behind is this socket's network, not the guest letting
+		// go: a guest in control on a slow link lost the grid, and the
+		// owner had to be asked again, every time the screen got busy. Kept,
+		// and taken again on resubscribing. An attachment that ended has no
+		// grid to keep.
+		dropped := g.sub.Dropped()
+		g.sub = nil
+		if g.controlling && dropped {
+			g.retake = true
+		} else if g.controlling && !g.handBack(ctx, seat, "none") {
+			return nil, "", false
+		}
+		why, ok := g.pause(ctx, seat)
+		return nil, why, ok
+	}
+	switch ev.Kind {
+	case session.EventOutput:
+		batch, after, open := g.gather(ctx, ev.Data)
+		if !g.bytes(ctx, batch) {
+			return nil, "", false
+		}
+		if !open {
+			return &queued{}, "", true
+		}
+		if after != nil {
+			return &queued{ev: *after, ok: true}, "", true
+		}
+	case session.EventSize:
+		ctl := g.live.Controller()
+		mine := ctl == g.clientID
+		if !g.json(ctx, map[string]any{"t": "size", "cols": ev.Cols, "rows": ev.Rows, "controlling": mine}) {
+			return nil, "", false
+		}
+		// The owner pressed take-control on their own terminal: the grid is
+		// theirs again, and the takeover is over. Somebody else's, not
+		// nobody's: a size still queued when this socket was dropped for
+		// falling behind is read after the drop released the grid, and
+		// "nobody" then is the drop, which takes the grid back (takeBack).
+		if g.controlling && !mine && ctl != "" {
+			g.controlling = false
+			g.s.collab.setDriving(g.seatID, nil)
+			g.s.collabChanged(seat.SessionID, collabKindChanged, "", "")
+			if !g.json(ctx, map[string]string{"t": "takeover", "state": "taken"}) {
+				return nil, "", false
+			}
+		}
+	case session.EventCatchUp:
+		if !g.json(ctx, map[string]any{"t": "reset", "cols": ev.Cols, "rows": ev.Rows}) {
+			return nil, "", false
+		}
+		if !g.bytes(ctx, ev.Replay.Data) {
+			return nil, "", false
+		}
+	case session.EventExit:
+		if g.controlling && !g.handBack(ctx, seat, "none") {
+			return nil, "", false
+		}
+		g.live.Unsubscribe(g.sub)
+		g.sub = nil
+		// The same pause as a drop: the exit is broadcast before the
+		// attachment is forgotten, so attaching again at once finds the
+		// dying one, and keeps finding it until the poller notices.
+		why, ok := g.pause(ctx, seat)
+		return nil, why, ok
+	}
+	return nil, "", true
+}
+
+// guestFlush is the least time between two output frames to a guest.
+//
+// The guest's screen wrote one frame per chunk the pane produced, and an
+// agent redrawing a spinner or streaming an answer produces thousands of
+// small chunks a second. Measured with a reader that spends a millisecond on
+// each frame, which a browser drawing a terminal does: 40,000 one-line
+// redraws, two seconds of output, reached the guest in 9,600 frames over
+// twelve seconds. The screen stood still and then jumped -- the guest
+// page "freezing" -- and fell further behind the busier the agent got.
+// Gathered to at most one frame per guestFlush the same output was 11
+// frames, there as soon as it was made. The owner's own socket batches for
+// the same reason (ws.readOutputBatch).
+//
+// The first chunk after a quiet spell goes at once, so an echo of a key the
+// guest typed is not held back.
+const guestFlush = 16 * time.Millisecond
+
+// guestBatchMax bounds one gathered frame. Under the 32 KiB a websocket
+// reader allows by default, so a client that never raised it reads the
+// batches it was always able to read the chunks of.
+const guestBatchMax = 32 << 10
+
+// gather collects output that follows first until guestFlush has passed
+// since the last frame, the batch is full, or something other than output
+// arrives (returned as next, to be handled after the batch). open is false
+// when the queue closed while gathering.
+func (g *guestScreen) gather(ctx context.Context, first []byte) (batch []byte, next *session.Event, open bool) {
+	batch = first
+	defer func() { g.lastOut = time.Now() }()
+	wait := guestFlush - time.Since(g.lastOut)
+	// A TUI drawing a frame between "hide the cursor" and "show it", or
+	// inside a synchronized update, is never cut in two: half a frame on
+	// the guest's screen is the flicker the owner's socket waits out too.
+	if ws.FrameOpen(batch) && wait < guestFlush {
+		wait = guestFlush
+	}
+	if wait <= 0 {
+		return batch, nil, true
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	copied := false
+	for len(batch) < guestBatchMax {
+		select {
+		case <-ctx.Done():
+			return batch, nil, true
+		case <-timer.C:
+			return batch, nil, true
+		case ev, ok := <-g.sub.Events:
+			if !ok {
+				return batch, nil, false
+			}
+			g.sub.Took(ev)
+			// Something else, or output that would make the frame too big:
+			// sent after this one, as its own.
+			if ev.Kind != session.EventOutput || len(batch)+len(ev.Data) > guestBatchMax {
+				return batch, &ev, true
+			}
+			if !copied {
+				batch = append(make([]byte, 0, max(len(batch)+len(ev.Data), 8<<10)), batch...)
+				copied = true
+			}
+			batch = append(batch, ev.Data...)
+		}
+	}
+	return batch, nil, true
 }
