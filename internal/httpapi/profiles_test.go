@@ -603,6 +603,77 @@ func TestEditingABuiltinKeepsItsIDAndSaysItWasEdited(t *testing.T) {
 	}
 }
 
+// Editing a built-in profile must take effect when a session starts or restores,
+// and saving a second edit without retyping a withheld secret must keep the
+// stored key rather than wiping it.
+func TestAnEditedBuiltinKeepsItsSecretAndRunsTheOverride(t *testing.T) {
+	ts, srv := newTestServer(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	project := postJSON[store.Project](t, ts, "/api/projects", `{"path":"`+dir+`","name":"p"}`)
+	const codex = store.BuiltinPrefix + "codex"
+
+	if code, body := send(t, ts, http.MethodPatch, "/api/launch-profiles/"+codex,
+		`{"name":"Codex gateway","command":["sh","-c","sleep 60"],`+
+			`"env":[{"name":"OPENAI_BASE_URL","value":"https://gw.example/v1"},`+
+			`{"name":"OPENAI_API_KEY","value":"sk-codex-secret","secret":true}]}`); code != http.StatusNoContent {
+		t.Fatalf("first PATCH on built-in: %d %s", code, body)
+	}
+
+	// Second save: the browser never receives the secret value and sends it back
+	// empty while changing the command and name.
+	if code, body := send(t, ts, http.MethodPatch, "/api/launch-profiles/"+codex,
+		`{"name":"Codex yolo","command":["sh","-c","sleep 120"],`+
+			`"env":[{"name":"OPENAI_BASE_URL","value":"https://gw.example/v1"},`+
+			`{"name":"OPENAI_API_KEY","value":"","secret":true,"hasValue":true}]}`); code != http.StatusNoContent {
+		t.Fatalf("second PATCH on built-in: %d %s", code, body)
+	}
+
+	prof, err := srv.DB.GetLaunchProfile(ctx, codex)
+	if err != nil {
+		t.Fatalf("get overridden built-in: %v", err)
+	}
+	if !prof.Overridden {
+		t.Error("overridden built-in is not marked overridden")
+	}
+	wantCmd := []string{"sh", "-c", "sleep 120"}
+	if !slices.Equal(prof.Command, wantCmd) {
+		t.Fatalf("stored command = %v, want %v", prof.Command, wantCmd)
+	}
+	if len(prof.Env) != 2 || prof.Env[1].Value != "sk-codex-secret" {
+		t.Fatalf("second PATCH on built-in wiped its secret: %+v", prof.Env)
+	}
+
+	// Session creation passes no command, just as the picker does: the override's
+	// command and merged secret must both reach the tmux session.
+	s := postJSON[store.Session](t, ts, "/api/sessions",
+		`{"projectId":"`+project.ID+`","launchProfileId":"`+codex+`"}`)
+	if !slices.Equal(s.LaunchCommand, wantCmd) {
+		t.Fatalf("session launched with %v, want overridden command %v", s.LaunchCommand, wantCmd)
+	}
+	if got, err := srv.Tmux.SessionEnvValue(ctx, s.TmuxName, "OPENAI_BASE_URL"); err != nil || got != "https://gw.example/v1" {
+		t.Fatalf("session OPENAI_BASE_URL = %q (err %v), want https://gw.example/v1", got, err)
+	}
+	if got, err := srv.Tmux.SessionEnvValue(ctx, s.TmuxName, "OPENAI_API_KEY"); err != nil || got != "sk-codex-secret" {
+		t.Fatalf("session OPENAI_API_KEY = %q (err %v), want sk-codex-secret", got, err)
+	}
+
+	// Restore re-reads the profile for its environment and must also see the override.
+	if err := srv.Tmux.Kill(ctx, s.TmuxName); err != nil {
+		t.Fatalf("kill: %v", err)
+	}
+	rec, err := srv.DB.GetSession(ctx, s.ID)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if err := srv.restoreSession(ctx, rec); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if got, err := srv.Tmux.SessionEnvValue(ctx, s.TmuxName, "OPENAI_API_KEY"); err != nil || got != "sk-codex-secret" {
+		t.Fatalf("restored session OPENAI_API_KEY = %q (err %v), want sk-codex-secret", got, err)
+	}
+}
+
 // TestTheOrderIsTheOwnersAndSurvivesANewBuiltin.
 //
 // Both halves of `arrange`. Without the first the drag does nothing; without

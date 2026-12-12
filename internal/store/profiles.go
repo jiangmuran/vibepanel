@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -588,22 +589,31 @@ func (d *DB) listLaunchRows(ctx context.Context) ([]LaunchProfile, error) {
 // GetLaunchProfile returns one profile with its secret values intact, or a
 // built-in from the catalogue.
 //
+// The row is checked before the catalogue because editing a built-in writes an
+// override under the built-in's own id; checking the catalogue first returned
+// the unedited default on every launch, restore and assistant start while
+// ListLaunchProfiles showed the edit.
+//
 // The values are here because this is what the launch path needs; every path
 // that answers a request goes through RedactLaunchProfile first.
 func (d *DB) GetLaunchProfile(ctx context.Context, id string) (LaunchProfile, error) {
+	row := d.sql.QueryRowContext(ctx, `
+		SELECT id, name, command, env, claude_account_id, created_at, updated_at
+		FROM launch_profiles WHERE id = ?`, id)
+	p, err := d.scanLaunch(row)
+	if err == nil {
+		p.Overridden = IsBuiltinLaunchProfile(p.ID)
+		return p, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return LaunchProfile{}, err
+	}
 	for _, p := range BuiltinLaunchProfiles() {
 		if p.ID == id {
 			return p, nil
 		}
 	}
-	row := d.sql.QueryRowContext(ctx, `
-		SELECT id, name, command, env, claude_account_id, created_at, updated_at
-		FROM launch_profiles WHERE id = ?`, id)
-	p, err := d.scanLaunch(row)
-	if err != nil {
-		return LaunchProfile{}, err
-	}
-	return p, nil
+	return LaunchProfile{}, ErrNotFound
 }
 
 func (d *DB) scanLaunch(row scanner) (LaunchProfile, error) {
