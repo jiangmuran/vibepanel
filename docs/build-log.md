@@ -31744,3 +31744,31 @@ The docs called the place "Settings → State reporting", which reads as a tab
 and is a section; they now give the tab. The audit-entry test for hook
 targets gained pi and omp, which it had been passing for by comparing two
 empty strings.
+
+## 2026-12-12 — An edited built-in launch profile actually runs, and keeps its secrets
+
+Editing a built-in profile (`builtin:codex`, `builtin:claude`, `builtin:opencode`,
+`builtin:shell`) wrote an override row into `launch_profiles`, and
+`ListLaunchProfiles` read it back marked `overridden`, so Settings and the
+session picker showed the saved command, environment and account. Launching a
+session, restoring one after a reboot, resolving a profile from the CLI, and
+starting the chat assistant all call `GetLaunchProfile`, which still checked
+`BuiltinLaunchProfiles()` before SQLite and returned the unedited catalogue
+entry every time. The existing test (`TestAnEditedAgyIsKeptAsTheOwnersProfile`)
+missed it because `builtin:agy` had already been removed from the catalogue, so
+its lookup skipped the early loop by coincidence.
+
+A second bug sat beside it in `handleUpdateProfile`: the built-in branch
+validated and upserted `req.profile()` straight away without calling
+`GetLaunchProfile` and `MergeLaunchSecrets`. Because the browser never receives
+a secret variable's value and sends `""` back on save, editing an overridden
+built-in a second time (for example changing only its command or name) wiped
+every stored secret on it.
+
+`GetLaunchProfile` now queries `launch_profiles` first, marks `Overridden` when
+the row overrides a catalogue entry, and falls back to `BuiltinLaunchProfiles()`
+only on `ErrNotFound`. `handleUpdateProfile` runs the same read-and-merge path
+for built-ins and user profiles alike, differing only in `UpsertLaunchProfile`
+versus `UpdateLaunchProfile`. Regression tests cover both the store override
+lookup and saving a built-in twice before starting and restoring a session from
+it.
