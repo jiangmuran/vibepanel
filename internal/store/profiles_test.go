@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -529,5 +530,75 @@ func TestAnEditedAgyIsKeptAsTheOwnersProfile(t *testing.T) {
 	}
 	if p, err := db.GetLaunchProfile(ctx, id); err != nil || p.Name != "agy here" {
 		t.Fatalf("get: %+v %v", p, err)
+	}
+}
+
+// GetLaunchProfile used to scan BuiltinLaunchProfiles() before querying SQLite,
+// so editing an active built-in (codex, claude, opencode, shell) showed up in
+// ListLaunchProfiles while every launch, restore and assistant start silently
+// received the unedited catalogue entry. TestAnEditedAgyIsKeptAsTheOwnersProfile
+// missed it only because builtin:agy had already left the catalogue.
+func TestGetReturnsAnOverriddenBuiltin(t *testing.T) {
+	db, ctx := openTemp(t)
+	const id = BuiltinPrefix + "codex"
+
+	before, err := db.GetLaunchProfile(ctx, id)
+	if err != nil {
+		t.Fatalf("get default: %v", err)
+	}
+	if !before.Builtin || before.Overridden || !reflect.DeepEqual(before.Command, []string{"codex"}) {
+		t.Fatalf("default built-in = %+v", before)
+	}
+
+	override := LaunchProfile{
+		Name:    "Codex yolo",
+		Command: []string{"codex", "--yolo"},
+		Env: []LaunchEnvVar{
+			{Name: "OPENAI_BASE_URL", Value: "https://gw.example/v1"},
+			{Name: "OPENAI_API_KEY", Value: "sk-codex-secret", Secret: true},
+		},
+		ClaudeAccountID: "acct-1",
+	}
+	if err := db.UpsertLaunchProfile(ctx, id, override); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+
+	got, err := db.GetLaunchProfile(ctx, id)
+	if err != nil {
+		t.Fatalf("get override: %v", err)
+	}
+	if got.ID != id || got.Name != "Codex yolo" {
+		t.Errorf("id/name = %q/%q", got.ID, got.Name)
+	}
+	if got.Builtin || !got.Overridden {
+		t.Errorf("builtin=%v overridden=%v, want false/true", got.Builtin, got.Overridden)
+	}
+	if !reflect.DeepEqual(got.Command, []string{"codex", "--yolo"}) {
+		t.Errorf("command = %v, want override", got.Command)
+	}
+	if got.ClaudeAccountID != "acct-1" {
+		t.Errorf("claudeAccountId = %q, want acct-1", got.ClaudeAccountID)
+	}
+	if len(got.Env) != 2 || got.Env[0].Value != "https://gw.example/v1" || got.Env[1].Value != "sk-codex-secret" {
+		t.Fatalf("env = %+v, want unredacted override env", got.Env)
+	}
+
+	// Removing the override row restores the catalogue entry on lookup.
+	if err := db.DeleteLaunchProfile(ctx, id); err != nil {
+		t.Fatalf("delete override: %v", err)
+	}
+	after, err := db.GetLaunchProfile(ctx, id)
+	if err != nil {
+		t.Fatalf("get after delete: %v", err)
+	}
+	if !after.Builtin || after.Overridden || !reflect.DeepEqual(after.Command, []string{"codex"}) {
+		t.Fatalf("after deleting override = %+v, want catalogue default", after)
+	}
+
+	// A database error must be returned, not masked by falling back to the catalogue.
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := db.GetLaunchProfile(canceled, id); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("canceled lookup returned %v, want context error rather than catalogue fallback", err)
 	}
 }

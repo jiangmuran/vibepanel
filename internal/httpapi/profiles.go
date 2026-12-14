@@ -120,8 +120,26 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	// Both branches read the stored profile first and merge withheld secrets.
+	// Skipping that on the built-in branch wiped stored secret values on the
+	// second save because the browser never receives them and sends "" back.
+	// On the first edit of a built-in, GetLaunchProfile returns the catalogue
+	// entry (which has no stored secret values), so the merge is a no-op.
+	prev, err := s.DB.GetLaunchProfile(ctx, profileID)
+	if err != nil {
+		s.writeStoreErr(w, err)
+		return
+	}
+	p, err := store.ValidateLaunchProfile(store.MergeLaunchSecrets(req.profile(), prev))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !s.checkProfileAccount(w, r, p) {
+		return
+	}
 	// Editing a built-in writes a row at the built-in's own id, and the row is
-	// what the list shows from then on.
+	// what the list and launch paths read from then on.
 	//
 	// This used to be a 400, and the reason given was a good one: copy-on-write
 	// would mean the catalogue a release ships stops being the catalogue people
@@ -136,38 +154,11 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 	// a new id would leave every existing session pointing at something that no
 	// longer exists.
 	if store.IsBuiltinLaunchProfile(profileID) {
-		p, verr := store.ValidateLaunchProfile(req.profile())
-		if verr != nil {
-			writeErr(w, http.StatusBadRequest, verr.Error())
-			return
-		}
-		if !s.checkProfileAccount(w, r, p) {
-			return
-		}
-		if err := s.DB.UpsertLaunchProfile(ctx, profileID, p); err != nil {
-			s.writeStoreErr(w, err)
-			return
-		}
-		if u, ok := currentUserFrom(r); ok {
-			s.audit(ctx, "profile.updated", u.Username, s.clientIP(r), p.Name)
-		}
-		w.WriteHeader(http.StatusNoContent)
-		return
+		err = s.DB.UpsertLaunchProfile(ctx, profileID, p)
+	} else {
+		err = s.DB.UpdateLaunchProfile(ctx, profileID, p)
 	}
-	prev, err := s.DB.GetLaunchProfile(ctx, profileID)
 	if err != nil {
-		s.writeStoreErr(w, err)
-		return
-	}
-	p, err := store.ValidateLaunchProfile(store.MergeLaunchSecrets(req.profile(), prev))
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if !s.checkProfileAccount(w, r, p) {
-		return
-	}
-	if err := s.DB.UpdateLaunchProfile(ctx, profileID, p); err != nil {
 		s.writeStoreErr(w, err)
 		return
 	}
