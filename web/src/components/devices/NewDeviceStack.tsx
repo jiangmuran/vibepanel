@@ -71,6 +71,16 @@ export function NewDeviceStack({
   )
 }
 
+/**
+ * A press on the card does not take the focus. The card arrives over a
+ * terminal somebody is typing into; answering it with the mouse and then
+ * typing into nothing was the cost of being warned. The keyboard still reaches
+ * both buttons with Tab.
+ */
+function keepFocus(e: React.MouseEvent) {
+  e.preventDefault()
+}
+
 /** How long a card says what was done before it goes. */
 const DONE_MS = 1400
 
@@ -154,13 +164,21 @@ function NewDeviceCard({
   )
   const answers = (
     <>
-      <button type="button" data-testid="new-device-ok" disabled={phase === 'busy'} onClick={onDone} className="vp-outline text-vp-sm">
+      <button
+        type="button"
+        data-testid="new-device-ok"
+        disabled={phase === 'busy'}
+        onMouseDown={keepFocus}
+        onClick={onDone}
+        className="vp-outline text-vp-sm"
+      >
         {t('dev.mine')}
       </button>
       <button
         type="button"
         data-testid="new-device-remove"
         disabled={phase === 'busy'}
+        onMouseDown={keepFocus}
         onClick={() => void remove()}
         className="vp-outline vp-device-danger text-vp-sm"
       >

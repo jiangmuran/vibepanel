@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
+import { answerSignIns } from './lib/signins.mjs'
 
 const BIN = '/home/jmr/projects/vibepanel/vibepanel'
 const PAGE_SRC = '/tmp/claude-1000/-home-jmr-projects-vibepanel/8515d59d-97ac-4f51-afe7-41f55582a79d/scratchpad/testpage'
@@ -67,6 +68,8 @@ try {
   console.log('capabilities', JSON.stringify(detail.capabilities))
 
   const browser = await chromium.launch({ headless: true })
+
+  answerSignIns(browser)
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', locale: 'en-US', deviceScaleFactor: 2, isMobile: true, hasTouch: true })
   const bp = await ctx.newPage()
   await bp.addInitScript(() => { try { localStorage.setItem('vibepanel.theme', 'dark'); localStorage.setItem('vibepanel.lang', 'en') } catch {} })

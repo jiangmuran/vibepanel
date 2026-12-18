@@ -22,6 +22,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { sweepStaleSockets } from '../web/scripts/lib/stale.mjs'
+import { answerSignIns } from '../web/scripts/lib/signins.mjs'
 
 const BIN = process.argv[2] ?? new URL('../vibepanel', import.meta.url).pathname
 const SHOTS = process.argv[3] ?? join(tmpdir(), 'vptls-shots')
@@ -172,6 +173,8 @@ try {
   }
 
   browser = await chromium.launch({ headless: true })
+
+  answerSignIns(browser)
   const ctx = await browser.newContext({
     viewport: { width: 1280, height: 860 },
     ignoreHTTPSErrors: true,

@@ -24,6 +24,7 @@ import { join } from 'node:path'
 
 import { assertFreshBuild } from './lib/fresh.mjs'
 import { sweepStaleSockets } from './lib/stale.mjs'
+import { answerSignIns } from './lib/signins.mjs'
 const BIN = process.argv[2] ?? new URL('../../vibepanel', import.meta.url).pathname
 assertFreshBuild(BIN, new URL('../../', import.meta.url).pathname)
 sweepStaleSockets((msg) => console.log(`==> ${msg}`))
@@ -272,6 +273,8 @@ try {
   const setState = (state) => api(`/api/sessions/${sid}`, { method: 'PATCH', body: JSON.stringify({ state }) })
 
   browser = await chromium.launch({ headless: true })
+
+  answerSignIns(browser)
   // Every page here reads the guest's screen as DOM text, which only xterm's
   // DOM renderer draws; the guest's page is on WebGL like the owner's now.
   // 'renderer-gpu' below is the one context left on the default.

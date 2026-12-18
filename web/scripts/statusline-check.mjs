@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assertFreshBuild } from './lib/fresh.mjs'
 import { checkStatusline } from './lib/statusline.mjs'
+import { answerSignIns } from './lib/signins.mjs'
 
 const BIN = process.argv[2] ?? new URL('../../vibepanel', import.meta.url).pathname
 assertFreshBuild(BIN, new URL('../../', import.meta.url).pathname)
@@ -98,6 +99,7 @@ try {
   })).json()
   const away = await mkSession(['sh', '-c', 'exec sleep 300'], 'statusline-away')
   browser = await chromium.launch({ headless: true })
+  answerSignIns(browser)
   const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } })
   await ctx.addCookies(cookie.split('; ').map(value => {
     const at = value.indexOf('=')

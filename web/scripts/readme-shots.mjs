@@ -259,6 +259,7 @@ try {
     // kept as a second binary, so it cannot drift from the fixture.
     execFileSync('python3', ['-I', '-c', `
 import re, sys, zipfile
+import { answerSignIns } from './lib/signins.mjs'
 src, dst = sys.argv[1], sys.argv[2]
 zin = zipfile.ZipFile(src)
 pres = zin.read('ppt/presentation.xml').decode()
@@ -352,6 +353,7 @@ with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as z:
 
   // ── Photographs ──────────────────────────────────────────────────────────
   browser = await chromium.launch({ headless: true })
+  answerSignIns(browser)
   const shot = async (page, name) => {
     await sleep(600)
     const path = join(RAW, `${name}.png`)

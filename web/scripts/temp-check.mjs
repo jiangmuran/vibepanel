@@ -24,6 +24,7 @@ import { join } from 'node:path'
 
 import { assertFreshBuild } from './lib/fresh.mjs'
 import { sweepStaleSockets } from './lib/stale.mjs'
+import { answerSignIns } from './lib/signins.mjs'
 const BIN = process.argv[2] ?? new URL('../../vibepanel', import.meta.url).pathname
 assertFreshBuild(BIN, new URL('../../', import.meta.url).pathname)
 sweepStaleSockets((msg) => console.log(`==> ${msg}`))
@@ -193,6 +194,8 @@ try {
   })
 
   browser = await chromium.launch({ headless: true })
+
+  answerSignIns(browser)
 
   for (const scheme of ['light', 'dark']) {
     const area = `desktop-${scheme}`

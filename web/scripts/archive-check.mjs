@@ -19,6 +19,7 @@ import { join } from 'node:path'
 
 import { assertFreshBuild } from './lib/fresh.mjs'
 import { sweepStaleSockets } from './lib/stale.mjs'
+import { answerSignIns } from './lib/signins.mjs'
 const BIN = process.argv[2] ?? new URL('../../vibepanel', import.meta.url).pathname
 assertFreshBuild(BIN, new URL('../../', import.meta.url).pathname)
 sweepStaleSockets((msg) => console.log(`==> ${msg}`))
@@ -175,6 +176,8 @@ try {
   })
 
   browser = await chromium.launch({ headless: true })
+
+  answerSignIns(browser)
   const ctx = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 860 } })
   const page = await ctx.newPage()
   page.on('pageerror', (e) => pageErrors.push(String(e)))

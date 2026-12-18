@@ -184,6 +184,23 @@ try {
       note('FAIL', 'card/place', `the card is at ${JSON.stringify(box)}`)
     }
     const focusAfter = await page.evaluate(() => document.activeElement?.tagName ?? '')
+    // Nor does pressing one of its buttons: the mouse goes down and the focus
+    // stays where the typing was.
+    await page.evaluate(() => {
+      const probe = document.createElement('input')
+      probe.id = 'vp-focus-probe'
+      probe.style.cssText = 'position:fixed;left:8px;bottom:8px;width:40px;opacity:0.01'
+      document.body.append(probe)
+      probe.focus()
+    })
+    const okBox = await card.getByTestId('new-device-ok').boundingBox()
+    await page.mouse.move(okBox.x + okBox.width / 2, okBox.y + okBox.height / 2)
+    await page.mouse.down()
+    const kept = await page.evaluate(() => document.activeElement?.id === 'vp-focus-probe')
+    await page.mouse.move(700, 600)
+    await page.mouse.up()
+    await page.evaluate(() => document.getElementById('vp-focus-probe')?.remove())
+    if (!kept) note('FAIL', 'card/focus', 'pressing a button on the card took the focus from where the typing was')
     if (focusAfter !== focusBefore) note('FAIL', 'card/focus', `the card moved the focus from ${focusBefore} to ${focusAfter}`)
     else pass('card/focus', 'the card took the focus from nothing')
 
@@ -404,6 +421,21 @@ try {
         if (!clear) note('FAIL', 'phone/sheet', "the card covers the close button of the sheet opened under it")
         else pass('phone/sheet', 'one card at a time, counting the rest, and a sheet under it can still be closed')
         await tab.locator('[data-testid="panel-sheet"] [data-testid="panel-collapse"]').click().catch(() => {})
+        await sleep(500)
+        // And with the drawer open, which is drawn over most of what is on a
+        // phone: the card's answers have to be the thing a finger lands on.
+        // Nothing has broken this; it is here because it is the first place
+        // a change to the card's layer would show.
+        await tab.locator('[data-testid="menu-button"]').click()
+        await sleep(600)
+        const reachable = await cards(tab).first().locator('button').evaluateAll((els) => els.every((b) => {
+          const r = b.getBoundingClientRect()
+          const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+          return top === b || b.contains(top)
+        }))
+        if (!reachable) note('FAIL', 'phone/drawer', "with the drawer open the card's buttons are under it")
+        else pass('phone/drawer', 'with the drawer open the card is still on top and can be answered')
+        await tab.mouse.click(380, 600).catch(() => {})
         await sleep(500)
         for (const m of more) {
           const list = (await api(ctx, 'GET', '/api/settings/devices')).body

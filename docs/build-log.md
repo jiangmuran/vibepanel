@@ -31854,6 +31854,17 @@ it, over the close button of any sheet opened under it, and two of them reached
 half way down the screen. A phone now shows one card at a time, in one row with
 its answers beside it, counting the ones that wait.
 
+Pressing a button on the card took the focus, so answering it with the mouse
+left the terminal under it without the keyboard. The buttons no longer take the
+focus on a press; Tab still reaches them.
+
+The other checks sign second browsers in, and each is, correctly, somebody
+arriving: the card landed on render-check's phone drawer and the next click hit
+it. `web/scripts/lib/signins.mjs` answers "It was me" when a card is in the way
+of a press, for every check but this feature's own. Its first version answered
+one card; a phone shows the next as that one leaves, and the handler waited for
+a page with none.
+
 Two project rules caught the first draft, both by test: an exit animation not
 named `-out` is one `Presence` never waits for, and a line kept mounted while
 collapsed is content nobody can reach.

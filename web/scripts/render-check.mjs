@@ -32,6 +32,7 @@ import { findInvisibleFocus } from './lib/focus.mjs'
 import { findUnnamedControls } from './lib/names.mjs'
 import { assertFreshBuild } from './lib/fresh.mjs'
 import { checkStatusline } from './lib/statusline.mjs'
+import { answerSignIns } from './lib/signins.mjs'
 
 /**
  * The main terminal on screen.
@@ -594,6 +595,8 @@ try {
 })()
 
 browser = await chromium.launch({ headless: true })
+
+answerSignIns(browser)
   // clipboard-write so the OSC 52 path can be checked on its happy path; the
   // refused case gets its own context below, without it.
   const ctx = await browser.newContext({
