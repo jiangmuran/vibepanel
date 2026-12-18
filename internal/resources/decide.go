@@ -40,7 +40,16 @@ func (g *Governor) decide(now time.Time, params Params, level Level, reason Reas
 			candidates = append(candidates, s)
 		}
 	}
-	culprit := g.culprit(candidates, now)
+	// One stalled at its own limit is the cause of its own stall: no guess
+	// from growth or size, and no share of the pool to hold first.
+	atLimit := stalledSession(candidates)
+	if reason != ReasonStall {
+		atLimit = nil
+	}
+	culprit := atLimit
+	if culprit == nil {
+		culprit = g.culprit(candidates, now)
+	}
 	if level == Warn && g.isSnoozed(culprit, now) {
 		if alert != nil {
 			g.setAlert(nil, now)
@@ -56,7 +65,7 @@ func (g *Governor) decide(now time.Time, params Params, level Level, reason Reas
 		// button would be an answer that does not answer.
 		CanBoost: params.Mode != Performance && reason != ReasonMachine,
 	}
-	if culprit != nil && Named(culprit.Held, r) {
+	if culprit != nil && (atLimit != nil || Named(culprit.Held, r)) {
 		next.SessionID = culprit.ID
 		next.SessionTitle = culprit.Title
 		next.CanPause = l != nil
@@ -82,7 +91,7 @@ func (g *Governor) decide(now time.Time, params Params, level Level, reason Reas
 	// and never acted on: a tester typing into one watched a ten-second
 	// countdown start on the process beside her conversation.
 	actable := params.AutoAct && next.Proc != nil && !next.Proc.Root &&
-		culprit != nil && culprit.Priority != PriorityHigh && Responsible(culprit.Held, r, reason)
+		culprit != nil && culprit.Priority != PriorityHigh && (atLimit != nil || Responsible(culprit.Held, r, reason))
 	switch {
 	case !actable:
 		next.AutoAt = 0

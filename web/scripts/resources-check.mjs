@@ -20,7 +20,7 @@
 import { chromium } from 'playwright'
 import { createServer as createNetServer } from 'node:net'
 import { spawn, execFileSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assertFreshBuild } from './lib/fresh.mjs'
@@ -110,6 +110,9 @@ writeFileSync(join(work, 'touch.py'), 'import mmap,random,sys,time\nf=open(sys.a
 writeFileSync(hog, `#!/bin/bash
 cd "$(dirname "$0")"
 for i in 1 2 3 4 5 6; do [ -f w$i.bin ] || head -c 300M /dev/urandom > w$i.bin; done
+# Dirty pages cannot be reclaimed in time, and the holder was OOM-killed for them
+# before there was anything to ask about.
+sync w?.bin
 exec -a vp-hold python3 hold.py 1400 &
 sleep 3
 for i in 1 2 3 4 5 6; do python3 touch.py w$i.bin & done
@@ -389,7 +392,19 @@ try {
 
   // ── a session that runs out ─────────────────────────────────────────────
   const latencies = []
+  // How old the panel's last look at the sessions is. It looks every two
+  // seconds, and the one thing it may not do while a session fills its memory
+  // is stop.
+  let blind = 0
   const measure = async () => {
+    const v = (await api('GET', '/api/resources')).body
+    blind = Math.max(blind, Date.now() / 1000 - v.at)
+    if (process.env.VP_DUMP_BLIND && Date.now() / 1000 - v.at > 8) {
+      quiet('systemctl', ['--user', 'kill', '--signal=QUIT', '--kill-whom=main', UNIT])
+      await sleep(1500)
+      writeFileSync(process.env.VP_DUMP_BLIND, readLog())
+      throw new Error(`blind for ${Date.now() / 1000 - v.at}s`)
+    }
     const t0 = Date.now()
     const r = await owner.request.get(`${BASE}/api/state`)
     latencies.push(Date.now() - t0)
@@ -459,13 +474,15 @@ try {
     // Allowed to act: a countdown, then the panel does it.
     await must('PUT', '/api/resources/policy', { mode: 'custom', poolPercent: 88, askPercent: 80, autoAct: true, graceSeconds: 10 })
     await must('POST', '/api/sessions', { projectId: project.id, command: [hog], title: 'hog2' })
+    const panes = () => quiet('tmux', ['-L', SOCKET, 'list-panes', '-a', '-F',
+      '#{session_name} pid=#{pane_pid} dead=#{pane_dead} status=#{pane_dead_status} signal=#{pane_dead_signal} #{pane_current_command}'])?.trim().replace(/\n/g, '; ')
     const countdown = await until(async () => {
       await measure()
       return page.getByTestId('resource-alert-countdown').count().then((n) => n > 0)
     }, 120000, 1000)
     if (!countdown) {
       const v = (await api('GET', '/api/resources')).body
-      note('FAIL', 'auto', `no countdown after 120s: level ${v.level}, pool ${JSON.stringify(v.pool)}, alert ${JSON.stringify(v.alert)}`)
+      note('FAIL', 'auto', `no countdown after 120s: level ${v.level}, pool ${JSON.stringify(v.pool)}, alert ${JSON.stringify(v.alert)}, panes ${panes()}`)
     } else {
       pass('auto', 'a stall with auto allowed shows a countdown')
       const acted = await until(async () => {
@@ -475,6 +492,54 @@ try {
       if (!acted) note('FAIL', 'auto', 'the countdown ran out and nothing was ended')
       else pass('auto', 'the panel ended the process itself')
     }
+
+    // ── one session grows without end beside one that is doing nothing ──────
+    // The neighbour holds 1000 MB of a pool of about 1800, so it is always the
+    // larger of the two: with only the pool's limit, the kernel ends it.
+    for (const s of ((await api('GET', '/api/state')).body?.sessions ?? [])) {
+      if (s.title === 'hog' || s.title === 'hog2') await api('DELETE', `/api/sessions/${s.id}`)
+    }
+    await must('PUT', '/api/resources/policy', { mode: 'performance' })
+    const heldBy = async (id) => (await api('GET', '/api/resources')).body.sessions.find((s) => s.id === id)?.held ?? 0
+    await until(async () => (await api('GET', '/api/resources')).body.pool.held < 200 * 1024 ** 2, 30000, 1000)
+    const neighbour = await must('POST', '/api/sessions', { projectId: project.id, command: ['python3', join(work, 'hold.py'), '1000'], title: 'neighbour' })
+    if (!(await until(async () => (await heldBy(neighbour.id)) > 950 * 1024 ** 2, 30000, 500))) {
+      throw new Error(`the neighbour holds ${await heldBy(neighbour.id)}; panes ${panes()}; ${quiet('tmux', ['-L', SOCKET, 'capture-pane', '-p', '-t', `=${neighbour.tmuxName}:`])?.trim()}`)
+    }
+    await sleep(4500) // two ticks: the limits follow what it holds
+    const pane = (s) => quiet('tmux', ['-L', SOCKET, 'display-message', '-p', '-t', `=${s.tmuxName}:`, '#{pane_pid}'])?.trim()
+    const neighbourPid = pane(neighbour)
+    const serverPid = quiet('tmux', ['-L', SOCKET, 'display-message', '-p', '#{pid}'])?.trim()
+    const cgroupOf = (pid) => readFileSync(`/proc/${pid}/cgroup`, 'utf8').split('0::')[1].trim()
+    const serverCgroup = cgroupOf(serverPid)
+    if (!serverCgroup.endsWith(`${SCOPE}/tmux`)) note('FAIL', 'neighbour/tmux', `the tmux server is in ${serverCgroup}`)
+    const stalled = () => Number(/^full .*total=(\d+)/m.exec(readFileSync(`/sys/fs/cgroup${serverCgroup}/memory.pressure`, 'utf8'))?.[1])
+    const before = stalled()
+    const runaway = await must('POST', '/api/sessions', {
+      projectId: project.id, title: 'runaway',
+      command: ['sh', '-c', `for i in 1 2 3 4; do python3 ${join(work, 'hold.py')} 4000; done; sleep 600`],
+    })
+    const t0 = Date.now()
+    let slowest = 0
+    const oomed = await until(async () => {
+      await measure()
+      const q0 = Date.now()
+      quiet('tmux', ['-L', SOCKET, 'list-sessions'])
+      slowest = Math.max(slowest, Date.now() - q0)
+      return (await api('GET', '/api/resources')).body.actions.filter((a) => a.kind === 'oom' && a.sessionId === runaway.id).length >= 1
+    }, 120000, 250)
+    const took = Date.now() - t0
+    const waited = (stalled() - before) / 1000
+    const acts = (await api('GET', '/api/resources')).body.actions
+    if (!oomed) note('FAIL', 'neighbour', `the session that grew was not stopped, or nothing says so, in ${took}ms: ${JSON.stringify(acts)}; the kernel says ${readFileSync(`/sys/fs/cgroup${cgroupOf(pane(runaway))}/memory.events`, 'utf8').replace(/\s+/g, ' ')}`)
+    if (!existsSync(`/proc/${neighbourPid}`) || acts.some((a) => a.kind === 'oom' && a.sessionId === neighbour.id)) {
+      note('FAIL', 'neighbour', 'the kernel ended a process in a session that was doing nothing')
+    } else if (oomed) pass('neighbour', `only the session that grew was stopped, in ${took}ms`)
+    if (!(waited < took * 0.02) || slowest > 1000) note('FAIL', 'neighbour/tmux', `the tmux server waited on memory for ${waited}ms of ${took}ms; slowest answer ${slowest}ms`)
+    else pass('neighbour/tmux', `the tmux server waited on memory for ${waited}ms of ${took}ms; slowest answer ${slowest}ms`)
+
+    if (blind > 8) note('FAIL', 'watching', `the panel went ${blind.toFixed(1)}s without looking at the sessions`)
+    else pass('watching', `the panel never went more than ${blind.toFixed(1)}s without looking at the sessions`)
 
     const sorted = [...latencies].sort((a, b) => a - b)
     const p95 = sorted[Math.floor(sorted.length * 0.95)] ?? 0

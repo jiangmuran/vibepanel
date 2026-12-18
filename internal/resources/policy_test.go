@@ -92,21 +92,21 @@ func TestBudget(t *testing.T) {
 	reserve := Reserve(total48)
 
 	// A quiet host: the mode's share, bounded by the scope.
-	if got := Budget(bal, total48, 45*gib, 2*gib, 0); got != total48/100*88 {
+	if got := Budget(bal, total48, 45*gib, 2*gib, 0, 0); got != total48/100*88 {
 		t.Errorf("quiet: %d", got)
 	}
-	if got := Budget(bal, total48, 45*gib, 2*gib, 30*gib); got != 30*gib {
+	if got := Budget(bal, total48, 45*gib, 2*gib, 30*gib, 0); got != 30*gib {
 		t.Errorf("scope bound: %d", got)
 	}
 	// The host is using memory outside the sessions: the pool may have what it
 	// holds and what is left above the reserve.
-	if got := Budget(bal, total48, 6*gib, 10*gib, 0); got != 10*gib+6*gib-reserve {
+	if got := Budget(bal, total48, 6*gib, 10*gib, 0, 0); got != 10*gib+6*gib-reserve {
 		t.Errorf("busy host: %d", got)
 	}
 	// Measured before the fix: a pool of 40 GiB, nearly all of it cache, on a
 	// host with 1 GiB available, kept a 40 GiB budget forever, because the
 	// floor was memory.current. The floor is what is held.
-	if got := Budget(bal, 64*gib, 1*gib, 2*gib, 0); got != 2*gib+budgetMargin {
+	if got := Budget(bal, 64*gib, 1*gib, 2*gib, 0, 0); got != 2*gib+budgetMargin {
 		t.Errorf("a cache-full pool on a squeezed host: %d", got)
 	}
 	// Performance follows the host too. The incident, in its own numbers: a
@@ -114,18 +114,18 @@ func TestBudget(t *testing.T) {
 	// because a VM and the panel hold the rest. A fixed 95% was 42.6 GiB,
 	// which the machine did not have.
 	const total45 = 45 * gib
-	if got := Budget(perf, total45, 8*gib, 30*gib, 0); got != 30*gib+8*gib-Reserve(total45) {
+	if got := Budget(perf, total45, 8*gib, 30*gib, 0, 0); got != 30*gib+8*gib-Reserve(total45) {
 		t.Errorf("performance on a shared host: %d, and 95%% is %d", got, uint64(total45/100*95))
 	}
 	// With the host to itself it is still the larger share.
-	if got := Budget(perf, total48, 47*gib, 2*gib, 0); got != total48/100*95 {
+	if got := Budget(perf, total48, 47*gib, 2*gib, 0, 0); got != total48/100*95 {
 		t.Errorf("performance on a quiet host: %d", got)
 	}
 	// An idle pool on a busy host still has room for a shell.
-	if got := Budget(bal, total48, 0, 0, 0); got != minBudget {
+	if got := Budget(bal, total48, 0, 0, 0, 0); got != minBudget {
 		t.Errorf("floor: %d", got)
 	}
-	if got := Budget(bal, 0, 0, 0, 0); got != 0 {
+	if got := Budget(bal, 0, 0, 0, 0, 0); got != 0 {
 		t.Errorf("no reading: %d", got)
 	}
 }

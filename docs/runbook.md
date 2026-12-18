@@ -669,8 +669,20 @@ systemctl status vibepanel-sessions-$(id -u).scope   # system unit
 systemctl --user status vibepanel-sessions.scope      # user unit
 ```
 
-`pool/` is the sessions' budget, `pool/tmux` the server, `pool/s-<name>` one per
-session. Settings → Resources shows the same, and if the sessions are *not* in
+`pool/` is the sessions' budget, `pool/s-<name>` one per session, and `tmux/`
+beside the pool the server. Each session has a limit of its own, rewritten as
+the others grow and shrink:
+
+```sh
+grep . /sys/fs/cgroup/system.slice/vibepanel-sessions-$(id -u).scope/pool/s-*/memory.max
+```
+
+A job ended by the kernel at less than the pool's budget met that limit: the
+rest was held by other sessions. The limits stay as last written while the panel
+is stopped, and a version from before they existed does not lift them; write
+`max` to the file after a downgrade.
+
+Settings → Resources shows the same, and if the sessions are *not* in
 their scope it says why:
 
 - **unit-outdated** — a system unit written before this existed. `sudo

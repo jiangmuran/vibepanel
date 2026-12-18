@@ -31772,3 +31772,43 @@ for built-ins and user profiles alike, differing only in `UpsertLaunchProfile`
 versus `UpdateLaunchProfile`. Regression tests cover both the store override
 lookup and saving a built-in twice before starting and restoring a session from
 it.
+
+## 2026-12-17 — One session out of memory, and every terminal stuck
+
+The sessions had been in a scope of their own since 1.22, and a session filling
+its memory still took the console with it. Asked of the machine it happened on:
+one session ran a 17 GiB script six times in five minutes. The panel's own
+memory pressure read 0. The tmux server's read 8.4% over five minutes, because
+it was in the pool, and a cgroup at its limit makes whoever allocates next do
+the reclaiming. The kernel also ended processes in two other sessions.
+
+tmux is now beside the pool, and each session has a limit of its own inside it,
+made of what the others are not holding. `docs/design.md`, "Why a limit per
+session", has the reasoning. What went wrong on the way, all of it found by
+filling real memory rather than by reading:
+
+- The first version promised every session an equal share. On a 640 MiB pool
+  that was 320 beside a neighbour holding 360; the pool filled first and the
+  kernel ended the neighbour. The unit tests passed. Limits now come only out of
+  what is left.
+- A new session had no limit until the next tick. Two seconds was enough to
+  fill the pool and end the neighbour. The limit is written before the process
+  is moved in.
+- With a limit from its first moment, a script was ended four times before the
+  first tick, and the panel reported none of them: the first count it read was
+  taken as the baseline. It is one only for a session older than the panel.
+- The budget's floor, "held plus 256 MiB", rose with whatever was growing. It
+  had been walking the pool through the host's reserve since it was written.
+- `Prune` could take down a leaf between its creation and the move into it. It
+  now leaves a leaf alone for its first ten seconds.
+
+- tmux built with systemd support moves each new pane into a scope of its own,
+  from the pane's process, after `new-session` has returned. When that came
+  before the panel's move the session had no limit; when it came after, the
+  session ran outside the pool for up to a tick and its memory stayed charged
+  there, shown nowhere. The second half is as old as the scope. Nine runs of
+  ten passed with it.
+
+`resources-check` runs the case: a neighbour holding more than the runaway ever
+will, which the kernel must not touch; the tmux server's own stall; and how long
+the panel goes without looking.

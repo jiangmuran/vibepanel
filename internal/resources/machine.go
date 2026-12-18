@@ -93,6 +93,9 @@ func attribute(rel, self string) Where {
 		if m := containerUnit.FindStringSubmatch(p); m != nil {
 			return Where{Kind: WhereContainer, Label: m[1][:12]}
 		}
+		if sessionsScope.MatchString(p) && i+1 < len(parts) && parts[i+1] == tmuxLeaf {
+			return Where{Kind: WhereTmux}
+		}
 		if sessionsScope.MatchString(p) && i+2 < len(parts) && parts[i+1] == poolName {
 			leaf := parts[i+2]
 			switch {

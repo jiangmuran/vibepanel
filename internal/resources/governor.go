@@ -232,6 +232,8 @@ type SessionView struct {
 	Frozen   bool       `json:"frozen"`
 	Priority Priority   `json:"priority"`
 	Top      []ProcView `json:"top,omitempty"`
+	// stall is how stalled it is at its own limit; see leafStall.
+	stall float64
 }
 
 // Alert is the question the panel is asking, or the warning it is giving.
@@ -371,6 +373,7 @@ type tickState struct {
 	hotSince    map[string]time.Time   // by session id
 	ooms        map[string]uint64      // by session id: oom_kill as last read
 	refaults    memSample
+	leafFaults  map[string]memSample // by session id
 	compactions memSample
 	unkillable  map[procKey]bool
 	lastMax     uint64
@@ -407,6 +410,7 @@ func New(env Env) *Governor {
 			cpuPrev:    map[string]cpuSample{},
 			hotSince:   map[string]time.Time{},
 			ooms:       map[string]uint64{},
+			leafFaults: map[string]memSample{},
 			unkillable: map[procKey]bool{},
 			started:    time.Now(),
 		},
@@ -495,7 +499,7 @@ func (g *Governor) Tick(ctx context.Context) {
 		// successful read put the limit back.
 		poolHeld, heldOK := held(layout.Pool)
 		if heldOK {
-			g.applyBudget(layout, Budget(params, total, avail, poolHeld, limitOf(layout.Scope)))
+			g.applyBudget(layout, Budget(params, total, avail, poolHeld, poolCeiling(layout), limitOf(layout.Pool)))
 		}
 		pool.Held = poolHeld
 		pool.Current, _ = layout.Pool.Uint("memory.current")
@@ -510,11 +514,13 @@ func (g *Governor) Tick(ctx context.Context) {
 
 	g.levelScores(layout, now)
 
-	sessions := g.readSessions(layout, ro, now)
+	g.applyCaps(layout)
+	sessions := g.readSessions(layout, ro, now, r.Compactions)
 	g.demote(sessions, hostPressure("cpu").Some10, now)
 	g.applyWeights(layout, sessions)
 
 	level, reason := Assess(params, r)
+	level, reason = withSession(level, reason, stalledSession(sessions))
 	g.decide(now, params, level, reason, r, sessions, layout, ro, procs)
 
 	tmuxMem := uint64(0)
@@ -565,17 +571,23 @@ func (g *Governor) refaultRate(d cgroup.Dir, now time.Time) float64 {
 	if err != nil {
 		return 0
 	}
-	cur := st["workingset_refault_file"]
-	prev := g.t.refaults
-	g.t.refaults = memSample{at: now, cur: cur}
-	if prev.at.IsZero() || cur < prev.cur {
+	cur := memSample{at: now, cur: st["workingset_refault_file"]}
+	rate := perSecond(g.t.refaults, cur)
+	g.t.refaults = cur
+	return rate
+}
+
+// perSecond is the rate of a cumulative counter between two samples, 0 when
+// there is no earlier one or it went backwards.
+func perSecond(prev, cur memSample) float64 {
+	if prev.at.IsZero() || cur.cur < prev.cur {
 		return 0
 	}
-	el := now.Sub(prev.at).Seconds()
+	el := cur.at.Sub(prev.at).Seconds()
 	if el <= 0 {
 		return 0
 	}
-	return float64(cur-prev.cur) / el
+	return float64(cur.cur-prev.cur) / el
 }
 
 // compactionRate is compact_stall per second since the last tick, from
@@ -810,6 +822,19 @@ func limitOf(d cgroup.Dir) uint64 {
 		return 0
 	}
 	return v
+}
+
+// poolCeiling is the most the pool may be given: the scope's own limit less
+// what the tmux server beside it uses. At the whole of the scope's limit the
+// sessions could fill the scope, and the server would be back at a limit with
+// them.
+func poolCeiling(l *Layout) uint64 {
+	scope := limitOf(l.Scope)
+	if scope == 0 {
+		return 0
+	}
+	used, _ := l.Tmux().Uint("memory.current")
+	return scope - min(used+minLeafCap, scope/4)
 }
 
 // held is anon plus shmem from memory.stat: what a cgroup holds that reclaim

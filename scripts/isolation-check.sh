@@ -94,7 +94,7 @@ reset
 new_unit
 if start fresh; then
   S=$(tmuxpid)
-  if [ -n "$S" ] && [ "$(cg "$S")" = "$SCOPE/pool/tmux" ]; then
+  if [ -n "$S" ] && [ "$(cg "$S")" = "$SCOPE/tmux" ]; then
     ok "fresh: tmux server in the scope"
   else
     fail "fresh: tmux server ${S:-none} in $(cg "${S:-0}")"
@@ -127,7 +127,7 @@ if start upgrade-old; then
   if start upgrade-new; then
     [ "$(tmuxpid)" = "$S" ] && [ -d "/proc/$PANE" ] && ok "upgrade: same tmux server, same session process" \
       || fail "upgrade: server $S -> $(tmuxpid), pane $PANE alive=$([ -d /proc/$PANE ] && echo y || echo n)"
-    [ "$(cg "$S")" = "$SCOPE/pool/tmux" ] && ok "upgrade: server moved into the scope" \
+    [ "$(cg "$S")" = "$SCOPE/tmux" ] && ok "upgrade: server moved into the scope" \
       || fail "upgrade: server in $(cg "$S")"
     if waitfor 10 session_in_scope vp_old "$PANE"; then ok "upgrade: session moved into its own cgroup"; else fail "upgrade: pane in $(cg "$PANE")"; fi
     left=$(cat /sys/fs/cgroup/system.slice/vibepanel.service/cgroup.procs | wc -l)
@@ -153,7 +153,7 @@ if start hostile; then
   [ ! -e /tmp/pwned-by-path ] && ok "hostile: the root step ignored the env file's PATH" \
     || fail "hostile: root ran a program from the account's PATH"
   S=$(tmuxpid)
-  [ "$(cg "$S")" = "$SCOPE/pool/tmux" ] && ok "hostile: and still moved the sessions" || fail "hostile: server in $(cg "${S:-0}")"
+  [ "$(cg "$S")" = "$SCOPE/tmux" ] && ok "hostile: and still moved the sessions" || fail "hostile: server in $(cg "${S:-0}")"
 fi
 rm -f $UH/.config/vibepanel.env /tmp/pwned-by-path
 
@@ -214,7 +214,7 @@ if waitfor 30 healthy; then
   as_u systemctl --user restart vibepanel
   waitfor 30 healthy || fail "user: panel did not come back"
   US=/user.slice/user-$UID_U.slice/user@$UID_U.service/app.slice/vibepanel-sessions.scope
-  in_user_scope() { [ "$(cg "$S")" = "$US/pool/tmux" ] && [ "$(cg "$PANE")" = "$US/pool/s-vp_user" ]; }
+  in_user_scope() { [ "$(cg "$S")" = "$US/tmux" ] && [ "$(cg "$PANE")" = "$US/pool/s-vp_user" ]; }
   if waitfor 15 in_user_scope; then
     ok "user: the panel moved its own sessions into a user scope"
   else

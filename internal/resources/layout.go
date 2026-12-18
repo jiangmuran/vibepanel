@@ -18,12 +18,19 @@ import (
 //
 //	vibepanel-sessions.scope/      MemoryMax backstop, set by systemd; the
 //	│                              panel cannot write it without root
+//	├── tmux/                      the tmux server, with memory.min. Beside the
+//	│                              pool and not in it, so the terminals keep
+//	│                              drawing while the pool is at its limit
 //	└── pool/                      memory.max = the budget; the panel's policy
-//	    ├── tmux/                  the tmux server, with memory.min, so the
-//	    │                          terminals keep drawing while a session thrashes
 //	    ├── other/                 anything that cannot be traced to a session
-//	    └── s-<tmux name>/         one per session: its memory, its pressure,
-//	                               its freezer
+//	    └── s-<tmux name>/         one per session: its memory, its own limit
+//	                               (caps.go), its pressure, its freezer
+//
+// The server was in the pool until 2026-12-17, protected by memory.min. That
+// protects pages it already has. A cgroup at its limit also makes whoever
+// allocates next do the reclaiming, so every time a session filled the pool the
+// one thread that draws every terminal was put to work finding memory for it:
+// stalled 8.4% of five minutes, while the panel, outside, read 0.
 //
 // The pool exists because the scope's own memory.max belongs to systemd:
 // delegation hands over the inside of a cgroup, not its limits, which is the
@@ -37,6 +44,10 @@ const (
 	sessionLeaf = "s-"
 	pluginLeaf  = "p-"
 )
+
+// pruneAfter is how old an empty leaf is before it is taken down: several
+// listings, each of them two seconds old at most.
+const pruneAfter = 10 * time.Second
 
 // wantControllers are enabled wherever they are available. io is often not
 // delegated to a user manager, and cgroup.Enable skips what is missing rather
@@ -55,7 +66,11 @@ type Layout struct {
 }
 
 // Tmux is the tmux server's leaf.
-func (l Layout) Tmux() cgroup.Dir { return l.Pool.Child(tmuxLeaf) }
+func (l Layout) Tmux() cgroup.Dir { return l.Scope.Child(tmuxLeaf) }
+
+// oldTmux is where the server was before it was moved out of the pool. A scope
+// outlives the panel that built it, so an upgrade finds the server here.
+func (l Layout) oldTmux() cgroup.Dir { return l.Pool.Child(tmuxLeaf) }
 
 // Other is where unattributed processes wait.
 func (l Layout) Other() cgroup.Dir { return l.Pool.Child(otherLeaf) }
@@ -134,14 +149,31 @@ func (l Layout) Build(serverPID int) error {
 			}
 		}
 	}
-	// The tmux server draws every terminal. Its pages are the last thing that
-	// should be reclaimed when a session fills the pool, and memory.min is
-	// what says so to the kernel. A fixed amount rather than its usage: the
-	// server's own growth is scrollback, bounded by history-limit.
-	if l.Tmux().Exists() {
-		_ = l.Tmux().SetUint("memory.min", 256*mib)
-		_ = l.Tmux().SetUint("cpu.weight", 1000)
+	if old := l.oldTmux(); old.Exists() {
+		// What it has already allocated stays charged to the pool: a move does
+		// not carry charges. New allocations are what waited, and they follow
+		// the process.
+		pids, err := old.Procs()
+		if err != nil {
+			return err
+		}
+		for _, pid := range pids {
+			if err := l.Tmux().Move(pid); err != nil {
+				return fmt.Errorf("resources: move %d to %s: %w", pid, l.Tmux().Rel(), err)
+			}
+		}
+		_ = old.Remove()
 	}
+	// The scope's own limit is the one reclaim that still reaches the server,
+	// and memory.min is what spares it there.
+	if p, ok := sysmon.ReadProc(serverPID); ok {
+		total, _ := sysmon.Memory()
+		want := tmuxMin(p.RSS, total)
+		if cur, err := l.Tmux().Uint("memory.min"); err != nil || absDiff(cur, want) >= 16*mib {
+			_ = l.Tmux().SetUint("memory.min", want)
+		}
+	}
+	_ = l.Tmux().SetUint("cpu.weight", 1000)
 	return nil
 }
 
@@ -486,6 +518,13 @@ func (l Layout) Prune(live map[string]bool) {
 			continue
 		}
 		leaf := l.Pool.Child(n)
+		// A leaf made since the sessions were listed is one a process is about
+		// to be put in (Place). Taken down between the two, the move failed and
+		// the session's first seconds were charged to the tmux server's leaf,
+		// where no limit of the sessions' reaches.
+		if st, err := os.Stat(string(leaf)); err == nil && time.Since(st.ModTime()) < pruneAfter {
+			continue
+		}
 		if leaf.Frozen() {
 			_ = leaf.Freeze(false)
 		}
