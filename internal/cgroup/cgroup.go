@@ -252,6 +252,34 @@ func (d Dir) SetUint(file string, v uint64) error {
 	return d.Write(file, strconv.FormatUint(v, 10))
 }
 
+// SetLimit writes a memory limit without waiting for the cgroup to fit it.
+//
+// Lowering memory.max below current usage makes the kernel reclaim in the
+// writer's own write(2), and kill there if it cannot. O_NONBLOCK (Linux 6.16)
+// leaves that to the cgroup's next allocation, so the one goroutine that has
+// to keep looking is not the one doing the work. An older kernel ignores the
+// flag and behaves as SetUint does.
+//
+// syscall rather than os: os.OpenFile would hand a non-blocking descriptor to
+// the runtime's poller.
+func (d Dir) SetLimit(file string, v uint64) error {
+	s := "max"
+	if v != Unlimited {
+		s = strconv.FormatUint(v, 10)
+	}
+	name := filepath.Join(string(d), file)
+	fd, err := syscall.Open(name, syscall.O_WRONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return &os.PathError{Op: "open", Path: name, Err: err}
+	}
+	_, werr := syscall.Write(fd, []byte(s))
+	cerr := syscall.Close(fd)
+	if werr != nil {
+		return fmt.Errorf("cgroup: write %q to %s: %w", s, name, werr)
+	}
+	return cerr
+}
+
 // KeyValues reads a flat "key value" file: memory.events, cgroup.events,
 // cpu.stat, and the subset of memory.stat anything here uses.
 //

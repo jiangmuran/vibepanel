@@ -13,7 +13,7 @@ import (
 
 // readSessions measures each session: from its cgroup when the sessions are
 // isolated, from its pane's process tree when they are not.
-func (g *Governor) readSessions(l *Layout, ro roster, now time.Time) []SessionView {
+func (g *Governor) readSessions(l *Layout, ro roster, now time.Time, compactions float64) []SessionView {
 	var table map[int]sysmon.Proc
 	var kids map[int][]int
 	if l == nil {
@@ -36,8 +36,14 @@ func (g *Governor) readSessions(l *Layout, ro roster, now time.Time) []SessionVi
 				continue
 			}
 			v.Memory, _ = leaf.Uint("memory.current")
-			if h, ok := held(leaf); ok {
-				v.Held = h
+			if st, err := leaf.KeyValues("memory.stat"); err == nil {
+				v.Held = st["anon"] + st["shmem"]
+				faults := memSample{at: now, cur: st["workingset_refault_file"]}
+				mem, _ := leaf.Pressure("memory")
+				io, _ := leaf.Pressure("io")
+				v.stall = leafStall(v.Memory, v.Held, limitOf(leaf), perSecond(g.t.leafFaults[m.ID], faults),
+					mem.Full10, io.Full10, compactions)
+				g.t.leafFaults[m.ID] = faults
 			} else {
 				heldKnown = false
 			}
@@ -51,7 +57,7 @@ func (g *Governor) readSessions(l *Layout, ro roster, now time.Time) []SessionVi
 				_ = leaf.Freeze(false)
 				v.Frozen = false
 			}
-			g.noteOOM(m.ID, leaf)
+			g.noteOOM(m.ID, leaf, m.CreatedAt > g.t.started.Unix())
 			if st, err := leaf.KeyValues("cpu.stat"); err == nil {
 				usage := st["usage_usec"]
 				if prev, ok := g.t.cpuPrev[m.ID]; ok && usage >= prev.usage {
@@ -89,6 +95,7 @@ func (g *Governor) readSessions(l *Layout, ro roster, now time.Time) []SessionVi
 			delete(g.t.cpuPrev, id)
 			delete(g.t.hotSince, id)
 			delete(g.t.ooms, id)
+			delete(g.t.leafFaults, id)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Held > out[j].Held })
@@ -112,7 +119,12 @@ func lastUsed(m SessionMeta) int64 {
 //
 // A read that fails keeps the previous count rather than storing zero: the
 // next successful read would count every OOM the session has ever had as new.
-func (g *Governor) noteOOM(sessionID string, leaf cgroup.Dir) {
+//
+// The first count read is a baseline only for a session older than this
+// process, whose kills an earlier one reported. For a session made since, it is
+// news: with a limit from its first moment, a script can be ended four times
+// before the first tick, and that was read as four kills long past.
+func (g *Governor) noteOOM(sessionID string, leaf cgroup.Dir, fresh bool) {
 	st, err := leaf.KeyValues("memory.events.local")
 	if err != nil {
 		return
@@ -120,7 +132,7 @@ func (g *Governor) noteOOM(sessionID string, leaf cgroup.Dir) {
 	n := st["oom_kill"]
 	prev, seen := g.t.ooms[sessionID]
 	g.t.ooms[sessionID] = n
-	if !seen || n <= prev {
+	if (!seen && !fresh) || n <= prev {
 		return
 	}
 	act := Action{At: time.Now().Unix(), Kind: ActionOOM, Auto: true, SessionID: sessionID}

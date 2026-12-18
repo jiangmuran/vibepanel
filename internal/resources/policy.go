@@ -199,7 +199,13 @@ func Reserve(total uint64) uint64 {
 // It never falls below what the sessions hold plus a margin. Below held, the
 // kernel has nothing it may reclaim and goes straight to killing; cache above
 // it is what a lower limit is meant to squeeze out.
-func Budget(p Params, total, available, poolHeld, scopeMax uint64) uint64 {
+//
+// cur is the limit in force, 0 for none, and the margin never carries the
+// limit past it. Without that, sessions at their limit on a host with nothing
+// to spare were given another margin every tick, held it, and were given the
+// next: the budget followed the thing it was there to stop, through the host's
+// reserve and up to the scope's own limit.
+func Budget(p Params, total, available, poolHeld, scopeMax, cur uint64) uint64 {
 	if total == 0 {
 		return 0
 	}
@@ -218,6 +224,9 @@ func Budget(p Params, total, available, poolHeld, scopeMax uint64) uint64 {
 	// The floor: what is held, with room for the next allocation, and never so
 	// little that the next session cannot start its shell.
 	floor := poolHeld + budgetMargin
+	if cur > 0 && floor > cur {
+		floor = cur
+	}
 	if floor < minBudget {
 		floor = minBudget
 	}

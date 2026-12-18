@@ -660,7 +660,7 @@ func TestAnUnreadableStatIsNotAZero(t *testing.T) {
 	read := func(at time.Time) {
 		g.tickMu.Lock()
 		defer g.tickMu.Unlock()
-		g.readSessions(l, g.roster(), at)
+		g.readSessions(l, g.roster(), at, 0)
 	}
 
 	write("memory.stat", "anon 1073741824\nshmem 0\n")

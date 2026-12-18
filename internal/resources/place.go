@@ -231,6 +231,7 @@ func (g *Governor) release(ctx context.Context) {
 	_ = l.Pool.SetUint("memory.max", cgroup.Unlimited)
 	names, _ := l.Pool.Children()
 	for _, n := range names {
+		_ = l.Pool.Child(n).SetUint("memory.max", cgroup.Unlimited)
 		if strings.HasPrefix(n, sessionLeaf) {
 			_ = l.Pool.Child(n).Freeze(false)
 		}
@@ -275,17 +276,46 @@ func (g *Governor) Place(tmuxName string, panePID int) {
 	if l == nil {
 		return
 	}
-	if l.Reclaim(Pane{TmuxName: tmuxName, PID: panePID}) > 0 {
-		return
-	}
 	leaf, ok := l.Session(tmuxName)
 	if !ok || leaf.Ensure() != nil {
+		return
+	}
+	// Its limit before its process. Until the next tick a new leaf has none,
+	// and two seconds is a gigabyte or more: resources-check's runaway filled
+	// the pool inside its first tick and the kernel ended the neighbour.
+	g.applyCaps(l)
+	pane := Pane{TmuxName: tmuxName, PID: panePID}
+	if l.Reclaim(pane) > 0 {
 		return
 	}
 	if leaf.Move(panePID) == nil {
 		raiseOOMScore(panePID)
 	}
+	if g.env.Manager == cgroup.User {
+		go l.holdPane(pane)
+	}
 }
+
+// holdPane brings a new pane back if tmux moves it after the panel has.
+//
+// tmux's move (Reclaim) is made by the pane's own process between its fork and
+// its exec, and waits on systemd, while new-session has already returned: which
+// of the two moves comes last is a race. When tmux's did, the session ran
+// outside the pool until the next tick, and what it allocated there stayed
+// charged there: a gigabyte that no limit reached and no page showed. Found by
+// a check that fails one run in ten.
+//
+// tmux moves a pane once, so once is enough.
+func (l Layout) holdPane(p Pane) {
+	for end := time.Now().Add(holdFor); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if _, err := cgroup.Of(p.PID); err != nil || l.Reclaim(p) > 0 {
+			return
+		}
+	}
+}
+
+// holdFor is longer than tmux waits for systemd, and a tick takes over after it.
+const holdFor = 3 * time.Second
 
 // EndSession ends every process still in a session's cgroup, once the session
 // itself has been ended. cgroup.kill does it in one write and cannot miss a
@@ -330,6 +360,7 @@ func (g *Governor) PlacePlugin(id string, pid int) {
 	if !ok || leaf.Ensure() != nil {
 		return
 	}
+	g.applyCaps(l)
 	if leaf.Move(pid) == nil {
 		raiseOOMScore(pid)
 	}

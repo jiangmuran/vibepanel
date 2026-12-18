@@ -629,10 +629,11 @@ units share a namespace, and a socket suffix for any socket but the default --
 with this inside it:
 
     vibepanel-sessions.scope/   MemoryMax backstop (95%), MemorySwapMax=0
+    ├── tmux/                   the server; memory.min follows it, cpu.weight 1000
     └── pool/                   memory.max = the budget the panel sets
-        ├── tmux/               the server; memory.min 256 MiB, cpu.weight 1000
         ├── other/              what cannot be traced to a session
-        └── s-<tmux name>/      one per session: memory, pressure, freezer
+        └── s-<tmux name>/      one per session: memory, its own limit, pressure,
+                                freezer
 
 Measured before building it: a stand-in panel probing its file pages kept 1470
 of ~1480 probes while the sessions beside it thrashed (33-41 million refaults),
@@ -653,6 +654,42 @@ not its own limits: the scope's `memory.max` stays root's (or systemd's) to
 write. The budget the person sets goes one level down, where the panel may
 change it without root, and the scope's `MemoryMax` is the backstop for when the
 panel is not running.
+
+**Why a limit per session, and tmux outside the pool.** The pool kept the
+sessions off the panel and did nothing between them. On 2026-12-17 one session
+ran a 17 GiB script six times in five minutes; load reached 141 with 232 tasks
+blocked. The panel's own memory stall read 0, and the console was unusable
+anyway:
+
+- A cgroup at its limit makes whoever allocates next do the reclaiming.
+  The tmux server was in the pool, so it did: 8.4% of five minutes stalled, on
+  the one thread that draws every terminal. Its `memory.min` was a fixed 256 MiB
+  and it held 658 MiB of scrollback, so its program text was unprotected too.
+- The kernel chose its victims from the whole pool, and ended processes in two
+  other sessions.
+- When the host was short, the budget's floor (held plus 256 MiB) rose with the
+  session that was growing, every tick, through the host's reserve.
+
+So each leaf gets `memory.max` = the pool, less what the others hold, less a
+cushion (`internal/resources/caps.go`). The session that grows reaches its own
+limit while the pool still has room: it alone stalls, and the kernel may choose
+only from it. This is true in Performance too. The panel still ends nothing
+there; the kernel ends what it would have ended, in the right session.
+
+It is not a fixed share, so there is nothing to configure for a real job: alone
+on a 44 GiB machine it may have all but 1.2 GiB of what nobody else holds. The
+cushion is a thirty-second of the pool, an eighth below 2 GiB, at most 4 GiB,
+so a 1 GiB board and a 2 TiB server both work. What a session already holds is
+never taken back because a neighbour grew. Nothing is an entitlement: a first
+version promised each session an equal share, which on a small pool added up to
+more than the pool, and the kernel ended the neighbour again.
+
+A session stalled at its own limit is the one the question names and, in a mode
+that acts, the one acted on. The pool's "full" pressure no longer shows it.
+
+Not solved by this: the disk. A session thrashing at its limit still reads as
+fast as the disk allows, and `IOWeight` does nothing under the `none`
+scheduler.
 
 **Who moves the processes.** cgroup v2 checks write access on the common
 ancestor of the two cgroups a process moves between.

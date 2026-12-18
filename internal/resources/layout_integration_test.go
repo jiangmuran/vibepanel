@@ -122,7 +122,7 @@ func TestAdoptBuildSortInARealScope(t *testing.T) {
 		rel, _ := cgroup.Of(pid)
 		return strings.TrimPrefix(rel, l.Scope.Rel())
 	}
-	if got := in(server); got != "/pool/tmux" {
+	if got := in(server); got != "/tmux" {
 		t.Errorf("server in %q", got)
 	}
 	if got := in(pane); got != "/pool/other" {
@@ -173,6 +173,15 @@ func TestAdoptBuildSortInARealScope(t *testing.T) {
 		if procs, _ := leaf.Procs(); len(procs) == 0 {
 			break
 		}
+	}
+	// Too young to say it is not one a process is about to be put in.
+	l.Prune(map[string]bool{})
+	if !leaf.Exists() {
+		t.Error("a leaf just made was pruned")
+	}
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(string(leaf), old, old); err != nil {
+		t.Fatal(err)
 	}
 	l.Prune(map[string]bool{})
 	if leaf.Exists() {
