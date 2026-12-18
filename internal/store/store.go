@@ -1443,6 +1443,25 @@ var migrations = []migration{
 		}
 		return nil
 	}},
+	// v42: what the devices list says about each way in. How a browser signed
+	// in was only in the audit log, which is trimmed and not keyed to the
+	// session; where a token was last used from was recorded nowhere, so a
+	// token copied to another machine looked exactly like the same token.
+	//
+	// '' on existing rows is "not recorded", and is shown as that: a guess
+	// here would be a statement about somebody's sign-in the panel never saw.
+	{"041-device-details", func(tx *sql.Tx) error {
+		for _, stmt := range []string{
+			`ALTER TABLE auth_sessions ADD COLUMN method TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE api_tokens ADD COLUMN last_ip TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE api_tokens ADD COLUMN last_user_agent TEXT NOT NULL DEFAULT ''`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil {
+				return fmt.Errorf("%s: %w", stmt, err)
+			}
+		}
+		return nil
+	}},
 }
 
 // scanner is *sql.Row and *sql.Rows both, so one scan function serves a

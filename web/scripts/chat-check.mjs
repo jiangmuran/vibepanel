@@ -28,6 +28,7 @@ import { findSmallTargets } from './lib/tap.mjs'
 import { findClippedTabs } from './lib/tabs.mjs'
 import { findUnnamedControls } from './lib/names.mjs'
 import { findFadedControls } from './lib/faded.mjs'
+import { answerSignIns } from './lib/signins.mjs'
 
 const ROOT = new URL('../../', import.meta.url).pathname
 const BIN = join(ROOT, 'vibepanel')
@@ -102,6 +103,8 @@ try {
   if (!setupToken) throw new Error(`no setup token in:\n${log}`)
 
   browser = await chromium.launch({ headless: true })
+
+  answerSignIns(browser)
   const owner = await browser.newContext({ viewport: { width: 1400, height: 950 } })
   const setup = await owner.request.post(`${BASE}/api/auth/setup`, {
     data: { token: setupToken, username: USERNAME, password: PASSWORD },

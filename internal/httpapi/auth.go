@@ -386,9 +386,15 @@ func (s *Server) currentUser(r *http.Request) (store.User, bool, error) {
 		if err != nil {
 			return store.User{}, false, err
 		}
-		if s.touchCooldowns().Allow("api-token", string(hash), time.Now()) {
-			if terr := s.DB.TouchAPIToken(ctx, hash); terr != nil {
+		// Throttled per token and address, not per token: a token that turns up
+		// at a second address is the one use that must not wait a minute to be
+		// noticed.
+		ip := s.clientIP(r)
+		if s.touchCooldowns().Allow("api-token", string(hash)+"|"+ip, time.Now()) {
+			if before, terr := s.DB.TouchAPIToken(ctx, hash, ip, r.UserAgent()); terr != nil {
 				s.Log.Debug("touch api token", "err", terr)
+			} else {
+				s.noteTokenUse(before, ip, r.UserAgent())
 			}
 		}
 		return user, true, nil
@@ -674,7 +680,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(ctx, "setup.completed", user.Username, ip, "")
-	s.issueSession(w, r, user)
+	s.issueSession(w, r, user, "setup", false)
 	writeJSON(w, http.StatusCreated, authState{
 		Configured: true, Authenticated: true, Username: user.Username,
 		PasskeysUsable: s.Cfg.PasskeysUsable(),
@@ -751,7 +757,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.Auth.Throttle.Succeed(ip)
 	}
 	s.audit(ctx, "login", user.Username, ip, "password")
-	s.issueSession(w, r, user)
+	s.issueSession(w, r, user, "password", true)
 	writeJSON(w, http.StatusOK, authState{
 		Configured: true, Authenticated: true, Username: user.Username,
 		PasskeysUsable: s.Cfg.PasskeysUsable(),
@@ -808,7 +814,11 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 // issueSession creates a session and sets the cookie.
-func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, user store.User) {
+//
+// method is how the person proved who they are, and announce says whether to
+// tell the pages already open: a password change signs this same browser back
+// in, which is not somebody arriving.
+func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, user store.User, method string, announce bool) {
 	token, err := auth.NewToken()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "could not create a session")
@@ -817,11 +827,15 @@ func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, user store
 	// Bound to the origin it was made at. A cookie is not scoped by port and,
 	// for SameSite, a different port is the same site, so an unbound session
 	// was one anything else on this machine could drive.
-	err = s.DB.CreateAuthSession(r.Context(), auth.HashToken(token), user.ID,
-		auth.SessionTTL, r.UserAgent(), s.clientIP(r), s.requestOrigin(r))
+	hash, ip := auth.HashToken(token), s.clientIP(r)
+	err = s.DB.CreateAuthSession(r.Context(), hash, user.ID,
+		auth.SessionTTL, r.UserAgent(), ip, s.requestOrigin(r), method)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "could not create a session")
 		return
+	}
+	if announce {
+		s.announceBrowser(hash, r.UserAgent(), ip, method)
 	}
 	auth.SetCookie(w, token, s.cookieSecureFor(r))
 }
@@ -950,7 +964,8 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreErr(w, err)
 		return
 	}
-	s.issueSession(w, r, user)
+	s.issueSession(w, r, user, "password", false)
+	s.devicesChanged()
 	if s.Auth != nil {
 		s.Auth.Throttle.Succeed(ip)
 	}

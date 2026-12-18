@@ -20,6 +20,7 @@ export function ConfirmPress({
   label,
   armedLabel,
   armedShort,
+  runningLabel,
   ariaLabel,
   act,
   disabled = false,
@@ -31,6 +32,8 @@ export function ConfirmPress({
   armedLabel: string
   /** The same for a container too narrow for the long one. */
   armedShort: string
+  /** Said while the request is in flight; "Ending" when not given. */
+  runningLabel?: string
   ariaLabel: string
   act: () => Promise<unknown>
   disabled?: boolean
@@ -92,7 +95,7 @@ export function ConfirmPress({
         {running ? (
           <>
             <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-            {t('res.ending')}
+            {runningLabel ?? t('res.ending')}
           </>
         ) : armed ? (
           <>

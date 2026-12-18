@@ -6,6 +6,7 @@ import { safeText } from '../text'
 import { t, tKey, useLang } from '../../i18n'
 import { ApiTokens } from '../ApiTokens'
 import { useSettingsDirty } from './dirty'
+import { DevicesSection } from './Devices'
 import { PasskeysSection } from './Passkeys'
 import { Section } from './parts'
 
@@ -41,6 +42,7 @@ export function AccountGroup({ info }: { info: SettingsInfo | null }) {
         * which is a feature somebody goes looking for, does not find, and
         * reports as missing. The reason is one line and it names the setting. */}
       <PasskeysSection blocker={info?.passkeyReason ?? ''} rpID={info?.domain ?? ''} />
+      <DevicesSection />
       <Section id="tokens" title={t('tok.title')}>
         <ApiTokens />
       </Section>

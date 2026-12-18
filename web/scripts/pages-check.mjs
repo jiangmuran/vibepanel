@@ -43,6 +43,7 @@ import { join } from 'node:path'
 
 import { assertFreshBuild } from './lib/fresh.mjs'
 import { sweepStaleSockets } from './lib/stale.mjs'
+import { answerSignIns } from './lib/signins.mjs'
 
 const ROOT = new URL('../../', import.meta.url).pathname
 const BIN = join(ROOT, 'vibepanel')
@@ -127,6 +128,8 @@ try {
   if (!setupToken) throw new Error(`no setup token in:\n${log}`)
 
   browser = await chromium.launch({ headless: true })
+
+  answerSignIns(browser)
   // The owner's browser. Every probe below runs in *this* context, so the
   // session cookie is right there for a page to try to use.
   const owner = await browser.newContext({ viewport: { width: 1600, height: 1000 } })

@@ -3,6 +3,8 @@ import { t } from './i18n'
 import { sessionLabel } from './components/label'
 import { formatBytes } from './components/bytes'
 import { safeText } from './components/text'
+import { deviceName } from './components/devices/words'
+import type { Device } from './protocol/wire'
 
 /**
  * Telling you an agent is waiting, when you are not looking at the panel.
@@ -231,6 +233,27 @@ export function notifyOnNotice(n: SessionNotice, focused: boolean) {
     })
 }
 
+
+/**
+ * A sign-in, or a token used from a new address, while the page is not in
+ * front. The card on the page waits; this is what says there is one.
+ */
+export function notifyOnDevice(d: Device, focused: boolean) {
+  if (focused) return
+  if (!notifyEnabled() || !notifySupported() || Notification.permission !== 'granted') return
+  void navigator.serviceWorker.ready
+    .then((reg) =>
+      reg.showNotification(t(d.kind === 'browser' ? 'dev.newBrowser' : 'dev.newToken'), {
+        body: `${deviceName(d)} · ${d.ip}`,
+        icon: '/icon-192.png',
+        badge: '/icon-192.png',
+        tag: `vibepanel-device-${d.id}`,
+      }),
+    )
+    .catch(() => {
+      /* a page without a worker is one without notifications */
+    })
+}
 
 /**
  * Somebody a session is shared with suggested a line (docs/collab.md). It

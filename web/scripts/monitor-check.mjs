@@ -20,6 +20,7 @@ import { join } from 'node:path'
 
 import { assertFreshBuild } from './lib/fresh.mjs'
 import { sweepStaleSockets } from './lib/stale.mjs'
+import { answerSignIns } from './lib/signins.mjs'
 const BIN = process.argv[2] ?? new URL('../../vibepanel', import.meta.url).pathname
 assertFreshBuild(BIN, new URL('../../', import.meta.url).pathname)
 sweepStaleSockets((msg) => console.log(`==> ${msg}`))
@@ -211,6 +212,8 @@ try {
   }
 
   browser = await chromium.launch({ headless: true })
+
+  answerSignIns(browser)
 
   for (const [shape, make] of [['busy', busyMachine], ['wide', wideMachine], ['plain', plainMachine]]) {
     for (const [w, h, scheme] of [[1440, 900, 'light'], [1100, 800, 'dark']]) {

@@ -829,10 +829,10 @@ func TestPurgingExpiredSignInsKeepsTheLiveOnes(t *testing.T) {
 	}
 	live := []byte("live-token-hash")
 	dead := []byte("dead-token-hash")
-	if err := db.CreateAuthSession(ctx, live, u.ID, time.Hour, "browser", "127.0.0.1", "http://localhost:1"); err != nil {
+	if err := db.CreateAuthSession(ctx, live, u.ID, time.Hour, "browser", "127.0.0.1", "http://localhost:1", "password"); err != nil {
 		t.Fatalf("CreateAuthSession live: %v", err)
 	}
-	if err := db.CreateAuthSession(ctx, dead, u.ID, -time.Hour, "browser", "127.0.0.1", "http://localhost:1"); err != nil {
+	if err := db.CreateAuthSession(ctx, dead, u.ID, -time.Hour, "browser", "127.0.0.1", "http://localhost:1", "password"); err != nil {
 		t.Fatalf("CreateAuthSession expired: %v", err)
 	}
 
@@ -1396,7 +1396,7 @@ var migrationHistory = []string{
 	"036-usage-retain-and-dedupe", "037-share-protection-and-access",
 	"038-ephemeral-projects",
 	"039-ephemeral-upgrade-grace",
-	"040-collab-seats",
+	"040-collab-seats", "041-device-details",
 }
 
 func TestMigrationNamesAreAppendOnly(t *testing.T) {

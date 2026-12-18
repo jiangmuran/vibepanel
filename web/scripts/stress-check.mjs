@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { assertFreshBuild } from './lib/fresh.mjs'
+import { answerSignIns } from './lib/signins.mjs'
 
 /**
  * The main terminal on screen.
@@ -194,6 +195,8 @@ try {
     }).then((r) => r.json())
 
   browser = await chromium.launch({ headless: true })
+
+  answerSignIns(browser)
   // Pinned to xterm's DOM renderer.
   //
   // These checks measure cell geometry -- that a CJK character advances exactly

@@ -22,6 +22,7 @@ import { sweepStaleSockets } from './lib/stale.mjs'
 import { findUnreachable } from './lib/overflow.mjs'
 import { findFadedControls } from './lib/faded.mjs'
 import { assertFreshBuild } from './lib/fresh.mjs'
+import { answerSignIns } from './lib/signins.mjs'
 
 const BIN = process.argv[2] ?? new URL('../../vibepanel', import.meta.url).pathname
 // Measuring a build that does not contain the change is the one failure that
@@ -344,6 +345,8 @@ try {
   }
 
   browser = await chromium.launch({ headless: true })
+
+  answerSignIns(browser)
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   const page = await ctx.newPage()
   page.on('pageerror', (e) => pageErrors.push(String(e)))

@@ -484,7 +484,7 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 		s.Auth.Throttle.Succeed(ip)
 	}
 	s.audit(ctx, "login", matched.Username, ip, "passkey")
-	s.issueSession(w, r, matched)
+	s.issueSession(w, r, matched, "passkey", true)
 	writeJSON(w, http.StatusOK, authState{
 		Configured: true, Authenticated: true, Username: matched.Username,
 		PasskeysUsable: s.Cfg.PasskeysUsable(),

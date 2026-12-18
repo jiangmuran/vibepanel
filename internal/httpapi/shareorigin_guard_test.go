@@ -618,12 +618,12 @@ func TestANameSomebodyIsSignedInAtCannotBecomeTheShareOrigin(t *testing.T) {
 	}
 	// A browser signed in at the panel's public name, which is in no config.
 	if err := srv.DB.CreateAuthSession(ctx, auth.HashToken("live-session"), user.ID, time.Hour,
-		"a browser", "198.51.100.7", "https://Panel.Example.NET"); err != nil {
+		"a browser", "198.51.100.7", "https://Panel.Example.NET", "password"); err != nil {
 		t.Fatal(err)
 	}
 	// And one that expired at another name: no longer evidence of anything.
 	if err := srv.DB.CreateAuthSession(ctx, auth.HashToken("old-session"), user.ID, -time.Hour,
-		"a browser", "198.51.100.7", "https://old.example.net"); err != nil {
+		"a browser", "198.51.100.7", "https://old.example.net", "password"); err != nil {
 		t.Fatal(err)
 	}
 

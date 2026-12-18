@@ -111,6 +111,10 @@ chat-check: build     ## The Chat page: every adapter's card, rules, keys, the d
 plugins-check: build  ## Plugins: arrive, the install screen in both languages, grants withheld, settings, the theme, layout at three widths
 	cd web && npm run check:plugins
 
+.PHONY: devices-check
+devices-check: build ## Signed-in devices: the list, a sign-in arriving as a card, signing out one and all
+	cd web && npm run check:devices
+
 .PHONY: resources-check
 resources-check: build ## The Resources tab and a session that really runs out of memory
 	cd web && npm run check:resources

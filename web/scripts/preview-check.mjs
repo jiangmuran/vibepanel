@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 
 import { assertFreshBuild } from './lib/fresh.mjs'
+import { answerSignIns } from './lib/signins.mjs'
 
 const BIN = process.argv[2] ?? new URL('../../vibepanel', import.meta.url).pathname
 assertFreshBuild(BIN, new URL('../../', import.meta.url).pathname)
@@ -229,6 +230,8 @@ try {
   walk(PROJ)
 
   browser = await chromium.launch()
+
+  answerSignIns(browser)
   const contextFor = async ({ width, height, scheme, phone }) => {
     const ctx = await browser.newContext({
       viewport: { width, height }, colorScheme: scheme, isMobile: !!phone, hasTouch: !!phone,

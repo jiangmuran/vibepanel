@@ -22,6 +22,7 @@ import { chromium } from 'playwright'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:net'
 import { readFile } from 'node:fs/promises'
+import { answerSignIns } from './lib/signins.mjs'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -80,6 +81,8 @@ if (!up) {
 }
 
 const browser = await chromium.launch()
+
+answerSignIns(browser)
 const page = await browser.newPage({ viewport: { width: 1200, height: 900 } })
 const pageErrors = []
 page.on('pageerror', (e) => pageErrors.push(String(e)))

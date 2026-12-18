@@ -130,6 +130,9 @@ export interface ServerMessage {
     | 'notice'
     // Something about sharing a session changed: refetch /api/collab.
     | 'collab'
+    // A browser signed in or a token was used from a new address (`event`
+    // 'new', with the device), or the list of them changed.
+    | 'device'
   sessionId?: string
   ref?: number
   cols?: number
@@ -1100,6 +1103,26 @@ export interface ApiToken {
   name: string
   createdAt: number
   lastUsedAt: number
+  /** Where it was last used from; empty until used since this was recorded. */
+  lastIp: string
+  lastUserAgent: string
+}
+
+/** One way in: a signed-in browser, an API token, or the command line. */
+export interface Device {
+  id: string
+  kind: 'browser' | 'api' | 'cli'
+  /** A browser and system, or a token's name. */
+  label: string
+  /** What the program called itself: the raw user agent. */
+  client: string
+  ip: string
+  /** password | passkey | setup | token, or '' when it was not recorded. */
+  method: string
+  prefix?: string
+  createdAt: number
+  lastSeenAt: number
+  current: boolean
 }
 
 export interface AuditEntry {

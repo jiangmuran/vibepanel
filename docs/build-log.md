@@ -31812,3 +31812,59 @@ filling real memory rather than by reading:
 `resources-check` runs the case: a neighbour holding more than the runaway ever
 will, which the kernel must not touch; the tmux server's own stall; and how long
 the panel goes without looking.
+
+## 2026-12-17 — Who is signed in, and a way to put them out
+
+The panel hands out a terminal, and the only answer to "is somebody else in"
+was the activity log, which cannot say whether a sign-in is still live. The only
+way to end one was to change the password, which ends all of them and cannot
+touch a token.
+
+Settings → Account now lists every way in -- browsers, API tokens, the command
+line's own token -- with the address, how it signed in and when it was last
+used, and each can be removed, or all the others at once. A sign-in, and a token
+used from an address it has not been used from, is pushed to every open page as
+a card with the button that removes it. Migration 041 records the method on a
+session and the last address on a token; older rows say "not recorded".
+
+Decisions worth finding later:
+
+- **The routes take a session cookie and refuse a bearer token**, beside a
+  cookie or not (`deviceOwner`). A token that could sign the owner's browsers
+  out can lock the owner out in one request, and one that could read the list
+  has every address the owner signs in from.
+- **Tokens are not part of "sign out the others" unless asked.** A browser signs
+  in again; a token is in some agent's configuration.
+- **A token is announced per address, once.** `last_ip` alone would announce a
+  token used from two machines on every request, so addresses seen since the
+  panel started are remembered; and a token that was in use before addresses
+  were recorded says nothing on its first use after the upgrade, or every token
+  the owner has would announce itself at once.
+- **Nothing opens a dialog.** A row is removed by pressing twice, as a session
+  is ended. The card removes in one press: it names the device, the address and
+  the method, and the person pressing is in a hurry for a good reason.
+
+What the browser check found that the Go tests could not: the server's "the
+list changed" arrived before the card had said what the press did, and took the
+card away mid-sentence. A device that is gone now turns its card to "Signed out"
+wherever it was removed from, and the card leaves after that.
+
+On a phone the first card was the desktop's, spanning the top: 135 pixels of
+it, over the close button of any sheet opened under it, and two of them reached
+half way down the screen. A phone now shows one card at a time, in one row with
+its answers beside it, counting the ones that wait.
+
+Pressing a button on the card took the focus, so answering it with the mouse
+left the terminal under it without the keyboard. The buttons no longer take the
+focus on a press; Tab still reaches them.
+
+The other checks sign second browsers in, and each is, correctly, somebody
+arriving: the card landed on render-check's phone drawer and the next click hit
+it. `web/scripts/lib/signins.mjs` answers "It was me" when a card is in the way
+of a press, for every check but this feature's own. Its first version answered
+one card; a phone shows the next as that one leaves, and the handler waited for
+a page with none.
+
+Two project rules caught the first draft, both by test: an exit animation not
+named `-out` is one `Presence` never waits for, and a line kept mounted while
+collapsed is content nobody can reach.

@@ -18,6 +18,7 @@ import { join } from 'node:path'
 
 import { assertFreshBuild } from './lib/fresh.mjs'
 import { sweepStaleSockets } from './lib/stale.mjs'
+import { answerSignIns } from './lib/signins.mjs'
 
 const BIN = process.argv[2] ?? new URL('../../vibepanel', import.meta.url).pathname
 assertFreshBuild(BIN, new URL('../../', import.meta.url).pathname)
@@ -188,6 +189,8 @@ try {
   await json('/api/sessions', { method: 'POST', body: JSON.stringify({ projectId: temp.id, command: ['sleep', '900'], title: 'scratchpad' }) })
 
   browser = await chromium.launch({ headless: true })
+
+  answerSignIns(browser)
   const cookies = cookie.split('; ').map((c) => {
     const at = c.indexOf('=')
     return { name: c.slice(0, at), value: c.slice(at + 1), url: BASE }

@@ -36,7 +36,9 @@ Authorization: Bearer pOsC…
 Tokens do not expire, which is the point: an agent left running for a fortnight
 should not stop working because a session TTL passed. Revoke one at a time from
 the settings page or with `DELETE /api/settings/tokens/{id}`; revocation takes
-effect on the next request. Changing your password signs out every browser and
+effect on the next request. The devices list shows where a token was last
+used from, and a use from a new address is announced on every open
+page. Changing your password signs out every browser and
 leaves tokens alone, and revoking a token leaves your password alone.
 
 A token carries exactly the authority of the account that made it. There are no
@@ -1109,6 +1111,23 @@ viewer outside a project".
 ### `GET /api/settings/tokens`
 ### `POST /api/settings/tokens`
 ### `DELETE /api/settings/tokens/{tokenID}`
+### `GET /api/settings/devices`
+### `DELETE /api/settings/devices/{deviceID}`
+### `POST /api/settings/devices/remove-others`
+
+The devices routes list every way in -- signed-in browsers, API tokens and the
+command line's own token -- each with its address, how it signed in and when it
+was last used. `DELETE` signs a browser out or revokes a token; `remove-others`
+signs out every browser but the one asking and, with `{"tokens": true}`, revokes
+every token too.
+
+**They take a browser's session cookie and refuse a token with 403**, beside a
+cookie or not. A token that could sign its owner's browsers out could lock the
+owner out with one request. Use `DELETE /api/settings/tokens/{tokenID}` to
+revoke a token from a program.
+
+A sign-in, and a token used from an address it has not been used from, are
+pushed to every open page as a `device` message on the socket.
 
 `GET /api/settings/env` reads the service's environment file -- the editable
 keys only, so a response never carries `CLOUDFLARE_API_TOKEN`. It also returns
