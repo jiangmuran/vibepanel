@@ -87,18 +87,25 @@ type AuthSession struct {
 	// one it works at. Empty means a row created before sessions were bound,
 	// which BindAuthSessionOrigin fills in on first use.
 	Origin string `json:"origin"`
+
+	// Method is how it signed in: password, passkey, setup. Empty on a row
+	// from before this was recorded.
+	Method string `json:"method"`
+	// TokenHash names the row to the server. Never sent: it is what the
+	// cookie hashes to.
+	TokenHash []byte `json:"-"`
 }
 
 // CreateAuthSession records a sign-in.
 //
 // The token is stored hashed, never in the clear: a database that leaks should
 // not hand over live sessions along with it.
-func (d *DB) CreateAuthSession(ctx context.Context, tokenHash []byte, userID string, ttl time.Duration, userAgent, ip, origin string) error {
+func (d *DB) CreateAuthSession(ctx context.Context, tokenHash []byte, userID string, ttl time.Duration, userAgent, ip, origin, method string) error {
 	n := now()
 	_, err := d.sql.ExecContext(ctx, `
-		INSERT INTO auth_sessions (token_hash, user_id, created_at, expires_at, last_seen_at, user_agent, ip, origin)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		tokenHash, userID, n, time.Now().Add(ttl).Unix(), n, userAgent, ip, origin)
+		INSERT INTO auth_sessions (token_hash, user_id, created_at, expires_at, last_seen_at, user_agent, ip, origin, method)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		tokenHash, userID, n, time.Now().Add(ttl).Unix(), n, userAgent, ip, origin, method)
 	if err != nil {
 		return fmt.Errorf("store: create auth session: %w", err)
 	}
@@ -156,6 +163,50 @@ func (d *DB) DeleteAuthSession(ctx context.Context, tokenHash []byte) error {
 		return fmt.Errorf("store: delete auth session: %w", err)
 	}
 	return nil
+}
+
+// ListAuthSessions is every browser signed in to an account, most recently
+// used first.
+func (d *DB) ListAuthSessions(ctx context.Context, userID string) ([]AuthSession, error) {
+	rows, err := d.sql.QueryContext(ctx, `
+		SELECT token_hash, user_id, created_at, expires_at, last_seen_at, user_agent, ip, origin, method
+		FROM auth_sessions WHERE user_id = ? AND expires_at > ?
+		ORDER BY last_seen_at DESC, created_at DESC`, userID, now())
+	if err != nil {
+		return nil, fmt.Errorf("store: list auth sessions: %w", err)
+	}
+	defer rows.Close()
+	var out []AuthSession
+	for rows.Next() {
+		var s AuthSession
+		if err := rows.Scan(&s.TokenHash, &s.UserID, &s.CreatedAt, &s.ExpiresAt, &s.LastSeenAt,
+			&s.UserAgent, &s.IP, &s.Origin, &s.Method); err != nil {
+			return nil, fmt.Errorf("store: scan auth session: %w", err)
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// DeleteOtherAuthSessions signs out every browser of an account but one, and
+// says how many.
+func (d *DB) DeleteOtherAuthSessions(ctx context.Context, userID string, keep []byte) (int64, error) {
+	res, err := d.sql.ExecContext(ctx,
+		`DELETE FROM auth_sessions WHERE user_id = ? AND token_hash != ?`, userID, keep)
+	if err != nil {
+		return 0, fmt.Errorf("store: delete other auth sessions: %w", err)
+	}
+	return res.RowsAffected()
+}
+
+// DeleteUserAPITokens revokes every API token of an account, and says how
+// many.
+func (d *DB) DeleteUserAPITokens(ctx context.Context, userID string) (int64, error) {
+	res, err := d.sql.ExecContext(ctx, `DELETE FROM api_tokens WHERE user_id = ?`, userID)
+	if err != nil {
+		return 0, fmt.Errorf("store: delete api tokens: %w", err)
+	}
+	return res.RowsAffected()
 }
 
 // DeleteUserAuthSessions signs every browser out for one account. Used when
@@ -313,6 +364,10 @@ type APIToken struct {
 	Name       string `json:"name"`
 	CreatedAt  int64  `json:"createdAt"`
 	LastUsedAt int64  `json:"lastUsedAt"`
+	// LastIP and LastUserAgent are where it was last used from; empty until
+	// it has been used since they were recorded.
+	LastIP        string `json:"lastIp"`
+	LastUserAgent string `json:"lastUserAgent"`
 }
 
 func (d *DB) CreateAPIToken(ctx context.Context, id string, tokenHash []byte, prefix, name, userID string) (APIToken, error) {
@@ -328,7 +383,7 @@ func (d *DB) CreateAPIToken(ctx context.Context, id string, tokenHash []byte, pr
 
 func (d *DB) ListAPITokens(ctx context.Context) ([]APIToken, error) {
 	rows, err := d.sql.QueryContext(ctx,
-		`SELECT id, prefix, name, created_at, last_used_at FROM api_tokens ORDER BY created_at DESC`)
+		`SELECT id, prefix, name, created_at, last_used_at, last_ip, last_user_agent FROM api_tokens ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list api tokens: %w", err)
 	}
@@ -336,7 +391,7 @@ func (d *DB) ListAPITokens(ctx context.Context) ([]APIToken, error) {
 	out := []APIToken{}
 	for rows.Next() {
 		var t APIToken
-		if err := rows.Scan(&t.ID, &t.Prefix, &t.Name, &t.CreatedAt, &t.LastUsedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.Prefix, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.LastIP, &t.LastUserAgent); err != nil {
 			return nil, fmt.Errorf("store: scan api token: %w", err)
 		}
 		out = append(out, t)
@@ -362,18 +417,35 @@ func (d *DB) UserByAPIToken(ctx context.Context, tokenHash []byte) (User, error)
 	return d.UserByID(ctx, userID)
 }
 
-// TouchAPIToken records that a token was used.
+// TouchAPIToken records that a token was used, and from where, and returns
+// the row as it was before: the caller compares the two addresses to say
+// "this token has turned up somewhere new".
 //
 // Best effort by the caller, for the same reason TouchAuthSession's is: a
 // failure to record that a token was used must not fail the request it was
 // used for.
-func (d *DB) TouchAPIToken(ctx context.Context, tokenHash []byte) error {
-	_, err := d.sql.ExecContext(ctx,
-		`UPDATE api_tokens SET last_used_at = ? WHERE token_hash = ?`, now(), tokenHash)
+func (d *DB) TouchAPIToken(ctx context.Context, tokenHash []byte, ip, userAgent string) (APIToken, error) {
+	var t APIToken
+	err := d.sql.QueryRowContext(ctx,
+		`SELECT id, prefix, name, created_at, last_used_at, last_ip, last_user_agent
+		 FROM api_tokens WHERE token_hash = ?`, tokenHash).
+		Scan(&t.ID, &t.Prefix, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.LastIP, &t.LastUserAgent)
 	if err != nil {
-		return fmt.Errorf("store: touch api token: %w", err)
+		if errors.Is(err, sql.ErrNoRows) {
+			return APIToken{}, ErrNotFound
+		}
+		return APIToken{}, fmt.Errorf("store: touch api token: %w", err)
 	}
-	return nil
+	if len(userAgent) > 256 {
+		userAgent = userAgent[:256]
+	}
+	_, err = d.sql.ExecContext(ctx,
+		`UPDATE api_tokens SET last_used_at = ?, last_ip = ?, last_user_agent = ? WHERE token_hash = ?`,
+		now(), ip, userAgent, tokenHash)
+	if err != nil {
+		return APIToken{}, fmt.Errorf("store: touch api token: %w", err)
+	}
+	return t, nil
 }
 
 func (d *DB) DeleteAPIToken(ctx context.Context, id string) error {

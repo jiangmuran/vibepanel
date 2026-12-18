@@ -517,12 +517,14 @@ func TestEveryAuditEventIsAccountedFor(t *testing.T) {
 		"page.imported":     true,
 		// A link a build with boards handed out, pointed at a page at startup.
 		// No user and no address: nobody asked, the upgrade did.
-		"share.converted":  true,
-		"page.moved":       true,
-		"page.deleted":     true,
-		"token.created":    true,
-		"token.revoked":    true,
-		"update.installed": true,
+		"share.converted":       true,
+		"page.moved":            true,
+		"page.deleted":          true,
+		"token.created":         true,
+		"token.revoked":         true,
+		"device.removed":        true,
+		"device.removed_others": true,
+		"update.installed":      true,
 		// Written when somebody authorises the upgrade of a binary this panel
 		// does not own. The same prefix as update.installed on purpose: "what
 		// has this panel replaced itself with, and who said so" is one

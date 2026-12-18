@@ -1,6 +1,6 @@
 import { pageIsDark } from '../components/theme'
 import { COLLAB_KINDS, decodeData, encodeData } from './wire'
-import type { ClientMessage, CollabEvent, LoadTiming, PanelState, ResourceAction, ResourceAlert, ServerMessage, StateMessage, SessionNotice } from './wire'
+import type { ClientMessage, CollabEvent, Device, LoadTiming, PanelState, ResourceAction, ResourceAlert, ServerMessage, StateMessage, SessionNotice } from './wire'
 
 /** What a subscriber to one session receives. */
 export interface StreamHandlers {
@@ -180,6 +180,7 @@ export class PanelSocket {
   private panelListeners = new Set<(projectId: string, kind: string) => void>()
   private resourceListeners = new Set<(alert: ResourceAlert | null, acted: ResourceAction | null) => void>()
   private noticeListeners = new Set<(n: SessionNotice) => void>()
+  private deviceListeners = new Set<(device: Device | null) => void>()
   private collabListeners = new Set<(e: CollabEvent) => void>()
   private errorListeners = new Set<(sessionId: string, message: string) => void>()
 
@@ -531,6 +532,29 @@ export class PanelSocket {
         for (const fn of this.resourceListeners) fn(m.alert ?? null, m.acted ?? null)
         break
       }
+      case 'device': {
+        // Rebuilt from checked fields, like a notice: a user agent and a
+        // token's name are somebody's words.
+        const d = (msg as { device?: Partial<Device> }).device
+        const str = (v: unknown) => (typeof v === 'string' ? v : '')
+        const device: Device | null =
+          (msg as { event?: string }).event === 'new' && d && typeof d.id === 'string'
+            ? {
+                id: d.id,
+                kind: d.kind === 'api' || d.kind === 'cli' ? d.kind : 'browser',
+                label: str(d.label),
+                client: str(d.client),
+                ip: str(d.ip),
+                method: str(d.method),
+                prefix: str(d.prefix),
+                createdAt: typeof d.createdAt === 'number' ? d.createdAt : 0,
+                lastSeenAt: typeof d.lastSeenAt === 'number' ? d.lastSeenAt : 0,
+                current: false,
+              }
+            : null
+        for (const fn of this.deviceListeners) fn(device)
+        break
+      }
       case 'notice': {
         // Rebuilt from checked fields: the words are a session's, shown
         // through safeText by whoever draws them, and the shape is this.
@@ -680,6 +704,17 @@ export class PanelSocket {
     this.noticeListeners.add(fn)
     return () => {
       this.noticeListeners.delete(fn)
+    }
+  }
+
+  /**
+   * Called with a device that has just appeared, or with null when the list
+   * of devices changed some other way.
+   */
+  onDevice(fn: (device: Device | null) => void) {
+    this.deviceListeners.add(fn)
+    return () => {
+      this.deviceListeners.delete(fn)
     }
   }
 

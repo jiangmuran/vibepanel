@@ -78,6 +78,7 @@ type Server struct {
 	// (not Linux) and in tests that do not build one.
 	Resources *resources.Governor
 	res       resourcesState
+	dev       deviceState
 
 	// installable answers whether this binary can be replaced in place. A
 	// field so a test can force the answer: the real one asks about the

@@ -1,6 +1,7 @@
 import { t, tKey, type Key as I18nKey } from '../i18n'
 import { readArchiveListing, readDBListing, type ArchiveListing, type DBListing } from './listings'
 import type {
+  Device,
   ApiToken,
   AuditEntry,
   DirListing,
@@ -804,6 +805,15 @@ export const api = {
     }),
   deleteToken: (id: string) =>
     request<void>(`/api/settings/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listDevices: () => request<Device[]>('/api/settings/devices'),
+  removeDevice: (id: string) =>
+    request<void>(`/api/settings/devices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  removeOtherDevices: (tokens: boolean) =>
+    request<{ browsers: number; tokens: number }>('/api/settings/devices/remove-others', {
+      method: 'POST',
+      body: JSON.stringify({ tokens }),
+    }),
 
   listShares: () => request<ShareLink[]>('/api/settings/shares'),
 

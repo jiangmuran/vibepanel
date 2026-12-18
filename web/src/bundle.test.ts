@@ -60,8 +60,12 @@ describe('the bundle', () => {
     // merge at 1.468 MB. Who else is on a session (collab/LiveMarks.tsx,
     // activity.ts) added about 8.5 KB: the row's and the title's pill, the
     // ring, the corner card, the keycaps and their strings, all drawn by
-    // the sidebar and the terminal from the first paint.
-    expect(main!.bytes, `${main!.name}`).toBeLessThanOrEqual(1_485_000)
+    // the sidebar and the terminal from the first paint. Signed-in devices
+    // added about 10.7 KB: the list in Settings, the card a new sign-in
+    // raises and both languages of their strings. The card is not fetched
+    // when it is needed: it is the warning that somebody else is in, and a
+    // warning that waits on a request is one a bad network withholds.
+    expect(main!.bytes, `${main!.name}`).toBeLessThanOrEqual(1_496_000)
     // 48 KB in batch 1; Prism's core joined it in batch 2, about 22 KB; 7a's
     // page keys, footer and the PDF view's wiring, about 2 KB; 7b's notebook
     // parser -- needed here, to know a notebook is one before drawing it --

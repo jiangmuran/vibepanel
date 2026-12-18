@@ -713,6 +713,14 @@ current configuration supports them.
 browsers and leaves tokens alone, and the reverse. A token is readable once,
 when it is created.
 
+**Signed-in devices** (Settings → Account) lists every way in: each browser,
+each API token and the command line, with its address, how it signed in and
+when it was last used. Any of them can be signed out, or all the others at
+once; tokens go with them only if you tick the box. A new sign-in, or a token
+used from an address it has not been used from, appears as a card on every page
+already open, with a button that signs it out. A token cannot read this list or
+remove anything on it.
+
 **TLS** is the panel's own, either supplied or issued:
 
 ```sh

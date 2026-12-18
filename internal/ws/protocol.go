@@ -281,6 +281,10 @@ const (
 	// snapshot, for the reason MsgPanel is one.
 	MsgResources = "resources"
 
+	// MsgDevice is a browser signing in or a token used from a new address
+	// (`event: "new"`, with the device), or the list of them changing.
+	MsgDevice = "device"
+
 	// MsgNotice is a session speaking up (`vibepanel me notify`): a toast
 	// on every open page, and a browser notification when the page is not
 	// in front. An event, not part of the snapshot: it happened once.
@@ -303,7 +307,7 @@ const (
 var (
 	AllServerMessages = []string{
 		MsgSubscribed, MsgSize, MsgClipboard, MsgTitle, MsgExit,
-		MsgDropped, MsgError, MsgPong, MsgState, MsgPanel, MsgResources, MsgNotice, MsgCollab,
+		MsgDropped, MsgError, MsgPong, MsgState, MsgPanel, MsgResources, MsgNotice, MsgCollab, MsgDevice,
 	}
 	AllClientMessages = []string{
 		MsgSubscribe, MsgUnsubscribe, MsgResize, MsgTakeControl, MsgPing,

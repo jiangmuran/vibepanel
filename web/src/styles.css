@@ -2977,6 +2977,179 @@ html[data-vp-dragging] * {
   opacity: 0;
 }
 
+/* ── devices (settings/Devices.tsx, devices/NewDeviceStack.tsx) ─────────────
+ *
+ * The tile an icon sits in: the same recessed square in the list and on the
+ * card, so the device on the card is recognisably the row it will become. */
+.vp-device-tile {
+  background: var(--vp-surface-2);
+  box-shadow: inset 0 0 0 1px var(--vp-hairline);
+}
+
+.vp-device-badge {
+  padding: 0 0.375rem;
+  border-radius: 999px;
+  font-size: var(--text-vp-xs);
+  line-height: 1.5;
+  color: var(--vp-accent);
+  background: color-mix(in srgb, var(--vp-accent) 12%, transparent);
+}
+
+/* In use: a ring around a dot, beside the words that say so. Still, not
+   pulsing -- a list of things that blink is a list nobody can read. */
+.vp-device-live {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 22%, transparent);
+}
+
+/* A hairline between rows, on the row and not on the line inside it: the line
+   is what collapses, and a rule drawn on it left stubs at its corners. */
+.vp-device-row + .vp-device-row {
+  border-top: 1px solid var(--vp-hairline);
+}
+
+/* A row that arrived while the list was open grows into its place and is
+   marked for a moment in the accent: it is the one somebody opened this page
+   to find. The accent and not a warning colour -- on the white ground a wash
+   of orange read as a stain, and the card has already done the warning. */
+.vp-device-row[data-arrived] {
+  animation: vp-device-grow 380ms var(--motion-snappy) both;
+}
+
+.vp-device-row[data-arrived] .vp-device-line {
+  border-radius: var(--vp-radius);
+  animation:
+    vp-fade-in 160ms ease-out both,
+    vp-device-mark 1800ms var(--vp-ease) 250ms both;
+}
+
+@keyframes vp-device-grow {
+  from {
+    grid-template-rows: 0fr;
+  }
+}
+
+@keyframes vp-device-mark {
+  from {
+    background: color-mix(in srgb, var(--vp-accent) 11%, transparent);
+  }
+}
+
+/* A line that opens under the thing that caused it. */
+.vp-device-note {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation:
+    vp-fade-in 160ms ease-out both,
+    vp-device-grow 320ms var(--motion-snappy) both;
+}
+
+.vp-device-note > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* The cards. Under the header, in the corner the eye is not working in; on a
+   phone, across the top under the header and clear of the notch. */
+.vp-device-stack {
+  top: calc(var(--vp-chrome-h) + var(--vp-gutter) + 0.5rem);
+}
+
+.vp-device-stack-narrow {
+  top: calc(env(safe-area-inset-top, 0px) + var(--vp-chrome-h) + 0.25rem);
+}
+
+/* Each card is in a slot that owns its height, so that when one leaves the
+   ones under it move up into the space rather than jumping there. The gap is
+   inside the slot for the same reason: it has to close too. */
+.vp-device-slot {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: vp-device-grow 420ms var(--motion-smooth) both;
+}
+
+.vp-device-slot > * {
+  min-height: 0;
+  /* Room for the card's shadow, which the collapsing slot would clip. */
+  padding: 2px 2px 0.625rem;
+  margin: -2px -2px 0;
+}
+
+.vp-device-slot[data-vp-leaving] {
+  overflow: hidden;
+  animation: vp-device-shut-out 220ms var(--motion-exit) 40ms both;
+}
+
+@keyframes vp-device-shut-out {
+  to {
+    grid-template-rows: 0fr;
+  }
+}
+
+/* It comes down from the edge it hangs from, and settles without a bounce:
+   it is a warning, and a warning that wobbles is a toy. Movement and fade on
+   separate curves, as everywhere else here. */
+.vp-device-card {
+  box-shadow: var(--depth-float);
+  transform-origin: top right;
+  animation:
+    vp-fade-in 170ms ease-out both,
+    vp-device-drop 520ms var(--motion-smooth) both;
+}
+
+.vp-device-stack-narrow .vp-device-card {
+  transform-origin: top center;
+}
+
+@keyframes vp-device-drop {
+  from {
+    transform: translateY(-14px) scale(0.96);
+  }
+}
+
+[data-vp-leaving] > * > .vp-device-card {
+  animation: vp-device-card-out 170ms var(--motion-exit) both;
+}
+
+@keyframes vp-device-card-out {
+  to {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+}
+
+/* What the press did, said where the buttons were. */
+.vp-device-said {
+  animation:
+    vp-fade-in 160ms ease-out both,
+    vp-rise-in 380ms var(--motion-snappy) both;
+}
+
+.vp-device-said svg {
+  animation: vp-device-tick 420ms var(--motion-bouncy) 60ms both;
+}
+
+@keyframes vp-device-tick {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+}
+
+.vp-device-danger {
+  color: var(--vp-state-crashed);
+  border-color: color-mix(in srgb, var(--vp-state-crashed) 45%, var(--vp-hairline-strong));
+}
+
+.vp-device-danger:hover:not(:disabled) {
+  color: var(--vp-state-crashed);
+  border-color: var(--vp-state-crashed);
+  background: color-mix(in srgb, var(--vp-state-crashed) 9%, transparent);
+}
+
 /* No drain for somebody who asked for no motion: the armed state is still
    there, whole, for the same three seconds. Written after the global rule
    that collapses animations, which would otherwise play the drain in an

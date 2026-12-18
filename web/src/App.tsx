@@ -29,6 +29,8 @@ import { BottomTerminals } from './components/BottomTerminals'
 import { RightPanel } from './components/RightPanel'
 import { Settings } from './components/Settings'
 import { ResourceAlertBar } from './components/resources/ResourceAlert'
+import { NewDeviceStack } from './components/devices/NewDeviceStack'
+import { devicesChanged } from './components/devices/changed'
 import { ThemeToggle } from './components/ThemeToggle'
 import { SETTINGS_HOME } from './components/settings/groups'
 import type { SettingsSection } from './components/settings/groups'
@@ -61,7 +63,7 @@ import type { ThemeChoice } from './components/theme'
 import { COMPACT_QUERY, NARROW_QUERY, useMediaQuery } from './hooks/useMediaQuery'
 import { EXIT_VANISHED } from './protocol/wire'
 import { shellQuote } from './shell'
-import type { LaunchProfile } from './protocol/wire'
+import type { Device, LaunchProfile } from './protocol/wire'
 import { safeText } from './components/text'
 import { formatBytes } from './components/bytes'
 import { DirectoryPicker } from './components/DirectoryPicker'
@@ -83,7 +85,7 @@ import { takeKeys } from './components/collab/activity'
 import { collabCardOpen, followCollab } from './components/collab/store'
 import { filesFrom, uploadErrorText } from './components/upload'
 import { copyTextInGesture } from './clipboard'
-import { notifyOnArchivedWaiting, notifyOnCollab, notifyOnNotice, notifyOnResourceAlert, notifyOnWaiting } from './notify'
+import { notifyOnArchivedWaiting, notifyOnCollab, notifyOnDevice, notifyOnNotice, notifyOnResourceAlert, notifyOnWaiting } from './notify'
 import { readSkipped, shouldNotice, writeSkipped } from './components/updateView'
 import { t, useLang } from './i18n'
 import { useScreenKeeper } from './wakeLock'
@@ -538,6 +540,28 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
           const s = sessionsRef.current.find((x) => x.id === acted.sessionId)
           showToast({ kind: 'error', key: 'res.actedOom', params: { session: s ? sessionLabel(s) : '' } })
         }
+      }),
+    [socket],
+  )
+  // Devices that have appeared since this page opened and not been answered.
+  // The newest three: a page left open for a week is not a place to read a
+  // history, and the settings list has all of them.
+  const [newDevices, setNewDevices] = useState<Device[]>([])
+  // Those among them that are no longer signed in: removed here, on another
+  // page, or by a password change. The card says so and then leaves; taken
+  // away at once, it was a question that vanished while being read.
+  const [goneDevices, setGoneDevices] = useState<ReadonlySet<string>>(new Set())
+  const newDevicesRef = useRef<Device[]>([])
+  useEffect(() => {
+    newDevicesRef.current = newDevices
+  }, [newDevices])
+  useEffect(
+    () =>
+      socket.onDevice((d) => {
+        devicesChanged()
+        if (d) notifyOnDevice(d, document.hasFocus())
+        if (d) setNewDevices((list) => [d, ...list.filter((x) => x.id !== d.id)].slice(0, 3))
+        else void api.listDevices().then((all) => setGoneDevices(new Set(newDevicesRef.current.filter((x) => !all.some((a) => a.id === x.id)).map((x) => x.id)))).catch(() => {})
       }),
     [socket],
   )
@@ -2199,6 +2223,12 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
         {/* Before the phone's compose box and key bar, and after the terminal:
             on a narrow screen the stack anchors itself here. See ToastStack. */}
         <ToastStack narrow={narrow} />
+        <NewDeviceStack
+          devices={newDevices}
+          gone={goneDevices}
+          narrow={narrow}
+          onDone={(id) => setNewDevices((list) => list.filter((x) => x.id !== id))}
+        />
         <LiveCard
           current={current?.id ?? null}
           narrow={narrow}
