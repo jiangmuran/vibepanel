@@ -29,6 +29,9 @@ export const SHARING_PATH = '/sharing'
 /** The page the chat bridge is set up from: routes.ts is the one place that spells it. */
 export const CHAT_PATH = '/chat'
 
+/** The page messages between sessions are seen and ruled from (docs/messages.md). */
+export const MESSAGES_PATH = '/messages'
+
 /** The page plugins are installed, granted and switched from (docs/plugins.md). */
 export const PLUGINS_PATH = '/plugins'
 
@@ -62,6 +65,7 @@ export type Route =
   | { kind: 'sharing' }
   | { kind: 'peek'; linkId: string }
   | { kind: 'chat' }
+  | { kind: 'messages' }
   | { kind: 'plugins' }
   | { kind: 'plugin-page'; path: string }
 
@@ -76,6 +80,7 @@ export function routeFor(pathname: string): Route {
     if (/^[A-Za-z0-9_-]+$/.test(id)) return { kind: 'peek', linkId: id }
   }
   if (pathname === CHAT_PATH || pathname === `${CHAT_PATH}/`) return { kind: 'chat' }
+  if (pathname === MESSAGES_PATH || pathname === `${MESSAGES_PATH}/`) return { kind: 'messages' }
   if (pathname === PLUGINS_PATH || pathname === `${PLUGINS_PATH}/`) return { kind: 'plugins' }
   const page = pluginPageOf(pathname)
   if (page !== null) return { kind: 'plugin-page', path: page }

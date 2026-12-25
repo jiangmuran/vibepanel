@@ -61,6 +61,10 @@ func TestTypeScriptRowsMatchWhatIsSent(t *testing.T) {
 		// were pinned and the envelope carrying them was not.
 		{"PanelState", stateResponse{}},
 		{"ArchivedProject", archivedProject{}},
+		// Messages between sessions (docs/messages.md). messageView and not
+		// store.Message: the view adds the file's path for its recipient.
+		{"Message", messageView{}},
+		{"MessageGraph", messageGraph{}},
 		// The rest of the hand-written surface. These went uncovered only
 		// because the test could not see this package from where it lived;
 		// none of them is less hand-written than the rows above.
@@ -524,7 +528,16 @@ func TestEveryAuditEventIsAccountedFor(t *testing.T) {
 		"token.revoked":         true,
 		"device.removed":        true,
 		"device.removed_others": true,
-		"update.installed":      true,
+		// Messages between sessions (docs/messages.md): one prefix, so "who
+		// wrote to whom, and what was refused" is one GROUP BY. Byte counts,
+		// never the words.
+		"message.sent":     true,
+		"message.refused":  true,
+		"message.rejected": true,
+		"message.block":    true,
+		"message.rule":     true,
+		"message.link":     true,
+		"update.installed": true,
 		// Written when somebody authorises the upgrade of a binary this panel
 		// does not own. The same prefix as update.installed on purpose: "what
 		// has this panel replaced itself with, and who said so" is one

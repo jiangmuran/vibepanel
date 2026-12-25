@@ -65,6 +65,9 @@ describe('the bundle', () => {
     // raises and both languages of their strings. The card is not fetched
     // when it is needed: it is the warning that somebody else is in, and a
     // warning that waits on a request is one a bad network withholds.
+    // Messages between sessions added about 4 KB here: both languages of
+    // their strings, the socket's event and the toast. The page itself is
+    // its own chunk, about 24 KB, fetched only on /messages.
     expect(main!.bytes, `${main!.name}`).toBeLessThanOrEqual(1_496_000)
     // 48 KB in batch 1; Prism's core joined it in batch 2, about 22 KB; 7a's
     // page keys, footer and the PDF view's wiring, about 2 KB; 7b's notebook

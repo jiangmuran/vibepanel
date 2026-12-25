@@ -101,7 +101,9 @@ panel started and needs nothing: the environment holds the session's id,
 its own token and the panel's address. The token names that one session
 and reaches `/api/me/v1` and nothing else, so an agent can say what it is
 up to and cannot touch another session, a project or the owner's settings
-(`TestASessionTokenIsItsSessionsAlone`).
+(`TestASessionTokenIsItsSessionsAlone`). The one thing it does to another
+session is write to its inbox, as the project rules allow (`me msg`,
+`docs/messages.md`).
 
 | | |
 |---|---|
@@ -115,6 +117,14 @@ up to and cannot touch another session, a project or the owner's settings
 | `me say <text>` | a milestone: a line on the phone by the chat rules, a quiet toast on the panel |
 | `me notify <text> [--level info\|warn\|ask] [--choices a,b]` | a person has to decide now: every page and phone, buttons for the choices, the pressed one typed back into the session. Six a minute |
 | `me send <file> [--caption "…"]` | a result that is a picture or a file: 16 MB, the newest twenty kept, a photo on the phone or a link the owner opens signed in |
+| `me msg peers` | the sessions this one may write to, by the project rules (`docs/messages.md`) |
+| `me msg send <id\|you> <text> [--mode inbox\|context\|stream] [--file f] [--reply id]` | a message to another session or to the person; `context` is typed into its prompt after its turn, if its owner allows that |
+| `me msg reply <id> <text>` | to whoever wrote that message |
+| `me msg inbox [--all]` / `me msg out` | what arrived (marked read as printed) / what was sent and what became of it |
+| `me msg wait [--follow] [--json]` | block until something arrives; with `--follow`, one line each, for a pipe |
+| `me msg pipe <id\|you>` | each line of stdin as a stream message: with `wait --follow` on the other side, a socket between two agents |
+| `me msg reject <id> [--why "…"]` / `me msg block\|unblock <id\|project:id>` | the recipient's answers |
+| `me mcp` | the same as MCP tools over stdio: `claude mcp add vibepanel -- vibepanel me mcp` |
 | `me guide [--write [dir]]` | the best practice, one page; `--write` appends it to the project's `AGENTS.md` once, with a `CLAUDE.md` pointing at it when there is none |
 
 The practice, in short: mark `waiting` with a why **before** asking a

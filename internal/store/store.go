@@ -1462,6 +1462,65 @@ var migrations = []migration{
 		}
 		return nil
 	}},
+	// v43: messages between sessions, the owner and programs
+	// (docs/messages.md). No foreign key to sessions: a conversation outlives
+	// the session that had it, the way the activity log does, and is trimmed
+	// by age instead. A refused message keeps its envelope and not its words,
+	// so the graph can show that somebody tried without the panel keeping
+	// what it was asked not to deliver.
+	{"042-messages", func(tx *sql.Tx) error {
+		for _, stmt := range []string{
+			`CREATE TABLE IF NOT EXISTS messages (
+			     seq          INTEGER PRIMARY KEY AUTOINCREMENT,
+			     id           TEXT NOT NULL UNIQUE,
+			     created_at   INTEGER NOT NULL,
+			     from_kind    TEXT NOT NULL,
+			     from_id      TEXT NOT NULL,
+			     from_label   TEXT NOT NULL,
+			     from_project TEXT NOT NULL DEFAULT '',
+			     to_kind      TEXT NOT NULL,
+			     to_id        TEXT NOT NULL,
+			     to_label     TEXT NOT NULL,
+			     to_project   TEXT NOT NULL DEFAULT '',
+			     reply_to     TEXT NOT NULL DEFAULT '',
+			     mode         TEXT NOT NULL,
+			     text         TEXT NOT NULL,
+			     file_name    TEXT NOT NULL DEFAULT '',
+			     file_path    TEXT NOT NULL DEFAULT '',
+			     file_bytes   INTEGER NOT NULL DEFAULT 0,
+			     status       TEXT NOT NULL,
+			     why          TEXT NOT NULL DEFAULT '',
+			     status_at    INTEGER NOT NULL
+			 )`,
+			`CREATE INDEX IF NOT EXISTS idx_messages_to ON messages(to_kind, to_id, seq)`,
+			`CREATE INDEX IF NOT EXISTS idx_messages_from ON messages(from_kind, from_id, seq)`,
+			`CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(created_at)`,
+			`CREATE TABLE IF NOT EXISTS message_blocks (
+			     holder     TEXT NOT NULL,
+			     blocked    TEXT NOT NULL,
+			     by         TEXT NOT NULL,
+			     created_at INTEGER NOT NULL,
+			     PRIMARY KEY (holder, blocked)
+			 )`,
+			`CREATE TABLE IF NOT EXISTS message_rules (
+			     kind  TEXT NOT NULL,
+			     id    TEXT NOT NULL,
+			     value TEXT NOT NULL,
+			     PRIMARY KEY (kind, id)
+			 )`,
+			`CREATE TABLE IF NOT EXISTS message_links (
+			     a          TEXT NOT NULL,
+			     b          TEXT NOT NULL,
+			     created_at INTEGER NOT NULL,
+			     PRIMARY KEY (a, b)
+			 )`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil {
+				return fmt.Errorf("%s: %w", stmt, err)
+			}
+		}
+		return nil
+	}},
 }
 
 // scanner is *sql.Row and *sql.Rows both, so one scan function serves a

@@ -1,1 +1,0 @@
-export{t as javascript}from"./dist-waA010T5.js";

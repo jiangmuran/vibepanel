@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Bell, Bot, Gauge, MemoryStick, MessageSquare, MonitorSmartphone, Puzzle, Share2, Terminal, UserRound, X } from 'lucide-react'
+import { ArrowUpRight, Bell, Bot, Mails, Gauge, MemoryStick, MessageSquare, MonitorSmartphone, Puzzle, Share2, Terminal, UserRound, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
 import { api } from '../protocol/api'
 import type { Session, SettingsInfo } from '../protocol/wire'
 import { t, useLang } from '../i18n'
-import { CHAT_PATH, PLUGINS_PATH, SHARING_PATH } from '../routes'
+import { CHAT_PATH, MESSAGES_PATH, PLUGINS_PATH, SHARING_PATH } from '../routes'
 import { useDialogFocus } from './useDialogFocus'
 import { useSlidingMarker } from './useSlidingMarker'
 import { LanguageSwitch } from './LanguageSwitch'
@@ -319,6 +319,15 @@ export function Settings({
               >
                 <MessageSquare size={13} className="vp-tab-icon shrink-0" />
                 <span className="text-vp-base">{t('grp.chat')}</span>
+                <ArrowUpRight size={12} className="ml-auto shrink-0 text-ink-3" aria-hidden="true" />
+              </a>
+              <a
+                href={MESSAGES_PATH}
+                data-testid="settings-messages-link"
+                className="vp-tab shrink-0 justify-start @xl:w-full"
+              >
+                <Mails size={13} className="vp-tab-icon shrink-0" />
+                <span className="text-vp-base">{t('grp.messages')}</span>
                 <ArrowUpRight size={12} className="ml-auto shrink-0 text-ink-3" aria-hidden="true" />
               </a>
               <a

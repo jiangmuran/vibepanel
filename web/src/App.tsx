@@ -586,6 +586,17 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
     [socket],
   )
 
+  // A session wrote to the person (docs/messages.md): said where they are
+  // looking, with the words, which a toast shows as text it did not write.
+  useEffect(
+    () =>
+      socket.onMessage((m) => {
+        if (m.toKind !== 'owner' || m.status !== 'delivered' || !m.id) return
+        showToast({ kind: 'info', key: 'msg.toast', params: { from: safeText(m.fromLabel) || t('msg.untitled') }, detail: m.text })
+      }),
+    [socket],
+  )
+
   // A session shared with somebody (docs/collab.md): the list follows the
   // socket, and what a guest did is said where the owner is looking. A guest
   // opening the invite and a guest typing are news; a suggestion is a

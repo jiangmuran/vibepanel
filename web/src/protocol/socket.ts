@@ -1,6 +1,6 @@
 import { pageIsDark } from '../components/theme'
 import { COLLAB_KINDS, decodeData, encodeData } from './wire'
-import type { ClientMessage, CollabEvent, Device, LoadTiming, PanelState, ResourceAction, ResourceAlert, ServerMessage, StateMessage, SessionNotice } from './wire'
+import type { ClientMessage, CollabEvent, Device, LoadTiming, MessageEvent, PanelState, ResourceAction, ResourceAlert, ServerMessage, StateMessage, SessionNotice } from './wire'
 
 /** What a subscriber to one session receives. */
 export interface StreamHandlers {
@@ -181,6 +181,7 @@ export class PanelSocket {
   private resourceListeners = new Set<(alert: ResourceAlert | null, acted: ResourceAction | null) => void>()
   private noticeListeners = new Set<(n: SessionNotice) => void>()
   private deviceListeners = new Set<(device: Device | null) => void>()
+  private messageListeners = new Set<(e: MessageEvent) => void>()
   private collabListeners = new Set<(e: CollabEvent) => void>()
   private errorListeners = new Set<(sessionId: string, message: string) => void>()
 
@@ -555,6 +556,22 @@ export class PanelSocket {
         for (const fn of this.deviceListeners) fn(device)
         break
       }
+      case 'message': {
+        // Rebuilt from checked fields: the label and the text are an agent's
+        // words, drawn through safeText by whoever shows them.
+        const m = msg as Partial<MessageEvent>
+        const str = (v: unknown) => (typeof v === 'string' ? v : '')
+        const e: MessageEvent = {
+          id: str(m.id),
+          fromKind: str(m.fromKind),
+          fromLabel: str(m.fromLabel),
+          toKind: str(m.toKind),
+          status: str(m.status),
+          text: str(m.text),
+        }
+        for (const fn of this.messageListeners) fn(e)
+        break
+      }
       case 'notice': {
         // Rebuilt from checked fields: the words are a session's, shown
         // through safeText by whoever draws them, and the shape is this.
@@ -704,6 +721,14 @@ export class PanelSocket {
     this.noticeListeners.add(fn)
     return () => {
       this.noticeListeners.delete(fn)
+    }
+  }
+
+  /** Called when a message moves, or the rules around messages change. */
+  onMessage(fn: (e: MessageEvent) => void) {
+    this.messageListeners.add(fn)
+    return () => {
+      this.messageListeners.delete(fn)
     }
   }
 

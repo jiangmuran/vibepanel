@@ -3715,3 +3715,87 @@ html[data-vp-dragging] * {
   }
 }
 
+
+/* ── Messages between sessions (components/messages) ───────────────────────
+   Every colour here is a token, so a theme switch redraws the graph (red
+   line 5); every meaning a colour carries is also a shape (red line 4). */
+.vp-msg-graph {
+  color: var(--vp-ink-3);
+}
+
+.vp-msg-box {
+  fill: var(--vp-surface-2);
+  stroke: var(--vp-hairline-strong);
+  stroke-width: 1;
+}
+
+.vp-msg-box[data-selected] {
+  stroke: var(--vp-accent);
+  stroke-width: 1.5;
+}
+
+.vp-msg-node {
+  background: var(--vp-surface);
+  border: 1px solid var(--vp-hairline);
+  transition: border-color 120ms ease;
+}
+
+.vp-msg-node:hover {
+  border-color: var(--vp-hairline-strong);
+}
+
+.vp-msg-node[aria-pressed='true'] {
+  border-color: var(--vp-accent);
+  box-shadow: 0 0 0 1px var(--vp-accent);
+}
+
+.vp-msg-badge {
+  min-width: 1.1rem;
+  padding: 0 0.3rem;
+  border-radius: 999px;
+  background: var(--vp-accent);
+  color: var(--vp-accent-ink, #fff);
+  font-size: 0.6875rem;
+  line-height: 1.1rem;
+  text-align: center;
+}
+
+.vp-msg-edge {
+  cursor: pointer;
+  stroke: var(--vp-ink-3);
+}
+
+.vp-msg-edge path + path {
+  transition: stroke 120ms ease;
+}
+
+.vp-msg-edge:hover,
+.vp-msg-edge[data-selected] {
+  stroke: var(--vp-accent);
+}
+
+.vp-msg-edge-refused {
+  stroke: var(--vp-state-crashed);
+}
+
+.vp-msg-count,
+.vp-msg-mark,
+.vp-msg-none {
+  font-size: 11px;
+  fill: var(--vp-ink-2);
+  stroke: none;
+}
+
+.vp-msg-mark-refused {
+  fill: var(--vp-state-crashed);
+}
+
+.vp-msg-link {
+  stroke: var(--vp-ink-3);
+  color: var(--vp-ink-2);
+}
+
+.vp-msg-chip {
+  fill: var(--vp-surface);
+  stroke: var(--vp-hairline-strong);
+}

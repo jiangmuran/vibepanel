@@ -115,6 +115,10 @@ plugins-check: build  ## Plugins: arrive, the install screen in both languages, 
 devices-check: build ## Signed-in devices: the list, a sign-in arriving as a card, signing out one and all
 	cd web && npm run check:devices
 
+.PHONY: messages-check
+messages-check: build ## Messages between sessions: shells writing to each other, the rules from the page, prompt input, a stream, MCP
+	cd web && npm run check:messages
+
 .PHONY: resources-check
 resources-check: build ## The Resources tab and a session that really runs out of memory
 	cd web && npm run check:resources

@@ -2,6 +2,11 @@ import { t, tKey, type Key as I18nKey } from '../i18n'
 import { readArchiveListing, readDBListing, type ArchiveListing, type DBListing } from './listings'
 import type {
   Device,
+  Message,
+  MessageAccept,
+  MessageGraph,
+  MessageMode,
+  MessageReach,
   ApiToken,
   AuditEntry,
   DirListing,
@@ -805,6 +810,28 @@ export const api = {
     }),
   deleteToken: (id: string) =>
     request<void>(`/api/settings/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  messageGraph: (hours = 24) => request<MessageGraph>(`/api/messages/graph?hours=${hours}`),
+  /** A party's conversation ('owner' or a session id), or the one between two. */
+  listMessages: (party: string, peer?: string) =>
+    request<Message[]>(
+      `/api/messages?party=${encodeURIComponent(party)}${peer ? `&peer=${encodeURIComponent(peer)}` : ''}`,
+    ),
+  sendMessage: (to: string, text: string, mode: MessageMode = 'inbox') =>
+    request<Message>('/api/messages', { method: 'POST', body: JSON.stringify({ to, text, mode }) }),
+  readOwnerMessages: (upTo: number) =>
+    request<{ read: number }>('/api/messages/read', { method: 'POST', body: JSON.stringify({ upTo }) }),
+  rejectMessage: (id: string) =>
+    request<void>(`/api/messages/${encodeURIComponent(id)}/reject`, { method: 'POST', body: '{}' }),
+  /** holder: a session id or 'owner'; who: a session id or 'project:<id>'. */
+  setMessageBlock: (holder: string, who: string, on: boolean) =>
+    request<void>('/api/messages/blocks', { method: 'POST', body: JSON.stringify({ holder, who, on }) }),
+  setSessionAccept: (id: string, value: MessageAccept) =>
+    request<void>('/api/messages/rules', { method: 'POST', body: JSON.stringify({ kind: 'session', id, value }) }),
+  setProjectReach: (id: string, value: MessageReach) =>
+    request<void>('/api/messages/rules', { method: 'POST', body: JSON.stringify({ kind: 'project', id, value }) }),
+  setMessageLink: (a: string, b: string, on: boolean) =>
+    request<void>('/api/messages/links', { method: 'POST', body: JSON.stringify({ a, b, on }) }),
 
   listDevices: () => request<Device[]>('/api/settings/devices'),
   removeDevice: (id: string) =>

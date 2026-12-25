@@ -31868,3 +31868,52 @@ a page with none.
 Two project rules caught the first draft, both by test: an exit animation not
 named `-out` is one `Presence` never waits for, and a line kept mounted while
 collapsed is content nobody can reach.
+
+## 2026-12-25 — Sessions write to each other
+
+Two agents on the two halves of one change coordinated through the person
+copying text between panes. Now they write to each other: `vibepanel me msg`
+from any agent, the same as MCP tools from `vibepanel me mcp`, and a page,
+`/messages`, that draws who wrote to whom and sets the rules.
+`docs/messages.md` is the design.
+
+The decisions worth keeping:
+
+- **A project is the boundary, and visibility is the isolation.** Sessions in
+  one project reach each other; two projects only once the owner links them;
+  either can be closed. `peers` lists what the rule allows and nothing else,
+  so a session in an unlinked project is not a name an agent can learn.
+  The rule is one function, `reach`, and every guard in it was removed once
+  to watch a test go red (eighteen of them, counting the ones in delivery).
+- **The owner and programs are outside the rule**, because they can already
+  type into every pane. An agent cannot change its own accept rule: opening
+  itself to prompt input is the person's decision.
+- **Prompt input only into a turn the agent said by hook was over.** Not
+  `waiting` (a permission menu, where Enter is yes) and not a heuristic
+  `done` (a shell at its prompt runs the text). Anything else queues for the
+  next hook-reported `done`, one at a time, and goes to the inbox after an
+  hour. A session with no hooks never takes prompt input, and the page says
+  so when the switch is on for one.
+- **A refusal is kept without its words.** The graph shows that somebody
+  tried and the sender learns why, and the panel keeps nothing it was asked
+  not to deliver.
+- **The words are text**, held to collab's rules: an inbox is printed into a
+  terminal and a context message is a paste, so ESC is an escape either way.
+- **A stream is long-polling, not a socket.** `pipe` on one side and
+  `wait --follow` on the other are a pipe between two agents with no new
+  listener, so there is no port for another user on the machine to reach.
+- **Two MCP servers, two commands.** The chat assistant's tools are
+  read-only; a session's include sending. `mcpToolset` keeps them apart, so
+  nobody can give the assistant a write tool by adding it to the wrong slice.
+
+What the browser check found: the first graph drew arrows as curves between
+node centres, which on a phone ran straight through the sessions between the
+two ends, and on a desktop piled the cross-project arrow's marks onto the
+in-box loop. Arrows that leave a box now go by road, out of the session's
+left side into a lane beside its box and along the street between rows. A
+layout test samples every arrow against every node it does not end at, and
+fails on the old routing.
+
+Two repository rules caught the first draft by test: Enter read without
+`isEnter`, which breaks choosing an input-method candidate, and an exported
+helper nothing else used.

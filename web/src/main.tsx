@@ -1,4 +1,4 @@
-import { StrictMode } from 'react'
+import { StrictMode, Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
 import { App } from './App'
@@ -13,6 +13,11 @@ import { SharingPage } from './components/SharingPage'
 import { PeekPage } from './components/PeekPage'
 import { routeFor } from './routes'
 import { watchSystemTheme } from './components/theme'
+
+// Its own chunk: a graph and its rules that only this page draws, which
+// every other page would otherwise download (bundle.test.ts). It is reached
+// by navigation, so the index that names the chunk is the one just served.
+const MessagesPage = lazy(() => import('./components/MessagesPage').then((m) => ({ default: m.MessagesPage })))
 
 const root = document.getElementById('root')
 if (!root) throw new Error('missing #root')
@@ -58,6 +63,16 @@ if (document.documentElement.dataset.vpUnsupported !== '1') createRoot(root).ren
     ) : route.kind === 'chat' ? (
       <ErrorBoundary label="The chat page">
         <AuthGate>{(auth, signOut) => <ChatPage auth={auth} onSignOut={signOut} />}</AuthGate>
+      </ErrorBoundary>
+    ) : route.kind === 'messages' ? (
+      <ErrorBoundary label="The messages page">
+        <AuthGate>
+          {(auth, signOut) => (
+            <Suspense fallback={null}>
+              <MessagesPage auth={auth} onSignOut={signOut} />
+            </Suspense>
+          )}
+        </AuthGate>
       </ErrorBoundary>
     ) : route.kind === 'plugins' ? (
       <ErrorBoundary label="The plugins page">

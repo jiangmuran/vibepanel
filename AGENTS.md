@@ -425,6 +425,7 @@ Each of these exists because the alternative broke something real.
   | `make restart-check` | kill the backend; the sessions and the login must outlive it |
   | `make scale-check` | two dozen sessions: snapshot size, sidebar reachability, poller |
   | `make devices-check` | signed-in devices, with several browsers and a program on one panel: the list (this browser marked, address, method, programs under their own heading), a sign-in arriving as a card that takes no focus and as a row in the open list, "It was me" and Sign out on the card with what the press did said before it leaves, a token's first use, a row removed by pressing twice with no dialog, the others signed out with and without tokens, a token refused on these routes, a phone, reduced motion, three widths in both themes and languages. That a browser is out is asked of the server with that browser's cookie |
+  | `make messages-check` | messages between sessions (`docs/messages.md`), with real shells running `vibepanel me msg` and `vibepanel me mcp`: delivered within a project, refused across one and drawn refused, a message to the person as a toast, prompt input switched on from the page and typed into the recipient's terminal, a shell without a hook never typed into, a block, a link and a closed project set from the page, a pipe and a follow as a stream, a session's token refused on the owner's routes; three widths in both themes and languages. What the rules decided is asked of the server |
   | `make resources-check` | the Resources tab and a session that really runs out of memory: isolation, modes, the question across the console, ending a process from it, the countdown, the panel answering throughout, layout at three widths. Needs a user manager for the pressure half |
   | `make fleet-check` | several panels on one machine against real systemd 252, users, ACLs and nftables, with a second container as the internet: apply and a second apply that changes nothing; the key proxy (the provider sees the host's key, a stranger 401, an instance not given the account 403, use counted); egress all, none, an allow-list through the proxy (a listed name that resolves private refused unless a prefix covers it, no way around), an exit; volumes read, write and private with files made under umask 077; git in another instance's repository; home files linked, seeded and closed; caps on the sessions' scope and not the panel; restart, a lossy change marked, rm; the settings payload and a session's environment; `vibepanel fleet` from outside the machine. Needs docker |
   | `make isolation-check` | sessions moved into a scope of their own against real systemd 249, 252 and 259 as PID 1: fresh system unit, upgrade from the old layout, a failing root step, a user unit. Needs docker |
@@ -522,6 +523,9 @@ internal/fleet/     several panels on one machine (docs/fleet.md): host.toml and
                     panel imports only its grants reader
 internal/netguard/  is this address public: one list for share-page sources
                     and the egress proxy
+internal/httpapi/messages.go  messages between sessions, the owner and programs:
+                    reach (the one rule), the four ways in, both doors
+                    (docs/messages.md)
 internal/plugins/   what a plugin may be: the manifest, the capability table,
                     the install screen, the theme lint, the bundle reader
                     (docs/plugins.md)

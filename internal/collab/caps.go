@@ -174,14 +174,21 @@ const MaxLabel = 40
 // ends the bracketed paste early and the rest arrives as keystrokes, which is
 // how a line becomes a key sequence. Refused, not stripped, so what the owner
 // approved is byte for byte what is typed.
-func CleanText(s string) (string, bool) {
+func CleanText(s string) (string, bool) { return CleanTextUpTo(s, MaxText) }
+
+// CleanTextUpTo is CleanText with another length. Messages between sessions
+// (docs/messages.md) are held to the same characters, because the one they
+// are written to is a terminal too: a message read with `vibepanel me msg`
+// is printed into the reader's pane, and one typed into its prompt is a
+// paste, so ESC is the same escape from either.
+func CleanTextUpTo(s string, max int) (string, bool) {
 	if !utf8.ValidString(s) {
 		return "", false
 	}
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.TrimRight(s, " \t\n")
 	s = strings.TrimLeft(s, "\n")
-	if strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > MaxText {
+	if strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > max {
 		return "", false
 	}
 	for _, r := range s {

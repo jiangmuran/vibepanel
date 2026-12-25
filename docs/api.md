@@ -544,7 +544,8 @@ A session's own door (`docs/cli.md`, `vibepanel me`). The credential is
 the session's derived token -- `VIBEPANEL_TOKEN` in its environment, the
 same one its state reporter uses -- as a Bearer, with the session's id in
 `X-Vibepanel-Session`; it names that one session and reaches this prefix
-and nothing else, and there is no target parameter. `GET` answers what the
+and nothing else, and no route under it reads another session (the one
+that names another is a message, below). `GET` answers what the
 session may know about itself: `{id, project, title, state, summary,
 progress, labels, pinned, exited}`. `PATCH` takes any of `title`, `state`
 (with an optional `why`, kept as a notice the chat card shows), `summary`
@@ -589,6 +590,58 @@ the session cookie: images, audio, video and text inline with `nosniff`,
 everything else -- HTML and SVG included -- as a download under
 `Content-Security-Policy: sandbox`. Audited `session.sent` with the name
 and the byte count.
+
+### `GET /api/me/v1/peers`
+### `GET /api/me/v1/msg`
+### `POST /api/me/v1/msg`
+### `GET /api/me/v1/msg/wait`
+### `POST /api/me/v1/msg/read`
+### `POST /api/me/v1/msg/{msgID}/reject`
+### `PUT /api/me/v1/msg/blocks/{who}`
+### `DELETE /api/me/v1/msg/blocks/{who}`
+
+Messages between sessions, through the session's own door
+(`docs/messages.md`). `peers` is `{me, you, peers, closed}`: the sessions
+this one may write to by the rules -- its project's, and linked projects' --
+each `{id, title, project, projectId, state, prompt, refuses, blocked}`.
+`POST msg` takes `{to, text, mode, replyTo}` as JSON, or the same fields as
+multipart with a `file` part for `mode: "file"` (16 MiB); `to` is a session
+id or `"you"`, `mode` is `inbox` (default), `context`, `file` or `stream`,
+`text` up to 8000 characters with no control characters but newline and
+tab. 201 with the message; 403 `{error, message}` when the rules refused it,
+with `message.why` one of `self`, `ended`, `project-closed`,
+`other-project`, `not-accepting`, `blocked`. A delivered message's `why`
+says where it went instead: `no-prompt`, `until-done` (queued),
+`timed-out`, `paste-failed`, `accept-closed`. `GET msg` is the inbox
+(`box=in`, `unread=1`, `after=<seq>`), `box=out` or `box=all`; the
+recipient of a file sees its server path as `file`. `wait` holds up to 25 s
+(`timeout`, `after`) and answers what arrived, marked read; four at once
+per session. `read {upTo}` marks the inbox read. `reject {why}` only by the
+recipient. `blocks/{who}` takes a session id or `project:<id>`. Rate: 30 a
+minute, 240 in stream mode, 429 with `Retry-After`. Audited
+`message.sent`, `message.refused`, `message.rejected`, `message.block`
+with byte counts, not words.
+
+### `GET /api/messages/graph`
+### `GET /api/messages`
+### `POST /api/messages`
+### `POST /api/messages/read`
+### `POST /api/messages/{msgID}/reject`
+### `POST /api/messages/blocks`
+### `POST /api/messages/rules`
+### `POST /api/messages/links`
+
+The owner's side, under the session cookie or an API token. `graph?hours=`
+(24 by default) is `{projects, sessions, links, blocks, edges, unread,
+since}` for the page. `GET` is a party's conversation (`party=owner`, a
+session id, or `program:<token id>`), or the one between two with `peer`.
+`POST` sends as the owner, or as a program under the token's name when a
+token is presented, past every rule but an ended session. `blocks {holder,
+who, on}` (holder a session id or `owner`); `rules {kind, id, value}` --
+`project`: `project` or `closed`; `session`: `inbox`, `context` or
+`closed`; `links {a, b, on}`. A session's token is not a credential here.
+Every change is a `message` event on the owner's socket; a message to the
+owner carries its words, for a toast.
 
 ### `GET /api/sessions/{id}/screen`
 
