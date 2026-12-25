@@ -1096,6 +1096,10 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// The agent itself said it finished: a turn a waiting message may be
+	// typed into (messages.go). Here and not in setSessionState, which is
+	// told the same "hook" for what the panel read off a log or the screen.
+	s.msgHookReported(req.SessionID, st)
 	s.notifyState()
 	if st != prev.State {
 		// The webhook has to be sent from here, and it was not.
@@ -1128,6 +1132,7 @@ func (s *Server) HandleInput(sessionID string) {
 		s.Detector.Input(sessionID, time.Now())
 	}
 	s.noteResourceInput(sessionID)
+	s.msgNoteKey(sessionID)
 }
 
 // HandleKey records that a viewer pressed a key in a session. Wired to
@@ -1136,6 +1141,7 @@ func (s *Server) HandleKey(sessionID string) {
 	if s.Detector != nil {
 		s.Detector.Key(sessionID, time.Now())
 	}
+	s.msgNoteKey(sessionID)
 }
 
 // outputTouchEvery is how often a printing session's last_output_at is

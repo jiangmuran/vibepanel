@@ -159,9 +159,12 @@ type MessageFilter struct {
 	// Peer, with Either: only between the two parties (FromID and ToID name
 	// one side each way).
 	PeerKind, PeerID string
-	After            int64
-	Since            int64
-	Unread           bool
+	// ID: only this message (still within the party filter above, so a
+	// party cannot look one up that it was not a side of).
+	ID     string
+	After  int64
+	Since  int64
+	Unread bool
 	// Received: only what reached the recipient. A refused message was never
 	// delivered and a queued one not yet, so neither is in an inbox.
 	Received bool
@@ -191,6 +194,10 @@ func (d *DB) ListMessages(ctx context.Context, f MessageFilter) ([]Message, erro
 			where = append(where, `from_kind = ? AND from_id = ?`)
 			args = append(args, f.FromKind, f.FromID)
 		}
+	}
+	if f.ID != "" {
+		where = append(where, `id = ?`)
+		args = append(args, f.ID)
 	}
 	if f.After > 0 {
 		where = append(where, `seq > ?`)
@@ -263,33 +270,60 @@ func (d *DB) OldestQueuedContext(ctx context.Context, sessionID string) (Message
 	return m, true, nil
 }
 
-// ExpireQueuedContext hands every context message older than cutoff that is
-// still waiting for its prompt to the inbox instead. It returns the
-// recipients, whose readers should be woken.
-func (d *DB) ExpireQueuedContext(ctx context.Context, cutoff int64, why string) ([]string, error) {
-	rows, err := d.sql.QueryContext(ctx, `SELECT DISTINCT to_id FROM messages
-		WHERE mode = ? AND status = ? AND created_at < ?`, ModeContext, MsgQueued, cutoff)
+// ExpiredQueuedContext lists the context messages older than cutoff that are
+// still waiting for a prompt. The caller decides each one, because whether
+// it may still be delivered at all is reach's question, asked again now.
+func (d *DB) ExpiredQueuedContext(ctx context.Context, cutoff int64) ([]Message, error) {
+	rows, err := d.sql.QueryContext(ctx, `SELECT `+messageColumns+` FROM messages
+		WHERE mode = ? AND status = ? AND created_at < ? ORDER BY seq LIMIT 500`, ModeContext, MsgQueued, cutoff)
 	if err != nil {
-		return nil, fmt.Errorf("store: expire queued: %w", err)
+		return nil, fmt.Errorf("store: expired queued: %w", err)
 	}
-	var who []string
+	defer rows.Close()
+	var out []Message
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err == nil {
-			who = append(who, id)
+		m, err := scanMessage(rows)
+		if err != nil {
+			return nil, fmt.Errorf("store: scan message: %w", err)
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// RefuseMessage turns a message that was waiting into a refusal, and forgets
+// its words, as a refusal at the door would never have kept them.
+func (d *DB) RefuseMessage(ctx context.Context, id, why string) error {
+	_, err := d.sql.ExecContext(ctx, `UPDATE messages SET status = ?, why = ?, text = '', status_at = ? WHERE id = ?`,
+		MsgRefused, why, now(), id)
+	if err != nil {
+		return fmt.Errorf("store: refuse message: %w", err)
+	}
+	return nil
+}
+
+// MarkMessagesReadIDs marks exactly these as read: what a reader was shown,
+// and nothing that arrived around it. A queued message is delivered later
+// than its seq says, so "up to a seq" would mark one nobody saw.
+func (d *DB) MarkMessagesReadIDs(ctx context.Context, toKind, toID string, ids []string) error {
+	for _, id := range ids {
+		if _, err := d.sql.ExecContext(ctx, `UPDATE messages SET status = ?, status_at = ?
+			WHERE id = ? AND to_kind = ? AND to_id = ? AND status = ?`,
+			MsgRead, now(), id, toKind, toID, MsgDelivered); err != nil {
+			return fmt.Errorf("store: mark messages read: %w", err)
 		}
 	}
-	rows.Close()
-	if len(who) == 0 {
-		return nil, rows.Err()
-	}
-	_, err = d.sql.ExecContext(ctx, `UPDATE messages SET mode = ?, status = ?, why = ?, status_at = ?
-		WHERE mode = ? AND status = ? AND created_at < ?`,
-		ModeInbox, MsgDelivered, why, now(), ModeContext, MsgQueued, cutoff)
+	return nil
+}
+
+// CountMessageBlocks is how many a holder has made.
+func (d *DB) CountMessageBlocks(ctx context.Context, holder string) (int, error) {
+	var n int
+	err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM message_blocks WHERE holder = ?`, holder).Scan(&n)
 	if err != nil {
-		return nil, fmt.Errorf("store: expire queued: %w", err)
+		return 0, fmt.Errorf("store: count blocks: %w", err)
 	}
-	return who, nil
+	return n, nil
 }
 
 // PruneMessages forgets envelopes older than cutoff, and returns the files

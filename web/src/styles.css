@@ -3770,8 +3770,17 @@ html[data-vp-dragging] * {
 }
 
 .vp-msg-edge:hover,
+.vp-msg-edge:focus-visible,
 .vp-msg-edge[data-selected] {
   stroke: var(--vp-accent);
+  outline: none;
+}
+
+/* Selected is thicker as well as another colour (red line 4). CSS over the
+   attribute, which is the width the traffic gave it. */
+.vp-msg-edge[data-selected] .vp-msg-line,
+.vp-msg-edge:focus-visible .vp-msg-line {
+  stroke-width: 3.5;
 }
 
 .vp-msg-edge-refused {

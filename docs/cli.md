@@ -121,7 +121,7 @@ session is write to its inbox, as the project rules allow (`me msg`,
 | `me msg send <id\|you> <text> [--mode inbox\|context\|stream] [--file f] [--reply id]` | a message to another session or to the person; `context` is typed into its prompt after its turn, if its owner allows that |
 | `me msg reply <id> <text>` | to whoever wrote that message |
 | `me msg inbox [--all]` / `me msg out` | what arrived (marked read as printed) / what was sent and what became of it |
-| `me msg wait [--follow] [--json]` | block until something arrives; with `--follow`, one line each, for a pipe |
+| `me msg wait [--follow] [--timeout 15] [--json]` | block until something arrives; with `--follow`, one line each, for a pipe |
 | `me msg pipe <id\|you>` | each line of stdin as a stream message: with `wait --follow` on the other side, a socket between two agents |
 | `me msg reject <id> [--why "…"]` / `me msg block\|unblock <id\|project:id>` | the recipient's answers |
 | `me mcp` | the same as MCP tools over stdio: `claude mcp add vibepanel -- vibepanel me mcp` |

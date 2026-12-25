@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, LogOut } from 'lucide-react'
+import { ArrowLeft, Link2, Lock, LogOut, SquareTerminal } from 'lucide-react'
 
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { t, useLang } from '../i18n'
@@ -116,7 +116,30 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
     return () => ro.disconnect()
   }, [loaded])
 
-  const total = useMemo(() => graph?.edges.reduce((n, e) => n + e.delivered + e.refused + e.rejected + e.queued, 0) ?? 0, [graph])
+  // What is drawn: traffic with a session that has since ended is not, so
+  // it is not counted either.
+  const total = useMemo(() => {
+    if (!graph) return 0
+    const live = new Set(graph.sessions.map((s) => s.id))
+    const drawn = (kind: string, id: string) => kind !== 'session' || live.has(id)
+    return graph.edges.reduce(
+      (n, e) => (drawn(e.fromKind, e.fromId) && drawn(e.toKind, e.toId) ? n + e.delivered + e.refused + e.rejected + e.queued : n),
+      0,
+    )
+  }, [graph])
+
+  // A selected session that ended, or a project archived, is gone from the
+  // graph: back to the person's inbox rather than a blank side.
+  useEffect(() => {
+    if (!graph) return
+    const gone =
+      (selected.kind === 'party' && selected.key.startsWith('s:') && !graph.sessions.some((s) => `s:${s.id}` === selected.key)) ||
+      (selected.kind === 'project' && !graph.projects.some((p) => p.id === selected.id))
+    if (gone) {
+      const id = window.setTimeout(() => setSelected({ kind: 'party', key: 'owner' }), 0)
+      return () => window.clearTimeout(id)
+    }
+  }, [graph, selected])
 
   return (
     <div data-testid="messages-page" className="h-full w-full overflow-y-auto bg-bg text-ink">
@@ -162,6 +185,11 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
             <section className="min-w-0 rounded-vp border border-hairline bg-surface">
               <div ref={box} className="overflow-x-auto p-2">
                 <Graph graph={graph} width={Math.max(width - 16, 260)} selected={selected} onSelect={setSelected} />
+                {graph.projects.length === 0 && (
+                  <p data-testid="msg-no-projects" className="px-3 pb-3 text-center text-vp-sm text-ink-3">
+                    {t('msg.noProjects')}
+                  </p>
+                )}
               </div>
               <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-hairline px-3 py-2 text-vp-sm text-ink-3">
                 <span data-testid="msg-total">{total > 0 ? t('msg.inDay', { n: total }) : t('msg.quietDay')}</span>
@@ -172,7 +200,7 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
               </footer>
             </section>
             <aside className="min-w-0 rounded-vp border border-hairline bg-surface p-4 @4xl:sticky @4xl:top-16 @4xl:max-h-[calc(100dvh-5rem)] @4xl:overflow-y-auto">
-              <Detail graph={graph} selected={selected} messages={messages} onChanged={reload} />
+              <Detail graph={graph} selected={selected} messages={messages} onChanged={reload} onSelect={setSelected} />
             </aside>
           </div>
         )}
@@ -200,6 +228,18 @@ function Legend() {
       </span>
       <span>✕ {t('msg.status.rejected')}</span>
       <span>◷ {t('msg.status.queued')}</span>
+      <span className="inline-flex items-center gap-1">
+        <SquareTerminal size={12} aria-hidden="true" />
+        {t('msg.legend.prompt')}
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <Lock size={12} aria-hidden="true" />
+        {t('msg.legend.closed')}
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <Link2 size={12} aria-hidden="true" />
+        {t('msg.links')}
+      </span>
     </span>
   )
 }

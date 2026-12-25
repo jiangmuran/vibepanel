@@ -44,11 +44,13 @@ import (
 // **Typing into another agent's prompt is opt-in, and only into a prompt.**
 // A context message is pasted and submitted, which is one agent driving
 // another. The recipient's owner turns it on per session, and even then it
-// is typed only into a session whose agent reported, by hook, that it
-// finished its turn: `waiting` may be a permission menu, where Enter is
-// "yes", and a heuristic `done` may be a shell, where Enter runs the text.
-// Anything else queues for the next such moment, and an hour later goes to
-// the inbox instead. Every other mode is read by the recipient when it
+// is typed only into a turn its agent's own hook said was over (promptReady
+// has the whole list): `waiting` may be a permission menu, where Enter is
+// "yes", and a `done` the panel read off the screen may be a shell, where
+// Enter runs the text. One message per finished turn, typed under one lock,
+// with reach asked again at the moment of typing. Anything else queues for
+// the next such turn, and an hour later goes to the inbox instead, if reach
+// still allows it at all. Every other mode is read by the recipient when it
 // chooses.
 //
 // **The words are held to the terminal's rules, in every mode.** A message
@@ -76,6 +78,15 @@ const (
 	msgWaitersPer = 4
 )
 
+// Variables, so a test can reach them without sending megabytes.
+var (
+	// msgBytesPerHour bounds the words one sender stores. At the stream
+	// rate a pipe of long lines is over a gigabyte a day, kept a fortnight.
+	msgBytesPerHour = 8 << 20
+	// msgBlocksMax bounds the blocks one holder keeps.
+	msgBlocksMax = 200
+)
+
 // Refusal reasons: what the sender is told, and what the graph shows.
 const (
 	whySelf         = "self"
@@ -97,10 +108,30 @@ type messageState struct {
 	waiters map[string]chan struct{}
 	nwait   map[string]int
 	rate    map[string][]time.Time
+	bytes   map[string][]sentBytes
 	pruned  time.Time
+
+	// typing is held while a context message is chosen and typed, so two
+	// never land in one finished turn and one is never typed twice.
+	typing sync.Mutex
+	// hookDone is when each session's agent last said, through its hook
+	// endpoint, that it finished a turn; typedAt when a message was last
+	// typed into it; keyAt when a person last pressed a key in it. In
+	// memory: after a restart nothing is typed until the next real report.
+	// changedAt is when the panel last changed its state, by any path: a
+	// hook report older than that is not about the turn on the screen.
+	hookDone  map[string]time.Time
+	changedAt map[string]time.Time
+	typedAt   map[string]time.Time
+	keyAt     map[string]time.Time
 
 	flushOnce sync.Once
 	flush     chan string
+}
+
+type sentBytes struct {
+	at time.Time
+	n  int
 }
 
 // party is one end of a message.
@@ -201,10 +232,110 @@ func (s *Server) reach(ctx context.Context, from, to party) (string, error) {
 	return "", nil
 }
 
-// promptReady is a session that may be typed into now: its agent said, by
-// hook, that it finished its turn.
-func promptReady(row store.Session) bool {
-	return !row.Exited && row.State == session.StateDone && row.StateSource == session.SourceHook
+// promptReady is a session that may be typed into now. Every condition is a
+// way Enter has been somebody else's answer:
+//
+//   - the row says done, and from the hook path; not waiting, where Enter
+//     answers a permission menu, and not a heuristic done, which a shell
+//     at its prompt also is;
+//   - its agent's own hook endpoint said so (msgHookReported), and no state
+//     change since: the source on the row is hook for what the panel read
+//     from a log or the screen too, and an unrecognised menu keeps the
+//     done it replaced;
+//   - nothing typed since that report: one message per finished turn;
+//   - no key pressed since it: a person may be half way through a line;
+//   - the pane is not back at a shell, which an agent that exited is for
+//     the two seconds before the poller notices.
+//
+// The pane is asked first and the rest after, from a row read after it:
+// asking tmux is a fork, and a row read before it is a state that may have
+// moved on by the time a message is chosen. Called with s.msg.typing held;
+// the row it returns is the one to type into.
+func (s *Server) promptReady(ctx context.Context, sessionID string) (store.Session, bool) {
+	row, err := s.DB.GetSession(ctx, sessionID)
+	if err != nil || s.Tmux == nil || !s.readyNow(row) {
+		return row, false
+	}
+	infos, err := s.Tmux.List(ctx)
+	if err != nil {
+		return row, false
+	}
+	atShell := true
+	for _, info := range infos {
+		if info.Name == row.TmuxName {
+			atShell = paneIsAtAShell(row.LaunchCommand, info.Command)
+		}
+	}
+	if atShell {
+		return row, false
+	}
+	if msgAfterPaneCheck != nil {
+		msgAfterPaneCheck()
+	}
+	row, err = s.DB.GetSession(ctx, sessionID)
+	return row, err == nil && s.readyNow(row)
+}
+
+// msgAfterPaneCheck is a test's way into the moment between the fork and
+// the second read, which is the race that read is for.
+var msgAfterPaneCheck func()
+
+// readyNow is promptReady without the pane: the row and what this file
+// was told, all of it in memory or one read.
+func (s *Server) readyNow(row store.Session) bool {
+	// The state is not asked: the report was a done, and any change since
+	// would be after it (changedAt). The source is, because a source that
+	// moves to the heuristic without the state moving changes nothing else.
+	if row.Exited || row.StateSource != session.SourceHook {
+		return false
+	}
+	s.msg.mu.Lock()
+	done, changed := s.msg.hookDone[row.ID], s.msg.changedAt[row.ID]
+	typed, key := s.msg.typedAt[row.ID], s.msg.keyAt[row.ID]
+	s.msg.mu.Unlock()
+	return !done.Before(changed) && done.After(typed) && key.Before(done)
+}
+
+// msgHookReported is the hook endpoint telling this file that an agent
+// itself reported a state. A done is a turn a message may be typed into.
+func (s *Server) msgHookReported(sessionID string, st session.State) {
+	if st != session.StateDone {
+		return
+	}
+	s.msg.mu.Lock()
+	if s.msg.hookDone == nil {
+		s.msg.hookDone = map[string]time.Time{}
+	}
+	s.msg.hookDone[sessionID] = time.Now()
+	s.msg.mu.Unlock()
+	select {
+	case s.msgFlushChan() <- sessionID:
+	default:
+		// Full: the next finished turn tries again, and an hour hands the
+		// message to the inbox whatever happens here.
+	}
+}
+
+// msgStateChanged is told of every change of a session's state, from
+// setSessionState: the poller's goroutine among others, so a map write and
+// nothing else.
+func (s *Server) msgStateChanged(sessionID string) {
+	s.msg.mu.Lock()
+	if s.msg.changedAt == nil {
+		s.msg.changedAt = map[string]time.Time{}
+	}
+	s.msg.changedAt[sessionID] = time.Now()
+	s.msg.mu.Unlock()
+}
+
+// msgNoteKey is a person typing into a session, from a viewer.
+func (s *Server) msgNoteKey(sessionID string) {
+	s.msg.mu.Lock()
+	if s.msg.keyAt == nil {
+		s.msg.keyAt = map[string]time.Time{}
+	}
+	s.msg.keyAt[sessionID] = time.Now()
+	s.msg.mu.Unlock()
 }
 
 // ── sending ───────────────────────────────────────────────────────────────
@@ -304,9 +435,12 @@ func (s *Server) resolveTo(ctx context.Context, to string) (party, error) {
 	return s.sessionParty(ctx, row), nil
 }
 
-func (s *Server) msgAdmit(from party, mode string) (int, bool) {
+func (s *Server) msgAdmit(from party, mode string, size int) (int, bool) {
 	if from.Kind == store.PartyOwner {
 		return 0, true
+	}
+	if !s.msgBytesAdmit(from, size) {
+		return 600, false
 	}
 	limit, key := msgRatePerMinute, from.key()
 	if mode == store.ModeStream {
@@ -331,6 +465,34 @@ func (s *Server) msgAdmit(from party, mode string) (int, bool) {
 	}
 	st.rate[key] = append(recent, now)
 	return 0, true
+}
+
+// msgBytesAdmit is the sender's hourly budget of stored words.
+func (s *Server) msgBytesAdmit(from party, size int) bool {
+	if size == 0 {
+		return true
+	}
+	st := &s.msg
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.bytes == nil {
+		st.bytes = map[string][]sentBytes{}
+	}
+	now := time.Now()
+	key := from.key()
+	recent, total := st.bytes[key][:0], 0
+	for _, b := range st.bytes[key] {
+		if now.Sub(b.at) < time.Hour {
+			recent = append(recent, b)
+			total += b.n
+		}
+	}
+	if total+size > msgBytesPerHour {
+		st.bytes[key] = recent
+		return false
+	}
+	st.bytes[key] = append(recent, sentBytes{at: now, n: size})
+	return true
 }
 
 // send is the one implementation behind the session's door and the owner's
@@ -370,12 +532,16 @@ func (s *Server) send(ctx context.Context, from party, req sendRequest, ip strin
 		return store.Message{}, badSend(http.StatusBadRequest, "to you, a message is inbox or stream; a file is `vibepanel me send`")
 	}
 	if req.ReplyTo != "" {
-		if _, err := s.DB.GetMessage(ctx, req.ReplyTo); err != nil {
-			return store.Message{}, badSend(http.StatusBadRequest, "replyTo names no message")
+		orig, err := s.DB.GetMessage(ctx, req.ReplyTo)
+		// A session answers only what it was a side of: an id it learned some
+		// other way is not a thread it is in.
+		if err != nil || (!from.privileged() && !(orig.FromKind == from.Kind && orig.FromID == from.ID) &&
+			!(orig.ToKind == from.Kind && orig.ToID == from.ID)) {
+			return store.Message{}, badSend(http.StatusBadRequest, "replyTo names no message of yours")
 		}
 	}
-	if retry, ok := s.msgAdmit(from, mode); !ok {
-		return store.Message{}, &sendError{status: http.StatusTooManyRequests, msg: "too many messages in a minute", retry: retry}
+	if retry, ok := s.msgAdmit(from, mode, len(text)); !ok {
+		return store.Message{}, &sendError{status: http.StatusTooManyRequests, msg: "too many messages for now", retry: retry}
 	}
 	s.msgHousekeep(ctx)
 
@@ -415,22 +581,24 @@ func (s *Server) send(ctx context.Context, from party, req sendRequest, ip strin
 		}
 		m.FileName, m.FilePath, m.FileBytes = req.fileName, path, int64(len(req.fileData))
 	case store.ModeContext:
-		switch {
-		case !from.privileged() && s.sessionAccept(ctx, to.ID) != store.AcceptContext:
+		if !from.privileged() && s.sessionAccept(ctx, to.ID) != store.AcceptContext {
 			m.Mode, m.Why = store.ModeInbox, whyNoPrompt
-		case promptReady(to.Row):
-			// Typed after the row is written, so the reply line names an id
-			// that exists by the time the agent runs it.
-			m.Status = store.MsgQueued
-		default:
+		} else {
+			// Queued, and then offered to the same path a finished turn
+			// takes: one lock, the oldest first, so this one may wait behind
+			// an older one. Written first, so the reply line names an id that
+			// exists by the time the agent runs it.
 			m.Status, m.Why = store.MsgQueued, whyUntilDone
 		}
 	}
 	if err := s.DB.AddMessage(ctx, &m); err != nil {
 		return store.Message{}, err
 	}
-	if m.Mode == store.ModeContext && m.Status == store.MsgQueued && m.Why == "" {
-		m = s.typeIn(ctx, to.Row, m)
+	if m.Mode == store.ModeContext && m.Status == store.MsgQueued {
+		s.typeQueued(ctx, to.ID)
+		if now, err := s.DB.GetMessage(ctx, m.ID); err == nil {
+			m = now
+		}
 	}
 	s.audit(ctx, "message.sent", from.key(), ip, fmt.Sprintf("%s to %s, %s, %d bytes", from.key(), to.key(), m.Mode, len(m.Text)+int(m.FileBytes)))
 	s.wakeReader(to.key())
@@ -454,15 +622,28 @@ func (s *Server) writeMessageFile(msgID, name string, data []byte) (string, erro
 }
 
 // contextFrame is what is typed above a context message: who it is from and
-// how to answer. The label is cleaned again, because a session's title is
-// whatever its agent called itself.
+// how to answer. Nothing a session controls can make it read as the person:
+// a session's line always says "agent session <id>" before its title (which
+// is whatever its agent called itself, so it is quoted and cleaned again),
+// and every line of the words is quoted with "> ", so no line of them can
+// be a frame of its own.
 func contextFrame(m store.Message) string {
-	from := m.FromLabel
-	if m.FromKind == store.PartyOwner {
-		from = "the owner"
+	var from string
+	switch m.FromKind {
+	case store.PartyOwner:
+		from = "the person who runs this panel"
+	case store.PartyProgram:
+		from = fmt.Sprintf("program %q, with the panel owner's token", collab.CleanLabel(m.FromLabel))
+	default:
+		from = fmt.Sprintf("agent session %s %q, another agent and not your user", m.FromID, collab.CleanLabel(m.FromLabel))
 	}
-	return fmt.Sprintf("[vibepanel message %s from %q. Reply: vibepanel me msg reply %s \"...\"]\n%s",
-		m.ID, collab.CleanLabel(from), m.ID, m.Text)
+	var b strings.Builder
+	fmt.Fprintf(&b, "[vibepanel message %s from %s. Reply: vibepanel me msg reply %s \"...\"]", m.ID, from, m.ID)
+	for _, line := range strings.Split(m.Text, "\n") {
+		b.WriteString("\n> ")
+		b.WriteString(line)
+	}
+	return b.String()
 }
 
 // typeIn pastes a queued context message into its session's prompt and
@@ -475,10 +656,19 @@ func (s *Server) typeIn(ctx context.Context, row store.Session, m store.Message)
 	if err == nil {
 		err = s.Tmux.Keys(ctx, row.TmuxName, "Enter")
 	}
-	status, why, mode := store.MsgDelivered, "", ""
+	// Read once typed: it is in front of the agent, and an inbox that
+	// showed it again would be asking for it to be acted on twice.
+	status, why, mode := store.MsgRead, "", ""
 	if err != nil {
-		why, mode = whyPasteFailed, store.ModeInbox
+		status, why, mode = store.MsgDelivered, whyPasteFailed, store.ModeInbox
 		s.Log.Info("a message could not be typed in", "session", row.ID, "err", err)
+	} else {
+		s.msg.mu.Lock()
+		if s.msg.typedAt == nil {
+			s.msg.typedAt = map[string]time.Time{}
+		}
+		s.msg.typedAt[row.ID] = time.Now()
+		s.msg.mu.Unlock()
 	}
 	if serr := s.DB.SetMessageStatus(ctx, m.ID, status, why, mode); serr == nil {
 		m.Status, m.Why = status, why
@@ -487,20 +677,6 @@ func (s *Server) typeIn(ctx context.Context, row store.Session, m store.Message)
 		}
 	}
 	return m
-}
-
-// msgSessionDone is told of every state change; the poller's goroutine
-// calls it, so it is a non-blocking send and nothing else.
-func (s *Server) msgSessionDone(row store.Session, st session.State, src session.Source) {
-	if st != session.StateDone || src != session.SourceHook {
-		return
-	}
-	select {
-	case s.msgFlushChan() <- row.ID:
-	default:
-		// Full: the next finished turn tries again, and an hour hands the
-		// message to the inbox whatever happens here.
-	}
 }
 
 func (s *Server) msgFlushChan() chan string {
@@ -517,26 +693,70 @@ func (s *Server) msgFlushChan() chan string {
 	return s.msg.flush
 }
 
-// typeQueued types the oldest waiting context message into a session that
-// has just finished a turn: one, because typing it starts the next turn.
-func (s *Server) typeQueued(ctx context.Context, sessionID string) {
-	m, ok, err := s.DB.OldestQueuedContext(ctx, sessionID)
-	if err != nil || !ok {
-		return
-	}
-	row, err := s.DB.GetSession(ctx, sessionID)
-	if err != nil || !promptReady(row) {
-		return
-	}
-	if m.FromKind == store.PartySession && s.sessionAccept(ctx, sessionID) != store.AcceptContext {
-		if s.DB.SetMessageStatus(ctx, m.ID, store.MsgDelivered, whyNotPromptNow, store.ModeInbox) == nil {
-			m.Status, m.Why, m.Mode = store.MsgDelivered, whyNotPromptNow, store.ModeInbox
-		}
+// stillReaches asks reach again for a message that waited: a link taken
+// away, a block or a closed project since it was sent stops it as surely as
+// one made before.
+func (s *Server) stillReaches(ctx context.Context, m store.Message) string {
+	var to party
+	if m.ToKind == store.PartyOwner {
+		to = ownerParty()
 	} else {
-		m = s.typeIn(ctx, row, m)
+		row, err := s.DB.GetSession(ctx, m.ToID)
+		if err != nil {
+			return whyEnded
+		}
+		to = s.sessionParty(ctx, row)
 	}
-	s.wakeReader("s:" + sessionID)
-	s.emitMessage(m)
+	from := party{Kind: m.FromKind, ID: m.FromID, Label: m.FromLabel}
+	if m.FromKind == store.PartySession {
+		row, err := s.DB.GetSession(ctx, m.FromID)
+		if err != nil {
+			return whyEnded
+		}
+		from = s.sessionParty(ctx, row)
+	}
+	why, err := s.reach(ctx, from, to)
+	if err != nil {
+		return whyEnded
+	}
+	return why
+}
+
+// typeQueued types the oldest waiting context message into a session that
+// may be typed into now: one, because typing it starts the next turn. Under
+// the typing lock, so the check and the paste are one step.
+func (s *Server) typeQueued(ctx context.Context, sessionID string) {
+	s.msg.typing.Lock()
+	defer s.msg.typing.Unlock()
+	row, ok := s.promptReady(ctx, sessionID)
+	if !ok {
+		return
+	}
+	// Refusals do not use the turn, so the next in line is tried; bounded,
+	// so a queue of them cannot hold the lock.
+	for range 20 {
+		m, ok, err := s.DB.OldestQueuedContext(ctx, sessionID)
+		if err != nil || !ok {
+			return
+		}
+		if why := s.stillReaches(ctx, m); why != "" {
+			if s.DB.RefuseMessage(ctx, m.ID, why) == nil {
+				m.Status, m.Why, m.Text = store.MsgRefused, why, ""
+				s.emitMessage(m)
+			}
+			continue
+		}
+		if m.FromKind == store.PartySession && s.sessionAccept(ctx, sessionID) != store.AcceptContext {
+			if s.DB.SetMessageStatus(ctx, m.ID, store.MsgDelivered, whyNotPromptNow, store.ModeInbox) == nil {
+				m.Status, m.Why, m.Mode = store.MsgDelivered, whyNotPromptNow, store.ModeInbox
+			}
+		} else {
+			m = s.typeIn(ctx, row, m)
+		}
+		s.wakeReader("s:" + sessionID)
+		s.emitMessage(m)
+		return
+	}
 }
 
 // msgHousekeep is the hourly sweep, on whatever request comes first: context
@@ -545,9 +765,17 @@ func (s *Server) typeQueued(ctx context.Context, sessionID string) {
 // sender.
 func (s *Server) msgHousekeep(ctx context.Context) {
 	now := time.Now()
-	if who, err := s.DB.ExpireQueuedContext(ctx, now.Add(-msgQueueFor).Unix(), whyTimedOut); err == nil {
-		for _, sid := range who {
-			s.wakeReader("s:" + sid)
+	if expired, err := s.DB.ExpiredQueuedContext(ctx, now.Add(-msgQueueFor).Unix()); err == nil {
+		for _, m := range expired {
+			if why := s.stillReaches(ctx, m); why != "" {
+				_ = s.DB.RefuseMessage(ctx, m.ID, why)
+			} else {
+				_ = s.DB.SetMessageStatus(ctx, m.ID, store.MsgDelivered, whyTimedOut, store.ModeInbox)
+				s.wakeReader("s:" + m.ToID)
+			}
+		}
+		if len(expired) > 0 {
+			s.messagesChanged()
 		}
 	}
 	s.msg.mu.Lock()
@@ -602,7 +830,6 @@ func (s *Server) wakeReader(key string) {
 // timeout: the stream mode's other half. What it returns is marked read.
 func (s *Server) waitFor(w http.ResponseWriter, r *http.Request, p party) {
 	ctx := r.Context()
-	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
 	timeout := msgWaitMax
 	if v, err := strconv.Atoi(r.URL.Query().Get("timeout")); err == nil && v >= 0 && time.Duration(v)*time.Second < timeout {
 		timeout = time.Duration(v) * time.Second
@@ -625,21 +852,23 @@ func (s *Server) waitFor(w http.ResponseWriter, r *http.Request, p party) {
 		s.msg.mu.Unlock()
 	}()
 
+	s.msgHousekeep(ctx)
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	for {
 		// The channel before the read: a message arriving between the two
 		// closes the one already held, rather than one nobody is holding.
 		ch := s.readerChan(key)
-		// Without a seq to resume from, what has not been read: a reader
-		// starting is not asking for the history.
-		list, err := s.DB.ListMessages(ctx, store.MessageFilter{ToKind: p.Kind, ToID: p.ID, After: after, Received: true, Unread: after == 0, Limit: 100})
+		// What has not been read, rather than what came after a seq: a
+		// context message that waited is delivered later than its seq
+		// says, and a cursor would have passed it already.
+		list, err := s.DB.ListMessages(ctx, store.MessageFilter{ToKind: p.Kind, ToID: p.ID, Received: true, Unread: true, Limit: 100})
 		if err != nil {
 			s.writeStoreErr(w, err)
 			return
 		}
 		if len(list) > 0 {
-			_, _ = s.DB.MarkMessagesRead(ctx, p.Kind, p.ID, list[len(list)-1].Seq)
+			_ = s.DB.MarkMessagesReadIDs(ctx, p.Kind, p.ID, messageIDs(list))
 			writeJSON(w, http.StatusOK, s.messageViews(list, p))
 			return
 		}
@@ -668,9 +897,43 @@ func (s *Server) messageViews(list []store.Message, reader party) []messageView 
 		if m.FilePath != "" && (reader.privileged() || (m.ToKind == reader.Kind && m.ToID == reader.ID)) {
 			v.File = m.FilePath
 		}
+		// A refusal at another project's door says that it was refused and
+		// nothing about who is behind it: the title is somebody else's, and
+		// reading it back after an unlink would be a way through.
+		if !reader.privileged() && m.Status == store.MsgRefused && m.ToKind == store.PartySession && m.ToProject != reader.Project {
+			v.ToLabel, v.ToProject = "", ""
+		}
 		out = append(out, v)
 	}
 	return out
+}
+
+func messageIDs(list []store.Message) []string {
+	ids := make([]string, len(list))
+	for i, m := range list {
+		ids[i] = m.ID
+	}
+	return ids
+}
+
+// refusalSentence is the why in words, with what to do about it, for an
+// agent that will otherwise retry.
+func refusalSentence(why string) string {
+	switch why {
+	case whySelf:
+		return "a session cannot write to itself"
+	case whyEnded:
+		return "that session has ended"
+	case whyClosedHere:
+		return "messages are closed for your project or the recipient's; only the person who runs the panel opens them"
+	case whyOtherProject:
+		return "the recipient is in a project yours is not linked to; only the person who runs the panel links projects"
+	case whyNotAccepting:
+		return "the recipient takes no messages from other sessions"
+	case whyBlocked:
+		return "the recipient blocked you"
+	}
+	return why
 }
 
 // ── the page ──────────────────────────────────────────────────────────────
@@ -731,7 +994,7 @@ func (s *Server) answerSend(w http.ResponseWriter, from party, m store.Message, 
 	}
 	views := s.messageViews([]store.Message{m}, from)
 	if m.Status == store.MsgRefused {
-		writeJSON(w, http.StatusForbidden, map[string]any{"error": "refused: " + m.Why, "message": views[0]})
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "refused: " + m.Why + ": " + refusalSentence(m.Why) + ". Do not retry.", "message": views[0]})
 		return
 	}
 	writeJSON(w, http.StatusCreated, views[0])
@@ -763,9 +1026,19 @@ func (s *Server) reject(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	why := ""
 	if strings.TrimSpace(req.Why) != "" {
 		var ok bool
-		if why, ok = collab.CleanTextUpTo(req.Why, 200); !ok {
-			writeErr(w, http.StatusBadRequest, "a reason is up to 200 characters of plain text")
+		if why, ok = collab.CleanTextUpTo(req.Why, 200); !ok || strings.ContainsAny(why, "\n\t") {
+			writeErr(w, http.StatusBadRequest, "a reason is one line, up to 200 characters of plain text")
 			return
+		}
+	}
+	// The reason is words for the sender: none across a door that would not
+	// let this recipient write to it now.
+	if why != "" && !holder.privileged() && m.FromKind == store.PartySession {
+		back := m
+		back.FromKind, back.FromID, back.FromLabel, back.ToKind, back.ToID = m.ToKind, m.ToID, m.ToLabel, m.FromKind, m.FromID
+		switch s.stillReaches(ctx, back) {
+		case whyEnded, whyClosedHere, whyOtherProject:
+			why = ""
 		}
 	}
 	if err := s.DB.SetMessageStatus(ctx, m.ID, store.MsgRejected, why, ""); err != nil {
@@ -941,21 +1214,39 @@ func (s *Server) handleOwnerSend(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOwnerRead(w http.ResponseWriter, r *http.Request) {
+	s.markRead(w, r, ownerParty())
+}
+
+// markRead marks the messages a reader was shown, by id: never "everything
+// up to", which takes a message delivered late along with it.
+func (s *Server) markRead(w http.ResponseWriter, r *http.Request, p party) {
 	var req struct {
-		UpTo int64 `json:"upTo"`
+		IDs []string `json:"ids"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
-	n, err := s.DB.MarkMessagesRead(r.Context(), store.PartyOwner, "", req.UpTo)
-	if err != nil {
+	if len(req.IDs) > 500 {
+		writeErr(w, http.StatusBadRequest, "at most 500 at a time")
+		return
+	}
+	if err := s.DB.MarkMessagesReadIDs(r.Context(), p.Kind, p.ID, req.IDs); err != nil {
 		s.writeStoreErr(w, err)
 		return
 	}
-	if n > 0 {
-		s.messagesChanged()
+	s.messagesChanged()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// blockTargetExists: a block is of somebody, not a row of any string.
+func (s *Server) blockTargetExists(ctx context.Context, who string) bool {
+	kind, rest, _ := strings.Cut(who, ":")
+	if kind == "p" {
+		_, err := s.DB.GetProject(ctx, rest)
+		return err == nil
 	}
-	writeJSON(w, http.StatusOK, map[string]int64{"read": n})
+	_, err := s.DB.GetSession(ctx, rest)
+	return err == nil
 }
 
 func (s *Server) handleOwnerReject(w http.ResponseWriter, r *http.Request) {
@@ -987,6 +1278,10 @@ func (s *Server) handleOwnerBlock(w http.ResponseWriter, r *http.Request) {
 	who, ok := blockKey(req.Who)
 	if !ok || who == "s:"+holder {
 		writeErr(w, http.StatusBadRequest, `"who" is a session id or "project:<id>"`)
+		return
+	}
+	if req.On && !s.blockTargetExists(ctx, who) {
+		writeErr(w, http.StatusNotFound, "no such session or project")
 		return
 	}
 	u, _ := currentUserFrom(r)
@@ -1178,14 +1473,17 @@ func (s *Server) handleMeList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	after, _ := strconv.ParseInt(q.Get("after"), 10, 64)
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	f := store.MessageFilter{After: after, Limit: limit, Newest: after == 0}
-	switch q.Get("box") {
-	case "out":
+	unread := q.Get("unread") == "1"
+	// Unread is oldest first: the newest 200 of 300 unread, marked read up
+	// to the last, would be a hundred nobody was shown.
+	f := store.MessageFilter{After: after, Limit: limit, Newest: after == 0 && !unread, ID: q.Get("id")}
+	switch {
+	case q.Get("box") == "out":
 		f.FromKind, f.FromID = me.Kind, me.ID
-	case "all":
+	case q.Get("box") == "all" || f.ID != "":
 		f.ToKind, f.ToID, f.Either = me.Kind, me.ID, true
 	default:
-		f.ToKind, f.ToID, f.Received, f.Unread = me.Kind, me.ID, true, q.Get("unread") == "1"
+		f.ToKind, f.ToID, f.Received, f.Unread = me.Kind, me.ID, true, unread
 	}
 	list, err := s.DB.ListMessages(ctx, f)
 	if err != nil {
@@ -1222,22 +1520,7 @@ func (s *Server) handleMeWait(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMeRead(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		UpTo int64 `json:"upTo"`
-	}
-	if !decode(w, r, &req) {
-		return
-	}
-	me := s.meParty(r)
-	n, err := s.DB.MarkMessagesRead(r.Context(), me.Kind, me.ID, req.UpTo)
-	if err != nil {
-		s.writeStoreErr(w, err)
-		return
-	}
-	if n > 0 {
-		s.messagesChanged()
-	}
-	writeJSON(w, http.StatusOK, map[string]int64{"read": n})
+	s.markRead(w, r, s.meParty(r))
 }
 
 func (s *Server) handleMeReject(w http.ResponseWriter, r *http.Request) {
@@ -1256,6 +1539,23 @@ func (s *Server) handleMeBlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	on := r.Method == http.MethodPut
+	if on {
+		// Each block is a row, an audit line and a refetch on every page:
+		// on the sender's budget, bounded, and only of somebody who exists.
+		if retry, ok := s.msgAdmit(me, "", 0); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(retry))
+			writeErr(w, http.StatusTooManyRequests, "too many for now")
+			return
+		}
+		if n, err := s.DB.CountMessageBlocks(ctx, me.ID); err != nil || n >= msgBlocksMax {
+			writeErr(w, http.StatusConflict, fmt.Sprintf("at most %d blocks", msgBlocksMax))
+			return
+		}
+		if !s.blockTargetExists(ctx, who) {
+			writeErr(w, http.StatusNotFound, "no such session or project")
+			return
+		}
+	}
 	if err := s.DB.SetMessageBlock(ctx, me.ID, who, me.key(), on); err != nil {
 		s.writeStoreErr(w, err)
 		return

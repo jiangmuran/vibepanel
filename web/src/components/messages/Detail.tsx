@@ -22,11 +22,13 @@ export function Detail({
   selected,
   messages,
   onChanged,
+  onSelect,
 }: {
   graph: MessageGraph
   selected: Selection
   messages: Message[] | null
   onChanged: () => void
+  onSelect: (s: Selection) => void
 }) {
   const [error, setError] = useState('')
   const act = async (fn: () => Promise<unknown>) => {
@@ -190,7 +192,14 @@ export function Detail({
       )}
       {rules}
       {selected.kind !== 'project' && (
-        <Conversation messages={messages} holder={holder} onAct={act} />
+        <Conversation
+          messages={messages}
+          holder={holder}
+          holderName={holder === 'owner' ? t('msg.you') : safeText(sessionOf(`s:${holder}`)?.title ?? '')}
+          blocked={new Set(graph.blocks.filter((b) => b.holder === holder).map((b) => b.blocked))}
+          onAct={act}
+          onReply={(sessionId) => onSelect({ kind: 'party', key: `s:${sessionId}` })}
+        />
       )}
       {composeTo && <Compose key={composeTo.id} to={composeTo} onSent={onChanged} />}
     </div>
@@ -250,11 +259,17 @@ function Segmented({
 function Conversation({
   messages,
   holder,
+  holderName,
+  blocked,
   onAct,
+  onReply,
 }: {
   messages: Message[] | null
   holder: string
+  holderName: string
+  blocked: Set<string>
   onAct: (fn: () => Promise<unknown>) => Promise<void>
+  onReply: (sessionId: string) => void
 }) {
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000))
   useEffect(() => {
@@ -284,7 +299,7 @@ function Conversation({
           type="button"
           data-testid="msg-mark-read"
           className="vp-outline mb-2 text-vp-sm"
-          onClick={() => void onAct(() => api.readOwnerMessages(unreadToOwner[unreadToOwner.length - 1].seq))}
+          onClick={() => void onAct(() => api.readOwnerMessages(unreadToOwner.map((m) => m.id)))}
         >
           {t('msg.markRead', { n: unreadToOwner.length })}
         </button>
@@ -339,21 +354,38 @@ function Conversation({
               )}
               {toHolder && (m.status === 'delivered' || m.status === 'read' || m.status === 'queued' || sender) && (
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {holder === 'owner' && m.fromKind === 'session' && (
+                    <button type="button" data-testid="msg-reply" className="vp-outline text-vp-sm" onClick={() => onReply(m.fromId)}>
+                      {t('msg.reply')}
+                    </button>
+                  )}
                   {(m.status === 'delivered' || m.status === 'read' || m.status === 'queued') && (
                     <button type="button" data-testid="msg-reject" className="vp-outline text-vp-sm" onClick={() => void onAct(() => api.rejectMessage(m.id))}>
                       {t('msg.reject')}
                     </button>
                   )}
-                  {sender && (
-                    <button
-                      type="button"
-                      data-testid="msg-block"
-                      className="vp-outline vp-device-danger text-vp-sm"
-                      onClick={() => void onAct(() => api.setMessageBlock(holder, sender, true))}
-                    >
-                      {t('msg.block')}
-                    </button>
-                  )}
+                  {sender &&
+                    (blocked.has(sender) ? (
+                      <button
+                        type="button"
+                        data-testid="msg-unblock-row"
+                        className="vp-outline text-vp-sm"
+                        onClick={() => void onAct(() => api.setMessageBlock(holder, sender, false))}
+                      >
+                        <span aria-hidden="true">⊘ </span>
+                        {t('msg.unblock')}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="msg-block"
+                        title={t('msg.blockFor', { name: holderName || t('msg.untitled') })}
+                        className="vp-outline vp-device-danger text-vp-sm"
+                        onClick={() => void onAct(() => api.setMessageBlock(holder, sender, true))}
+                      >
+                        {t('msg.block')}
+                      </button>
+                    ))}
                 </div>
               )}
             </li>

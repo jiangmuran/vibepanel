@@ -4,6 +4,7 @@ import { Bot, KeyRound, Link2, Lock, SquareTerminal, User } from 'lucide-react'
 import type { MessageGraph } from '../../protocol/wire'
 import { t } from '../../i18n'
 import { safeText } from '../text'
+import { isEnter } from '../enter'
 import { NODE_H, layoutGraph, type LaidEdge } from './layout'
 
 /** What is selected: a party ('owner', 's:<id>', 'program:<id>'), a pair,
@@ -36,6 +37,10 @@ export function Graph({
   const lay = useMemo(() => layoutGraph(graph, width), [graph, width])
   const sessionOf = useMemo(() => new Map(graph.sessions.map((s) => [s.id, s])), [graph.sessions])
   const isSel = (key: string) => selected.kind === 'party' && selected.key === key
+  const nameOf = (key: string) => {
+    if (key === 'owner') return t('msg.you')
+    return safeText(lay.nodes.find((n) => n.key === key)?.label ?? '') || t('msg.untitled')
+  }
   const edgeSel = (e: LaidEdge) =>
     (selected.kind === 'pair' && selected.from === e.from && selected.to === e.to) ||
     (selected.kind === 'party' && (selected.key === e.from || selected.key === e.to))
@@ -43,7 +48,7 @@ export function Graph({
   return (
     <svg
       data-testid="msg-graph"
-      role="img"
+      role="group"
       aria-label={t('msg.graphLabel')}
       width={lay.width}
       height={lay.height}
@@ -102,8 +107,18 @@ export function Graph({
 
       {lay.edges.map((e) => {
         const ok = e.delivered > 0
-        const dash = !ok && e.refused > 0 ? '6 5' : !ok && e.queued > 0 ? '1.5 4' : undefined
+        // Refused only when nothing got through and something was turned
+        // away; a conversation that is only waiting is not a refusal.
+        const turnedAway = !ok && (e.refused > 0 || e.rejected > 0)
+        const dash = turnedAway ? '6 5' : !ok && e.queued > 0 ? '1.5 4' : undefined
         const w = Math.min(4, 1.25 + Math.log2(1 + e.delivered) * 0.6)
+        const counts = [
+          e.delivered > 0 && `${e.delivered} ${t('msg.status.delivered')}`,
+          e.refused > 0 && `${e.refused} ${t('msg.status.refused')}`,
+          e.rejected > 0 && `${e.rejected} ${t('msg.status.rejected')}`,
+          e.queued > 0 && `${e.queued} ${t('msg.status.queued')}`,
+        ].filter(Boolean)
+        const open = () => onSelect({ kind: 'pair', from: e.from, to: e.to })
         return (
           <g
             key={e.key}
@@ -112,12 +127,21 @@ export function Graph({
             data-to={e.to}
             data-refused={e.refused || undefined}
             data-selected={edgeSel(e) || undefined}
-            className={`vp-msg-edge ${ok ? '' : 'vp-msg-edge-refused'}`}
-            onClick={() => onSelect({ kind: 'pair', from: e.from, to: e.to })}
+            className={`vp-msg-edge ${turnedAway ? 'vp-msg-edge-refused' : ''}`}
+            role="button"
+            tabIndex={0}
+            aria-label={`${nameOf(e.from)} → ${nameOf(e.to)}: ${counts.join(', ')}`}
+            onClick={open}
+            onKeyDown={(ev) => {
+              if (isEnter(ev) || ev.key === ' ') {
+                ev.preventDefault()
+                open()
+              }
+            }}
           >
             {/* A wide invisible stroke to click, under the drawn one. */}
             <path d={e.d} fill="none" stroke="transparent" strokeWidth={14} />
-            <path d={e.d} fill="none" strokeWidth={w} strokeDasharray={dash} markerEnd="url(#vp-msg-arrow)" />
+            <path d={e.d} fill="none" strokeWidth={w} strokeDasharray={dash} markerEnd="url(#vp-msg-arrow)" className="vp-msg-line" />
             <g transform={`translate(${e.mid.x} ${e.mid.y})`}>
               {e.delivered > 1 && (
                 <text className="vp-msg-count" textAnchor="middle" dy="-6">
@@ -168,7 +192,7 @@ export function Graph({
               )}
               {s?.accept === 'closed' && <Lock size={12} className="shrink-0 text-ink-2" aria-label={t('msg.accept.closed')} />}
               {unread > 0 && (
-                <span data-testid="msg-unread" className="vp-msg-badge tabular shrink-0">
+                <span data-testid="msg-unread" aria-label={t('msg.unread', { n: unread })} className="vp-msg-badge tabular shrink-0">
                   {unread}
                 </span>
               )}

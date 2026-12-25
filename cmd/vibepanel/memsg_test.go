@@ -58,3 +58,34 @@ func TestAMessageToolAnswersWithThePanelsReply(t *testing.T) {
 		}
 	}
 }
+
+// What a program prints becomes lines the panel takes: escapes out, a
+// carriage return a break, other controls out, long lines in pieces.
+func TestAPipeSendsWhatAProgramPrints(t *testing.T) {
+	got := pipeLines("\x1b[31mred\x1b[0m and \x1b]0;title\x07plain\rprogress 50%\x08\n")
+	if len(got) != 2 || got[0] != "red and plain" || got[1] != "progress 50%" {
+		t.Fatalf("%q", got)
+	}
+	long := pipeLines(strings.Repeat("字", 8001) + "\n")
+	if len(long) != 2 || len([]rune(long[0])) != 8000 || long[1] != "字" {
+		t.Fatalf("a long line: %d pieces", len(long))
+	}
+	if blank := pipeLines("  \t \n"); len(blank) != 0 {
+		t.Fatalf("a blank line: %q", blank)
+	}
+}
+
+// Help is help everywhere, and never taken for an id.
+func TestAFlagIsNeverATarget(t *testing.T) {
+	for _, sub := range []string{"pipe", "block", "unblock"} {
+		if _, err := oneTarget(sub, []string{"--help"}); err != errHelped {
+			t.Fatalf("%s --help: %v", sub, err)
+		}
+		if _, err := oneTarget(sub, []string{"-x"}); err == nil || err == errHelped {
+			t.Fatalf("%s -x taken as an id", sub)
+		}
+	}
+	if err := cmdMe([]string{"msg", "help"}); err != nil {
+		t.Fatalf("help without a session's environment: %v", err)
+	}
+}

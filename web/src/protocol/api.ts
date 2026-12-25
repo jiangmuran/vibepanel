@@ -819,8 +819,9 @@ export const api = {
     ),
   sendMessage: (to: string, text: string, mode: MessageMode = 'inbox') =>
     request<Message>('/api/messages', { method: 'POST', body: JSON.stringify({ to, text, mode }) }),
-  readOwnerMessages: (upTo: number) =>
-    request<{ read: number }>('/api/messages/read', { method: 'POST', body: JSON.stringify({ upTo }) }),
+  /** Exactly these: a message delivered late is not taken with them. */
+  readOwnerMessages: (ids: string[]) =>
+    request<void>('/api/messages/read', { method: 'POST', body: JSON.stringify({ ids }) }),
   rejectMessage: (id: string) =>
     request<void>(`/api/messages/${encodeURIComponent(id)}/reject`, { method: 'POST', body: '{}' }),
   /** holder: a session id or 'owner'; who: a session id or 'project:<id>'. */

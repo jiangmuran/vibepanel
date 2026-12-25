@@ -610,15 +610,20 @@ id or `"you"`, `mode` is `inbox` (default), `context`, `file` or `stream`,
 `text` up to 8000 characters with no control characters but newline and
 tab. 201 with the message; 403 `{error, message}` when the rules refused it,
 with `message.why` one of `self`, `ended`, `project-closed`,
-`other-project`, `not-accepting`, `blocked`. A delivered message's `why`
+`other-project`, `not-accepting`, `blocked`, and `error` the same in a
+sentence; a refusal at another project's door names no recipient.
+`replyTo` is a message this session sent or received. A delivered message's `why`
 says where it went instead: `no-prompt`, `until-done` (queued),
 `timed-out`, `paste-failed`, `accept-closed`. `GET msg` is the inbox
-(`box=in`, `unread=1`, `after=<seq>`), `box=out` or `box=all`; the
-recipient of a file sees its server path as `file`. `wait` holds up to 25 s
-(`timeout`, `after`) and answers what arrived, marked read; four at once
-per session. `read {upTo}` marks the inbox read. `reject {why}` only by the
-recipient. `blocks/{who}` takes a session id or `project:<id>`. Rate: 30 a
-minute, 240 in stream mode, 429 with `Retry-After`. Audited
+(`box=in`; `unread=1` is oldest first), `box=out`, `box=all`, or one
+message with `id=` that this session was a side of; at most 200 (`limit`
+up to 500); the recipient of a file sees its server path as `file`.
+`wait` holds up to 25 s (`timeout`) and answers what is unread, marked
+read; four at once per session. `read {ids}` marks exactly those read.
+`reject {why}` only by the recipient, the reason one line of 200
+characters. `blocks/{who}` takes a session id or `project:<id>` that
+exists, 200 a session. Rate: 30 a minute, 240 in stream mode, 8 MiB of
+words an hour; 429 with `Retry-After`. Audited
 `message.sent`, `message.refused`, `message.rejected`, `message.block`
 with byte counts, not words.
 
@@ -636,7 +641,7 @@ The owner's side, under the session cookie or an API token. `graph?hours=`
 since}` for the page. `GET` is a party's conversation (`party=owner`, a
 session id, or `program:<token id>`), or the one between two with `peer`.
 `POST` sends as the owner, or as a program under the token's name when a
-token is presented, past every rule but an ended session. `blocks {holder,
+token is presented, past every rule but an ended session. `read {ids}`. `blocks {holder,
 who, on}` (holder a session id or `owner`); `rules {kind, id, value}` --
 `project`: `project` or `closed`; `session`: `inbox`, `context` or
 `closed`; `links {a, b, on}`. A session's token is not a credential here.

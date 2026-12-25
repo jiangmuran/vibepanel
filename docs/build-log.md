@@ -31917,3 +31917,40 @@ fails on the old routing.
 Two repository rules caught the first draft by test: Enter read without
 `isEnter`, which breaks choosing an input-method candidate, and an exported
 helper nothing else used.
+
+Two audits before the pull request, one on security and one playing an agent
+told to use it, found these, each now a test that the old code fails:
+
+- **A queued message outlived the rule that would refuse it.** Unlink the
+  projects, block the sender, close its project: the message was still typed
+  in at the next turn. Reach is asked again at the turn and at the hour.
+- **Two messages could be submitted into one finished turn**, the second
+  Enter landing on whatever the first started, and the background flush could
+  type the one `send` had just written. One lock, one message a turn.
+- **"By hook" was not by hook.** The row says `hook` for states the panel
+  read from a log or the screen, and an unrecognised menu keeps the `done`
+  it replaced. Readiness is now the hook endpoint's own report, newer than
+  the last state change, with no key pressed since and the pane not at a
+  shell. Moving the pane check before a second read of the row came from a
+  test that failed one run in three: the flush read the row, forked tmux,
+  and typed a message that arrived during the fork on a verdict the row no
+  longer supported.
+- **A session titled "the owner" framed its words as the owner's**, and a
+  line of its words could be a frame. The frame names the kind and id first
+  and quotes every line.
+- **Refusals named the recipient**: its title and project, readable again
+  after an unlink. They name nobody now.
+- **Inboxes lost messages**: the newest 200 were listed and everything up to
+  the last marked read, and a follower's cursor passed a message delivered
+  late. Unread is oldest first and marked by id.
+- Smaller: blocks of nobody, unbounded; a reason that could forge an outbox
+  line; replies into other threads; no byte budget; `pipe` dying on colour
+  codes; `block --help` blocking `--help`; refusals as bare codes, which an
+  agent retries. Codex needs `env_vars` to pass the session's environment to
+  an MCP server.
+
+One measurement to keep: the first mutation run of the new guards was 33 red
+out of 33, which was the run being wrong rather than the tests being good.
+`systemd-run --user` could not reach the user bus without `XDG_RUNTIME_DIR`,
+every mutant "failed" before compiling, and the script counted that as red.
+The script now runs the unmutated code first and stops if that is not green.

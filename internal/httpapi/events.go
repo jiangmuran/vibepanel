@@ -82,9 +82,9 @@ func (s *Server) setSessionState(ctx context.Context, prev store.Session,
 		return nil
 	}
 	s.noteTransition(prev, st, time.Now())
-	// A context message waiting for this session's next finished turn
-	// (messages.go). A non-blocking send, like everything else here.
-	s.msgSessionDone(prev, st, src)
+	// A hook report older than this is not about the turn now on the
+	// screen (messages.go, promptReady).
+	s.msgStateChanged(prev.ID)
 	// The chat bridge has the same contract as the event queue: a struct and
 	// a non-blocking send, never a wait on the far side.
 	if s.Chat != nil {
