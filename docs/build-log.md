@@ -32077,3 +32077,46 @@ Claude its subagent continuation, and the row says so.
 
 A typing request also goes to the owner's phone, as a card with buttons,
 through the same answer a page uses. 微信 has no buttons and gets nothing.
+
+## 2026-12-26 — One list of what the panel writes into agents
+
+By v1.70.0 the panel wrote into an agent's home for five reasons (state
+hooks, the pi/omp extension and the opencode plugin, Codex's MCP block,
+the share skill, Claude Code's tuned keys and its denied tools), and each
+one was a settings section of its own: four shapes of status, four words
+for "installed", four places to look when a session's state was still
+being guessed. The next feature that needs a file in an agent's home
+(mounting a folder from the browser's machine, #73) would have been a
+fifth. So there is one registry now, `internal/agentkit`, and one page,
+`/agents`, framed like the sharing page. `docs/agents.md` is the design.
+
+The registry keeps the writers where they were and adds the contract
+around them: words in both languages under the page's prose budget, a
+status in one vocabulary (on, off, stale, foreign, blocked, follows,
+broken, each with a shape), and a preview of the exact text. Every write
+on the page goes through a review of that text and the files it changes
+before anything is touched.
+
+Two things the old sections could not say, the new list says because it
+had to be asked of every entry:
+
+- **What actually reported.** Each agent's card counts its running
+  sessions and how many a hook has reached. "Installed" was a file read.
+  This count is the first thing on the page that knows whether hooks
+  work.
+- **Whether fleet would share the file.** The first run of the test that
+  holds `panelWrites` to the registry failed: opencode's plugin file was
+  never in it, so `.config/opencode/plugin/vibepanel.js` could be linked
+  into several instances' homes.
+
+A partial install was another catch. `hooks.Status.Installed` for Claude
+means "any one event is ours", which the snapshot's notice wants and the
+page does not. With `Stop` edited out by hand, the page said On. The
+registry now compares Claude's events against the full list the way the
+other agents already did.
+
+`vibepanel agents off --all` is the shell's way back, and it works when the
+panel will not start. It reads the same list and skips the one-way entry
+(tuned keys replace values, and only the backup has the old ones).
+`/settings/message-tools` was folded into the new route a day after it
+shipped. The tour's routes stay.

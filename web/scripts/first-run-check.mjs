@@ -221,7 +221,7 @@ try {
 
     // "Continue in settings" opens Settings from inside the tour. It has to
     // land above the tour's backdrop, or it is there and cannot be clicked.
-    await page.locator('[data-testid="tour-to-shareskill"]').click()
+    await page.locator('[data-testid="tour-to-reporting"]').click()
     await sleep(800)
     const onTop = await page.evaluate(() => {
       const d = document.querySelector('[data-testid="settings"]')

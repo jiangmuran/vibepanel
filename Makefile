@@ -119,6 +119,10 @@ devices-check: build ## Signed-in devices: the list, a sign-in arriving as a car
 messages-check: build ## Messages between sessions: shells writing to each other, the rules from the page, prompt input, a stream, MCP
 	cd web && npm run check:messages
 
+.PHONY: agents-check
+agents-check: build ## The Agents page: review before a write, on and off, a foreign entry, what reported, layout, agents off --all
+	cd web && npm run check:agents
+
 .PHONY: resources-check
 resources-check: build ## The Resources tab and a session that really runs out of memory
 	cd web && npm run check:resources

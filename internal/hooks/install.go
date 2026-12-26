@@ -729,3 +729,16 @@ func entriesFor(hooks map[string]any, event, scriptPath string) bool {
 	}
 	return false
 }
+
+// ClaudeEvents is every Claude Code event the panel installs a hook for,
+// sorted. Status.Installed is true when any one of them is the panel's,
+// which the snapshot's notice wants; the Agents page wants all of them, and
+// compares against this.
+func ClaudeEvents() []string {
+	out := make([]string, 0, len(events))
+	for e := range events {
+		out = append(out, e)
+	}
+	sort.Strings(out)
+	return out
+}

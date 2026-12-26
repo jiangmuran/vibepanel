@@ -5795,71 +5795,13 @@ answerSignIns(browser)
     }
     await page.screenshot({ path: join(SHOTS, 'settings.png') })
 
-    // What it would write has to be readable before agreeing to it, and it
-    // has to be valid JSON — a snippet that does not parse is worse than none.
+    // What the panel writes into agents is the Agents page now, and
+    // agents-check drives it; here only that the settings group still
+    // leads there.
     await settingsGroup(page, 'agents')
-    await page.locator('[data-testid="hooks-preview"]').click()
-    await sleep(400)
-    const snippet = await page.locator('[data-testid="hooks-status"] pre').first().innerText().catch(() => '')
-    try {
-      JSON.parse(snippet)
-    } catch {
-      note('FAIL', 'settings', `the hook snippet is not valid JSON: ${JSON.stringify(snippet.slice(0, 200))}`)
-    }
-
-
-    // ── which agents the reporting section offers ──────────────────────────
-    //
-    // A tick list, and the thing worth driving is that it is the *setting*
-    // that decides the rows: the panel knows five agents and offers three
-    // until told otherwise. Nothing in this file had ever clicked one of
-    // these, so a checkbox that did not save, or saved and did not change the
-    // rows, would have gone out green.
     {
-      // The block's testid is the row's own: claude's is `hooks`, and the
-      // others are `<agent>-hooks`.
-      const rowFor = (testid) => page.locator(`[data-testid="${testid}-block"]`)
-      const kimiBefore = await rowFor('kimi-hooks').isVisible().catch(() => false)
-      const claudeBefore = await rowFor('hooks').isVisible().catch(() => false)
-      if (kimiBefore || !claudeBefore) {
-        note('FAIL', 'reporting',
-          `a panel nobody has configured shows claude=${claudeBefore} kimi=${kimiBefore}; ` +
-          'it should offer claude, codex and opencode and no more')
-      } else {
-        note('PASS', 'reporting', 'the default three agents are offered and the other two are not')
-      }
-
-      await page.locator('[data-testid="hook-agent-kimi"]').click()
-      await sleep(700)
-      if (!(await rowFor('kimi-hooks').isVisible().catch(() => false))) {
-        note('FAIL', 'reporting', 'ticking Kimi Code did not put its row on the page')
-      } else {
-        // And it is the server that remembers, not this tab: the settings
-        // dialog is reopened from a fresh load below.
-        await page.reload()
-        await sleep(1500)
-        await page.locator('[data-testid="settings-open"]').click()
-        await sleep(900)
-        await settingsGroup(page, 'agents')
-        const stillThere = await rowFor('kimi-hooks').isVisible().catch(() => false)
-        const stillTicked = await page
-          .locator('[data-testid="hook-agent-kimi"]')
-          .isChecked()
-          .catch(() => false)
-        if (!stillThere || !stillTicked) {
-          note('FAIL', 'reporting',
-            `after a reload the Kimi row is ${stillThere ? 'there' : 'gone'} and the tick is ` +
-            `${stillTicked ? 'on' : 'off'}; the setting did not reach the server`)
-        } else {
-          note('PASS', 'reporting', 'a ticked agent survives a reload')
-        }
-        // Put it back, so the rest of this run sees the panel it expects.
-        await page.locator('[data-testid="hook-agent-kimi"]').click()
-        await sleep(700)
-        if (await rowFor('kimi-hooks').isVisible().catch(() => false)) {
-          note('FAIL', 'reporting', 'unticking Kimi Code left its row on the page')
-        }
-      }
+      const href = await page.locator('[data-testid="agents-open"]').getAttribute('href').catch(() => null)
+      if (href !== '/agents') note('FAIL', 'settings', `the agents group leads to ${JSON.stringify(href)}, expected /agents`)
     }
 
     // ── webhooks ───────────────────────────────────────────────────────────
@@ -5914,72 +5856,6 @@ answerSignIns(browser)
     const discardWebhook = page.locator('[data-testid="confirm-yes"]')
     if (await discardWebhook.waitFor({ state: 'visible', timeout: 1000 }).then(() => true, () => false)) await discardWebhook.click()
     await sleep(600)
-
-    const installBtn = page.locator('[data-testid="hooks-install"]')
-    if (await installBtn.isVisible().catch(() => false)) {
-      await installBtn.click()
-      let installed = false
-      for (let i = 0; i < 25; i++) {
-        if (await page.locator('[data-testid="hooks-remove"]').isVisible().catch(() => false)) {
-          installed = true
-          break
-        }
-        await sleep(400)
-      }
-      if (!installed) {
-        note('FAIL', 'settings', 'installing the hooks did not change the state')
-      } else {
-        // Installing hooks does nothing to the sessions already open, because
-        // an agent reads them when it starts — and in a panel built for a
-        // dozen long-lived agents, that is all of them. Without a word about
-        // it the status says installed, every state stays guessed, and there
-        // is nothing on screen connecting the two.
-        //
-        // Claude Code cannot explain it either. Its own instruction, in the
-        // binary: "Tell the user to open `/hooks` once (reloads config) or
-        // restart — you can't do this yourself".
-        const noteShown = await page
-          .locator('[data-testid="hooks-restart-note"]')
-          .isVisible()
-          .catch(() => false)
-        if (!noteShown) {
-          note('FAIL', 'settings',
-            'installing hooks says nothing about the sessions already running, which ' +
-            'will keep guessing until each one reloads or restarts')
-        }
-        const statusText = await page.locator('[data-testid="hooks-status"]').innerText().catch(() => '')
-        if (/reporting \d+ events/.test(statusText)) {
-          note('FAIL', 'settings',
-            'the status claims the hooks are reporting; the panel has read a file and ' +
-            'heard from nothing, and for every open session it is not true')
-        }
-
-        // Removable, or it is a change to somebody's configuration with no way
-        // back.
-        await page.locator('[data-testid="hooks-remove"]').click()
-        let removed = false
-        for (let i = 0; i < 25; i++) {
-          if (await page.locator('[data-testid="hooks-install"]').isVisible().catch(() => false)) {
-            removed = true
-            break
-          }
-          await sleep(400)
-        }
-        if (!removed) note('FAIL', 'settings', 'the hooks could not be removed again')
-      }
-    }
-
-    // The hook install must have landed in the throwaway home, not the real
-    // one. Getting this wrong edits the machine's actual agent configuration,
-    // which is what happened the first time this check ran.
-    const settingsPathShown = await page
-      .locator('[data-testid="hooks-status"]')
-      .innerText()
-      .catch(() => '')
-    if (!settingsPathShown.includes(FAKE_HOME)) {
-      note('FAIL', 'settings',
-        `the hooks target is outside the throwaway home: ${JSON.stringify(settingsPathShown.slice(0, 200))}`)
-    }
 
     await settingsGroup(page, 'panel')
     const status = await page.locator('[data-testid="settings-status"]').innerText().catch(() => '')

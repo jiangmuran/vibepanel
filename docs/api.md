@@ -1200,15 +1200,20 @@ viewer outside a project".
 ### `GET /api/settings/share-skill`
 ### `POST /api/settings/share-skill`
 ### `DELETE /api/settings/share-skill`
-### `GET /api/settings/message-tools`
-### `POST /api/settings/message-tools`
+### `GET /api/settings/agents`
+### `GET /api/settings/agents/{agent}/{kind}`
+### `POST /api/settings/agents/{agent}/{kind}`
 
-What the panel wrote for session messages (docs/messages.md, "Installing"):
-Codex's MCP block in `config.toml` and Claude Code's own `SendMessage` and
-`ListAgents` denied in `settings.json`. `POST` takes `{"item": "codex-mcp" |
-"claude-own-tools", "on": bool}`; each write backs the file up first. A
-vibepanel MCP server the panel did not write is a 409, and turning Claude's
-pair back on removes only the entries the panel added.
+Everything the panel writes into every agent, as one list (docs/agents.md).
+The list answers with the reporter script and binary a stale entry is
+measured against, the home directory, and per agent: found on this machine,
+running sessions and how many a hook has reached, and one item per
+integration (`kind`, words in both languages, `state`, `files`, a note).
+`GET` on one item is its preview: the exact text a write would put there.
+`POST` takes `{"on": bool}` and answers with that agent's card. Each write
+backs an existing file up first. A foreign entry is a 409, and so is turning
+off a one-way item (`tune`) or switching `talk`, which follows `state`.
+`/api/settings/message-tools` was folded into these.
 
 ### `GET /api/settings/tokens`
 ### `POST /api/settings/tokens`

@@ -89,9 +89,6 @@ export const SETTINGS_SECTIONS = [
   'accounts',
   'profiles',
   'reporting',
-  'tune',
-  'shareskill',
-  'msgtools',
   'paste',
   'archive',
   'ephemeral',
@@ -137,20 +134,10 @@ export const SECTION_GROUP: Record<SettingsSection, SettingsGroup> = {
   // made here first.
   accounts: 'sessions',
   profiles: 'sessions',
-  // The three things the panel writes into an agent's own configuration. The
-  // sidebar's "states are being guessed" notice asks for `reporting` and
-  // lands here.
+  // What the panel writes into the agents: one line and the way to the
+  // Agents page. The sidebar's "states are being guessed" notice asks for
+  // `reporting` and lands here.
   reporting: 'agents',
-  // Beside reporting, because both edit the same file in somebody else's home
-  // directory and the question "what is the panel allowed to write into my
-  // agent's configuration" is one question, not two.
-  tune: 'agents',
-  // Beside reporting and tune: all three are optional integrations the panel
-  // writes inside the user's coding-agent home directories.
-  shareskill: 'agents',
-  // The same question again: what the panel writes into an agent's home so
-  // that sessions can write to each other.
-  msgtools: 'agents',
   // Where a screenshot pasted into a terminal goes: about what a session
   // does, and next to the other things that write outside the panel.
   paste: 'sessions',

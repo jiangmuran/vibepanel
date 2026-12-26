@@ -322,7 +322,7 @@ function TuneStep({ onOpenSettings }: StepProps) {
         </>
       )}
       {err && <p className="mt-2 text-vp-sm text-state-crashed">{err}</p>}
-      <More to="tune" onOpenSettings={onOpenSettings} />
+      <More to="reporting" onOpenSettings={onOpenSettings} />
     </>
   )
 }
@@ -405,7 +405,7 @@ function ShareSkillStep({ onOpenSettings }: StepProps) {
         </div>
       )}
       {err && <p className="mt-2 text-vp-sm text-state-crashed">{err}</p>}
-      <More to="shareskill" onOpenSettings={onOpenSettings} />
+      <More to="reporting" onOpenSettings={onOpenSettings} />
     </>
   )
 }

@@ -2933,11 +2933,42 @@ export interface CollabEvent {
   text: string
 }
 
-/** GET/POST /api/settings/message-tools: what the panel wrote for session messages. */
-export interface MessageToolsStatus {
-  codexMcp: { installed: boolean; stale: boolean; foreign: boolean; path: string }
-  claudeDenied: string[]
-  claudeByPanel: string[]
-  claudePath: string
-  claudeError?: string
+/** One thing the panel writes into an agent (internal/agentkit). */
+export type AgentKind = 'state' | 'talk' | 'mcp' | 'skill' | 'tune' | 'deny'
+/** Its status, in the one vocabulary every surface draws. */
+export type AgentItemState = 'on' | 'off' | 'stale' | 'foreign' | 'blocked' | 'follows' | 'broken'
+
+export interface AgentItem {
+  kind: AgentKind
+  title: string
+  titleZh: string
+  what: string
+  whatZh: string
+  cost?: string
+  costZh?: string
+  state: AgentItemState
+  files: string[]
+  note?: string
+  noteZh?: string
+  error?: string
+  switch: boolean
+  oneWay: boolean
+}
+
+export interface AgentView {
+  id: string
+  name: string
+  detected: boolean
+  /** Running sessions of this agent, and how many a hook has reported for. */
+  sessions: number
+  reporting: number
+  items: AgentItem[]
+}
+
+/** GET /api/settings/agents. */
+export interface AgentsStatus {
+  script: string
+  binary: string
+  home: string
+  agents: AgentView[]
 }

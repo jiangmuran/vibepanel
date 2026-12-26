@@ -138,7 +138,8 @@ func TestTheFilesThePanelWritesAreNeverShared(t *testing.T) {
 	for _, rel := range []string{".claude", ".claude/settings.json", ".claude.json", ".codex/hooks.json",
 		".kimi-code/config.toml", ".zcode/cli/config.json", ".claude/projects/x", ".local/share/vibepanel",
 		".gemini", ".gemini/config", ".gemini/config/hooks.json",
-		".pi/agent/extensions", ".omp/agent", ".omp/agent/extensions/vibepanel.ts"} {
+		".pi/agent/extensions", ".omp/agent", ".omp/agent/extensions/vibepanel.ts",
+		".config/opencode/plugin/vibepanel.js"} {
 		if err := checkHomeShareable(rel, Read); err == nil {
 			t.Errorf("%s may be shared", rel)
 		}

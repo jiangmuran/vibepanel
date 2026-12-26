@@ -201,17 +201,17 @@ Claude and Codex are configured by different mechanisms and fail separately, so
 check which one is quiet before assuming the panel is at fault.
 
 Codex reports through its own hooks in `~/.codex/hooks.json` (or
-`$CODEX_HOME/hooks.json`). Settings → Agents → State reporting says three things about
+`$CODEX_HOME/hooks.json`). The Agents page (`/agents`) says three things about
 it, in the order they go wrong:
 
 1. **Installed** -- every event has the panel's hook. If it says the old
-   `notify` line is still there, press install again: that line reports
-   `waiting` and nothing else.
+   `notify` line is still there, the row reads "Needs updating": press
+   Update, which takes that line out. It reports `waiting` and nothing else.
 2. **Trusted** -- Codex runs a hook from a user's `hooks.json` only after `/hooks`
    in Codex has trusted it. The panel reads whether Codex recorded a decision
    (`[hooks.state."…"]` tables with a `trusted_hash` in `config.toml`) and never
    writes one. Until then Codex ignores the hooks silently.
-3. **Reporting** -- "m of n running Codex sessions have reported". This is the
+3. **Reporting** -- the card's proof line, "n running, m not reporting". This is the
    one that settles it: a hook trusted and then changed (a moved data
    directory changes the command) reads as trusted in the file and as
    *modified* in Codex, which does not run it.
@@ -276,7 +276,7 @@ What each symptom was, when it was measured:
 
 ## Kimi Code, zcode, agy, pi and omp sessions never report their state
 
-Each is wired through Settings → Agents → State reporting like the other agents,
+Each is wired through the Agents page (`/agents`) like the other agents,
 each into its own file, and each fails separately:
 
 - Kimi Code: `[[hooks]]` blocks appended to `~/.kimi-code/config.toml`
@@ -329,13 +329,14 @@ reader did not recognise what was drawn -- a new release moved something.
 are in `internal/session/agentscreen.go`, and a new capture belongs in
 `internal/session/testdata/screens/`.
 
-If an agent has no row on that page at all, it is not turned off -- it is not
-being offered. Settings → Agents → State reporting lists Claude Code, Codex
-and opencode on a fresh panel, and adds by itself any agent a session on this
-panel runs or was started as (`reporting.agentsHidden` in the settings table
-is what somebody unticked, and keeps it off). The ticks below the rows add any
-other. An agent whose hooks are already installed keeps its row whatever the
-ticks say, so this cannot hide hooks the panel has written.
+If an agent has no card on that page, it was not found on this machine:
+neither its command on the panel's `PATH` nor its configuration directory in
+the home. It is under the folded "not found here" line at the bottom, and
+can be switched on from there. An agent with anything of the panel's in its
+files has a card whether or not it was found, so the page cannot hide what
+the panel has written. Its card's proof line counts running sessions and
+how many a hook has reached: "not reporting until restarted" is a session
+that started before the hooks were written.
 
 An agent reads its hooks when it starts, so sessions that were already running
 when the install happened stay on the heuristic until restarted — which, in a
