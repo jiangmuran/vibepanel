@@ -30,6 +30,7 @@ import { RightPanel } from './components/RightPanel'
 import { Settings } from './components/Settings'
 import { ResourceAlertBar } from './components/resources/ResourceAlert'
 import { NewDeviceStack } from './components/devices/NewDeviceStack'
+import { MountsDriver } from './components/mounts/driver'
 import { useInputRequests } from './components/messages/useInputRequests'
 
 // Loaded the first time a session asks to type into another: most pages
@@ -2242,6 +2243,8 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
         {/* Before the phone's compose box and key bar, and after the terminal:
             on a narrow screen the stack anchors itself here. See ToastStack. */}
         <ToastStack narrow={narrow} />
+        {/* Serves this browser's folders from whichever page is open. */}
+        <MountsDriver />
         <NewDeviceStack
           devices={newDevices}
           gone={goneDevices}

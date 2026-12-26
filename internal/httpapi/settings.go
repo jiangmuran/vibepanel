@@ -30,6 +30,7 @@ func (s *Server) registerSettingsRoutes(r chi.Router) {
 	r.Get("/settings/hooks", s.handleHooksStatus)
 	s.registerDeviceRoutes(r)
 	s.registerAgentRoutes(r)
+	s.registerMountRoutes(r)
 	r.Get("/settings/tokens", s.handleListTokens)
 	r.Post("/settings/tokens", s.handleCreateToken)
 	r.Delete("/settings/tokens/{tokenID}", s.handleDeleteToken)

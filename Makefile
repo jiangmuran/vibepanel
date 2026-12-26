@@ -123,6 +123,10 @@ messages-check: build ## Messages between sessions: shells writing to each other
 agents-check: build ## The Agents page: review before a write, on and off, a foreign entry, what reported, layout, agents off --all
 	cd web && npm run check:agents
 
+.PHONY: mounts-check
+mounts-check: build ## A folder from the browser's machine: live FUSE read/write from a session, refusals, undo, a tab closing, a copy, layout
+	cd web && npm run check:mounts
+
 .PHONY: resources-check
 resources-check: build ## The Resources tab and a session that really runs out of memory
 	cd web && npm run check:resources

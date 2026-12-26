@@ -23,6 +23,7 @@ require (
 	github.com/dop251/goja v0.0.0-20260911104922-fabc3b8078ad
 	github.com/go-chi/chi/v5 v5.3.2
 	github.com/go-webauthn/webauthn v0.17.4
+	github.com/hanwen/go-fuse/v2 v2.12.1
 	github.com/libdns/cloudflare v0.2.2
 	golang.org/x/crypto v0.60.0
 	golang.org/x/sys v0.50.0

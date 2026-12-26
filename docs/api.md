@@ -620,6 +620,12 @@ if it was already answered or ran out. `revoke {from, to}` ends a pair's
 yes. Every change is an `inputRequest` event on the owner's socket,
 without the text.
 
+### `GET /api/me/v1/mounts`
+
+The folders mounted into this session's project from the person's
+computer: `[{name, path, mode, kind, state}]`, the path relative to the
+project. Nothing about who mounted it or from where.
+
 ### `GET /api/me/v1/peers`
 ### `GET /api/me/v1/msg`
 ### `POST /api/me/v1/msg`
@@ -1200,6 +1206,32 @@ viewer outside a project".
 ### `GET /api/settings/share-skill`
 ### `POST /api/settings/share-skill`
 ### `DELETE /api/settings/share-skill`
+### `GET /api/mounts`
+### `POST /api/projects/{projectID}/mounts`
+### `DELETE /api/mounts/{mountID}`
+### `GET /api/mounts/{mountID}/changes`
+### `PUT /api/mounts/{mountID}/files?path=`
+### `GET /api/mounts/{mountID}/files?path=`
+### `POST /api/mounts/{mountID}/snapshot`
+
+Folders from the browser's machine (docs/client-mounts.md). The list is
+`{live, why, mounts}`: whether this server can mount a live folder (and
+why not), and each mount's spec, state, counts and `mine` -- whether this
+browser is the one that serves it. `POST` takes `{name, mode: ro|rw,
+snapshot}` and is refused (403) to anything but a signed-in browser's
+cookie; it is a copy when `snapshot` is set or the server has no FUSE.
+409 for a name in use, a fifth folder in the project, or a
+`.client/<name>` with something in it. `changes` is `{log, changed}`: the
+panel's write log, refusals included, and for a copy what differs from what
+was uploaded. The two `files` routes fill a copy and read a file of it
+back, one raw file each, confined to `.client/<name>` by `os.Root`;
+`snapshot` marks the copy complete. The WebSocket `GET /ws/mount/{mountID}`
+is the tab serving a live folder: the cookie of the browser session that made it and nothing
+else, same-origin only. Requests arrive as `{id, op, path, to, off, size,
+data}` and are answered `{id, err, attr, entries, data, n}`, `err` an
+errno name from a fixed list. Audited as `mount.started`, `mount.served`
+and `mount.ended`.
+
 ### `GET /api/settings/agents`
 ### `GET /api/settings/agents/{agent}/{kind}`
 ### `POST /api/settings/agents/{agent}/{kind}`

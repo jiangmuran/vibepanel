@@ -2972,3 +2972,51 @@ export interface AgentsStatus {
   home: string
   agents: AgentView[]
 }
+
+// ─── Folders from the browser's machine (internal/mount) ───────────────────
+
+export type MountMode = 'ro' | 'rw'
+export type MountKind = 'live' | 'snapshot'
+export type MountState = 'connecting' | 'live' | 'stalled' | 'ended'
+
+export interface MountView {
+  id: string
+  projectId: string
+  name: string
+  mode: MountMode
+  kind: MountKind
+  dir: string
+  user: string
+  created: string
+  state: MountState
+  reason?: string
+  since: string
+  tabs: number
+  reads: number
+  bytesRead: number
+  writes: number
+  bytesWritten: number
+  refused: number
+  lastOp: string
+  mine: boolean
+}
+
+export interface MountsStatus {
+  live: boolean
+  why?: string
+  mounts: MountView[]
+}
+
+export interface MountChange {
+  at: string
+  op: string
+  path: string
+  to?: string
+  n?: number
+  err?: string
+}
+
+export interface MountChanges {
+  log: MountChange[]
+  changed?: { path: string; change: 'added' | 'changed' | 'removed' }[]
+}

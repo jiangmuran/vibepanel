@@ -111,6 +111,7 @@ func init() {
 		"hook":     cmdHook,
 		"tune":     cmdTune,
 		"agents":   cmdAgents,
+		"mountd":   cmdMountd,
 		"service":  cmdService,
 		"account":  cmdAccount,
 		"page":     cmdPage,
@@ -383,6 +384,11 @@ func cmdServe(args []string) error {
 		return err
 	}
 	go srv.Poll(ctx)
+	// Folders from a browser's machine (internal/mount): the socket mountd
+	// reconnects to, and the mounts a restart interrupted.
+	if merr := srv.StartMounts(ctx); merr != nil {
+		logger.Warn("mounts not started", "err", merr)
+	}
 	// The chat bridge, after the poller: it reads the same rows and must
 	// never be the thing the poller waits on. Without a secret key the panel
 	// runs as before and the Chat page says the bridge is off.

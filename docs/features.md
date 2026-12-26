@@ -128,6 +128,14 @@ go and do.
   GIF, WebP, AVIF and PDF up to 8 MiB, truncating long text at 256 KiB or 4,000
   lines.
 
+  **From this computer**, at the top of the tree, mounts a folder from the
+  machine the browser is on into the project at `.client/<name>`: read-only,
+  or read and write with the files a laptop runs by itself (git hooks,
+  `.git/config`, a folder-open task) still refused and every change undoable
+  from the page. It is live for as long as a tab of that browser is open,
+  in Chrome or Edge on a computer; elsewhere it is a copy, and a session's
+  changes are brought back one file at a time. [client-mounts.md](client-mounts.md)
+
   An `.html` or `.svg` file is *drawn*, in a frame with an opaque origin, no
   scripts and a policy that permits it no network at all, so a page in a project
   cannot reach the panel's cookie and cannot fetch anything. **Page** and
