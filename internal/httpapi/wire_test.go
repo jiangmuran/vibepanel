@@ -548,11 +548,9 @@ func TestEveryAuditEventIsAccountedFor(t *testing.T) {
 		"input_request.revoked":      true,
 		// The settings page's Session messages: what it wrote into Codex's
 		// config.toml and Claude Code's settings.json, and took back.
-		"messages.codex_mcp_installed":  true,
-		"messages.codex_mcp_removed":    true,
-		"messages.claude_tools_denied":  true,
-		"messages.claude_tools_allowed": true,
-		"update.installed":              true,
+		"agents.integration_on":  true,
+		"agents.integration_off": true,
+		"update.installed":       true,
 		// Written when somebody authorises the upgrade of a binary this panel
 		// does not own. The same prefix as update.installed on purpose: "what
 		// has this panel replaced itself with, and who said so" is one

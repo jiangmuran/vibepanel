@@ -110,6 +110,7 @@ func init() {
 		"doctor":   cmdDoctor,
 		"hook":     cmdHook,
 		"tune":     cmdTune,
+		"agents":   cmdAgents,
 		"service":  cmdService,
 		"account":  cmdAccount,
 		"page":     cmdPage,
