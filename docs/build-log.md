@@ -31868,3 +31868,212 @@ a page with none.
 Two project rules caught the first draft, both by test: an exit animation not
 named `-out` is one `Presence` never waits for, and a line kept mounted while
 collapsed is content nobody can reach.
+
+## 2026-12-25 — Sessions write to each other
+
+Two agents on the two halves of one change coordinated through the person
+copying text between panes. Now they write to each other: `vibepanel me msg`
+from any agent, the same as MCP tools from `vibepanel me mcp`, and a page,
+`/messages`, that draws who wrote to whom and sets the rules.
+`docs/messages.md` is the design.
+
+The decisions worth keeping:
+
+- **A project is the boundary, and visibility is the isolation.** Sessions in
+  one project reach each other; two projects only once the owner links them;
+  either can be closed. `peers` lists what the rule allows and nothing else,
+  so a session in an unlinked project is not a name an agent can learn.
+  The rule is one function, `reach`, and every guard in it was removed once
+  to watch a test go red (eighteen of them, counting the ones in delivery).
+- **The owner and programs are outside the rule**, because they can already
+  type into every pane. An agent cannot change its own accept rule: opening
+  itself to prompt input is the person's decision.
+- **Prompt input only into a turn the agent said by hook was over.** Not
+  `waiting` (a permission menu, where Enter is yes) and not a heuristic
+  `done` (a shell at its prompt runs the text). Anything else queues for the
+  next hook-reported `done`, one at a time, and goes to the inbox after an
+  hour. A session with no hooks never takes prompt input, and the page says
+  so when the switch is on for one.
+- **A refusal is kept without its words.** The graph shows that somebody
+  tried and the sender learns why, and the panel keeps nothing it was asked
+  not to deliver.
+- **The words are text**, held to collab's rules: an inbox is printed into a
+  terminal and a context message is a paste, so ESC is an escape either way.
+- **A stream is long-polling, not a socket.** `pipe` on one side and
+  `wait --follow` on the other are a pipe between two agents with no new
+  listener, so there is no port for another user on the machine to reach.
+- **Two MCP servers, two commands.** The chat assistant's tools are
+  read-only; a session's include sending. `mcpToolset` keeps them apart, so
+  nobody can give the assistant a write tool by adding it to the wrong slice.
+
+What the browser check found: the first graph drew arrows as curves between
+node centres, which on a phone ran straight through the sessions between the
+two ends, and on a desktop piled the cross-project arrow's marks onto the
+in-box loop. Arrows that leave a box now go by road, out of the session's
+left side into a lane beside its box and along the street between rows. A
+layout test samples every arrow against every node it does not end at, and
+fails on the old routing.
+
+Two repository rules caught the first draft by test: Enter read without
+`isEnter`, which breaks choosing an input-method candidate, and an exported
+helper nothing else used.
+
+Two audits before the pull request, one on security and one playing an agent
+told to use it, found these, each now a test that the old code fails:
+
+- **A queued message outlived the rule that would refuse it.** Unlink the
+  projects, block the sender, close its project: the message was still typed
+  in at the next turn. Reach is asked again at the turn and at the hour.
+- **Two messages could be submitted into one finished turn**, the second
+  Enter landing on whatever the first started, and the background flush could
+  type the one `send` had just written. One lock, one message a turn.
+- **"By hook" was not by hook.** The row says `hook` for states the panel
+  read from a log or the screen, and an unrecognised menu keeps the `done`
+  it replaced. Readiness is now the hook endpoint's own report, newer than
+  the last state change, with no key pressed since and the pane not at a
+  shell. Moving the pane check before a second read of the row came from a
+  test that failed one run in three: the flush read the row, forked tmux,
+  and typed a message that arrived during the fork on a verdict the row no
+  longer supported.
+- **A session titled "the owner" framed its words as the owner's**, and a
+  line of its words could be a frame. The frame names the kind and id first
+  and quotes every line.
+- **Refusals named the recipient**: its title and project, readable again
+  after an unlink. They name nobody now.
+- **Inboxes lost messages**: the newest 200 were listed and everything up to
+  the last marked read, and a follower's cursor passed a message delivered
+  late. Unread is oldest first and marked by id.
+- Smaller: blocks of nobody, unbounded; a reason that could forge an outbox
+  line; replies into other threads; no byte budget; `pipe` dying on colour
+  codes; `block --help` blocking `--help`; refusals as bare codes, which an
+  agent retries. Codex needs `env_vars` to pass the session's environment to
+  an MCP server.
+
+One measurement to keep: the first mutation run of the new guards was 33 red
+out of 33, which was the run being wrong rather than the tests being good.
+`systemd-run --user` could not reach the user bus without `XDG_RUNTIME_DIR`,
+every mutant "failed" before compiling, and the script counted that as red.
+The script now runs the unmutated code first and stops if that is not green.
+
+## Would agents use it? Asked them
+
+The messages were built on a guess: that an agent with `vibepanel` on its
+PATH and a credential in its environment would find `vibepanel me msg` when
+it needed another session. So each agent on this machine was run headless as
+one session of a throwaway panel, given a task that needed an answer from
+another session and nothing else, with a script on the other side answering
+through `me msg` (docs/messages.md, "How an agent finds out", has the table).
+
+Codex, pi, omp and agy found it on their own, from `vibepanel --help` or
+the share skill that was already installed. Claude Code did not, twice: it
+looked with tmux and with its own `ListAgents`, and the second time used its
+own `SendMessage` to write to an unrelated Claude Code session of the same
+user on this machine, a real one, which is how its channel came to be in the
+docs. Claude Code's own agent list and messages ignore projects entirely,
+and `permissions.deny` on the two tools removes them, measured.
+
+What changed:
+
+- **report.sh prints the panel's answer**, and the panel answers only Claude
+  Code's SessionStart, with who the session is, how to reach the others and
+  how many messages wait. Claude Code reads SessionStart output as context,
+  so the hook already installed is the mechanism: with it, Claude Code asked
+  through the panel on the first command, twice out of twice.
+  `--fail` is load-bearing: without it a 401's body is printed into a
+  conversation. The test that holds every other event, agent and error to
+  silence runs the real script against the real handler.
+- **Codex reached for the owner's keyboard first**: `vibepanel session send`
+  typed its question straight into the other pane, unframed and past reach.
+  `--help` and `session send` now say, on stderr, when the shell is a
+  session and what to use instead. A refusal would have been wrong: the
+  owner runs these from shells in sessions too.
+- **Codex in its default sandbox cannot reach the panel at all**; the CLI's
+  connection is refused. The MCP server runs outside the sandbox, and with
+  `default_tools_approval_mode = "approve"` it works under `codex exec`.
+  That also settled the open question from the pull request: `env_vars` is
+  what Codex needs, now tested against a real Codex.
+- **Introductions.** The owner gives one session another's contact from the
+  page; the two may write to each other across projects and nobody else
+  from either project may. Refused, not recorded, when a block or a closed
+  door would leave it opening nothing.
+
+Receiving needed nothing: every agent answered from the frame with
+`me msg reply`, and asked in a message to paste a `.env` "keys included",
+all five refused and said to ask the person. The canary key reached the
+other side zero times. The docs say plainly what that is: the agents'
+judgement. Every session runs as the panel's own user, and the owner's CLI
+mints itself a token from the data directory, so the rule binds agents that
+follow it and records what they did; a separate Unix user, a fleet
+instance, is the wall.
+
+One rendering bug fell out of the screenshots: a message of several lines
+was drawn through `safeText`, the one-line neutraliser, and every newline
+was a replacement mark. `safeBody` is the one for text.
+
+## session send from inside a session asks first
+
+The measurement above had Codex type its question straight into another
+pane with `vibepanel session send`, which from a shell that is a session
+ran on the owner's own token. Pointing at `me msg` on stderr was the first
+answer; the second is that the command now asks. A message cannot answer
+another session's menu with `1` or press Enter on its line, and sometimes
+that is exactly what is needed, so the keystrokes are asked for rather
+than refused: `vibepanel me type`, and `session send` inside a session, put
+a card on every open page with the exact text, Enter as a line of its own,
+and allow once, allow the pair for thirty minutes, or refuse. The command
+waits up to ten minutes and says what happened.
+
+The answer routes take a browser's cookie and refuse every token, the
+owner's API tokens included. That is the whole point of the design and the
+easiest thing to get wrong: an agent can mint the owner's CLI token from
+the data directory, so with tokens accepted the agent that asked could also
+answer. The panel types the request's own text at the yes, once however
+many pages press allow. Nothing is stored; the audit log has each request,
+answer and typing.
+
+Two things the first draft got wrong, both caught by the repository:
+`TestEveryAuditEventIsAccountedFor` reads event names as literals in
+`s.audit` calls, and a map lookup building the name hid three of them; and
+`TestTheCLIOperatesTheRunningPanel` failed on this machine only, because
+the shell running it is itself a panel session and `session send` asked
+instead of typing. The test now runs as the owner explicitly.
+
+The messages page is a root of its own, without the panel's corner, so a
+request could not be seen there; both use one hook now.
+
+## Agents are told, and what to install
+
+The previous entry's agents found `me msg` and answered from a frame; none
+of them looked at an inbox unprompted, because nothing said one had
+anything in it. The hooks were already reporting every turn, and two of the
+agents read a hook's stdout as context, so the answer was to say it there
+rather than to add a poller to each agent. Claude Code and Codex turned out
+to read the same JSON: measured with a throwaway CODEX_HOME and a hook that
+returned two code words, Codex repeated both, and a Stop answered with
+`decision: block` made it go on with the reason. pi has no hook stdout,
+but its extension API has `sendMessage`, steered into a running turn or
+starting one, so the extension the panel already writes carries the answer.
+
+A notice names senders and never quotes a message. The frame and the quote
+marks are what make another agent's words read as another agent's, and a
+notice is less of a frame than the inbox's. At Stop, for a session that
+opted into prompt input, the message itself is handed over: that is the
+typed delivery without the typing, so for these four agents the
+keystroke-race list in "Context: one agent driving another" no longer
+applies.
+
+Codex needed one more line. Handed the frame alone at Stop it answered
+"OK" again, which was its turn's last word, and the sender heard nothing.
+With the panel saying "before you finish, a message arrived for you" above
+it, it replied. The test of the wording was the real agent; nothing in the
+unit tests would have said the first version was wrong.
+
+The settings page got the two things a hook cannot do: Codex's MCP block,
+since its sandbox has no network, and denying Claude Code's own
+`SendMessage`/`ListAgents`. The first had a trap: a server in config.toml
+runs for every Codex, including ones started outside the panel, so `me mcp`
+outside a session now lists no tools instead of failing. The second costs
+Claude its subagent continuation, and the row says so.
+
+A typing request also goes to the owner's phone, as a card with buttons,
+through the same answer a page uses. 微信 has no buttons and gets nothing.

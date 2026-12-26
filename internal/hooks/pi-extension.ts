@@ -19,6 +19,13 @@
 // handler returns at once; sends are queued so that a working sent before a
 // done cannot arrive after it, each with a two-second ceiling, and every error
 // is swallowed.
+//
+// What the panel answers is given to the model, as report.sh prints it for
+// Claude Code and Codex (internal/httpapi/hooktalk.go): the session's brief
+// and word of new messages as a custom message, steered into a running turn
+// or held for the next one, and a message handed over at a turn's end as a
+// turn of its own. Each document says vibepanel_talker, which a panel that
+// does not answer ignores.
 import * as http from 'node:http'
 import * as https from 'node:https'
 
@@ -31,9 +38,13 @@ const base = process.env.VIBEPANEL_URL
 const maxText = 16 << 10
 
 let queue = Promise.resolve()
+let heard = () => {}
 
 function send(state, doc) {
-  queue = queue.then(() => post(state, doc)).catch(() => {})
+  const d = Object.assign({ vibepanel_talker: 'pi' }, doc)
+  queue = queue.then(() => post(state, d)).then((body) => {
+    if (body) heard(body)
+  }).catch(() => {})
 }
 
 function post(state, doc) {
@@ -60,19 +71,24 @@ function post(state, doc) {
         rejectUnauthorized: false,
         timeout: 2000,
       }, (res) => {
-        res.resume()
-        res.on('end', resolve)
-        res.on('error', resolve)
+        // Kept only from a 200, and bounded: it is the panel's answer.
+        let body = ''
+        res.setEncoding('utf8')
+        res.on('data', (c) => {
+          if (res.statusCode === 200 && body.length < 64 << 10) body += c
+        })
+        res.on('end', () => resolve(body))
+        res.on('error', () => resolve(''))
       })
       req.on('timeout', () => req.destroy())
       // An agent that exits right after a turn is not held open by a report
       // still on its way.
       req.on('socket', (s) => s.unref())
-      req.on('error', resolve)
-      req.on('close', resolve)
+      req.on('error', () => resolve(''))
+      req.on('close', () => resolve(''))
       req.end(body)
     } catch {
-      resolve()
+      resolve('')
     }
   })
 }
@@ -138,6 +154,36 @@ export default function vibepanel(pi) {
   // Open dialogs: pi can stack them, and the session is waiting until the last
   // one closes.
   let dialogs = 0
+  // What the panel said while no turn ran, for the next one; and whether the
+  // turn now running is one the panel started, whose end is not answered
+  // with another (stop_hook_active, as Claude Code and Codex send it).
+  let held = ''
+  let continued = false
+  const say = (content, options) => {
+    try {
+      pi.sendMessage({ customType: 'vibepanel', content, display: true }, options)
+    } catch {
+      // A runtime without sendMessage hears nothing, and is no worse off.
+    }
+  }
+  heard = (body) => {
+    let doc
+    try {
+      doc = JSON.parse(body)
+    } catch {
+      return
+    }
+    if (!doc || typeof doc !== 'object') return
+    if (doc.decision === 'block' && typeof doc.reason === 'string' && doc.reason) {
+      continued = true
+      say(doc.reason, { triggerTurn: true })
+      return
+    }
+    const text = doc.hookSpecificOutput && doc.hookSpecificOutput.additionalContext
+    if (typeof text !== 'string' || !text) return
+    if (inTurn) say(text, { deliverAs: 'steer' })
+    else held = held ? held + '\n\n' + text : text
+  }
 
   const cancelDone = () => {
     if (pendingDone) clearTimeout(pendingDone)
@@ -149,7 +195,8 @@ export default function vibepanel(pi) {
     // A dialog cannot outlive the run that opened it; an ask cut short by
     // Escape may not say it ended.
     dialogs = 0
-    send('done', { hook_event_name: 'Stop', last_assistant_message: answer })
+    send('done', { hook_event_name: 'Stop', last_assistant_message: answer, stop_hook_active: continued })
+    continued = false
     answer = ''
   }
   const resume = () => {
@@ -174,8 +221,28 @@ export default function vibepanel(pi) {
     }
   }
 
-  on('before_agent_start', (ev) => {
-    prompt = clip(ev.prompt)
+  // Registered without on(): its answer is what puts the held words in
+  // front of the turn, and on() drops answers.
+  try {
+    pi.on('before_agent_start', (ev) => {
+      try {
+        prompt = clip(ev && ev.prompt)
+        if (!held) return undefined
+        const content = held
+        held = ''
+        return { message: { customType: 'vibepanel', content, display: true } }
+      } catch {
+        return undefined
+      }
+    })
+  } catch {
+    // Every runtime this is written for has it.
+  }
+  on('session_start', () => {
+    send('done', { hook_event_name: 'SessionStart' })
+  })
+  on('tool_execution_end', (ev) => {
+    if (ev.toolName !== 'ask' && inTurn && dialogs === 0) send('working', { hook_event_name: 'PostToolUse' })
   })
   on('agent_start', () => {
     cancelDone()

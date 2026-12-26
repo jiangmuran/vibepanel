@@ -128,6 +128,9 @@ func mustRun(t *testing.T, args ...string) string {
 }
 
 func TestTheCLIOperatesTheRunningPanel(t *testing.T) {
+	// The owner's CLI, as the owner: run from a shell inside a session,
+	// session send asks instead (TestSessionSendInsideASessionAsks).
+	t.Setenv("VIBEPANEL_SESSION_ID", "")
 	p := startCLIPanel(t)
 	ctx := context.Background()
 	work := t.TempDir()

@@ -51,6 +51,8 @@ func (s *Server) registerSettingsRoutes(r chi.Router) {
 	r.Get("/settings/share-skill", s.handleShareSkillStatus)
 	r.Post("/settings/share-skill", s.handleShareSkillInstall)
 	r.Delete("/settings/share-skill", s.handleShareSkillUninstall)
+	r.Get("/settings/message-tools", s.handleMessageToolsStatus)
+	r.Post("/settings/message-tools", s.handleMessageTools)
 }
 
 type settingsResponse struct {

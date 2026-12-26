@@ -28,6 +28,14 @@ import (
 // cannot speak for, read, or rename another session, and cannot reach a
 // project, a note, a setting or the owner's anything.
 //
+// One route here names somebody else: POST /api/me/v1/msg, a message to
+// another session or to the owner (messages.go, docs/messages.md). It is a
+// write into the recipient's inbox, never a read of it, and whether it is
+// allowed at all is messages.go's reach -- the project, its links, the
+// recipient's own rule and its blocks -- which the owner sets and an agent
+// cannot widen. Typing into another session's prompt is a further step only
+// the recipient's owner can open.
+//
 // The owner does the same things to any session through /api/sessions/{id}
 // (PATCH, and the input and screen routes); the handlers are shared.
 

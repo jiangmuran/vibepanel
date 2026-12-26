@@ -29,8 +29,14 @@ export function NewDeviceStack({
   gone,
   narrow,
   onDone,
+  children,
 }: {
   devices: Device[]
+  /**
+   * Other cards that ask the owner something now, in the same column under
+   * these: two stacks in one corner were drawn over each other.
+   */
+  children?: React.ReactNode
   /** Ids among them that are no longer signed in. */
   gone: ReadonlySet<string>
   narrow: boolean
@@ -45,7 +51,7 @@ export function NewDeviceStack({
   // and a fresh slice on every render was a render that never ended.
   const asked = useMemo(() => (narrow ? devices.slice(0, 1) : devices), [devices, narrow])
   const shown = useDeparting(asked)
-  if (shown.length === 0) return null
+  if (shown.length === 0 && !children) return null
   return (
     <div
       data-testid="new-devices"
@@ -67,6 +73,7 @@ export function NewDeviceStack({
           </div>
         </div>
       ))}
+      {children}
     </div>
   )
 }

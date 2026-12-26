@@ -125,12 +125,13 @@ func (s *Server) StartChat(ctx context.Context) error {
 	}
 	s.Chat = chat.New(chat.Deps{
 		DB: s.DB, Term: s.chatTerminal(), Box: box, Log: s.Log,
-		PublicURL: s.Cfg.PublicURL,
-		Zone:      func() *time.Location { return s.loc(ctx) },
-		Shot:      s.Shooter,
-		Audit:     func(ctx context.Context, event, detail string) { s.audit(ctx, event, "chat", "", detail) },
-		PastedDir: func() string { return s.pastedDir(ctx) },
-		Monitor:   s.chatMonitor,
+		PublicURL:    s.Cfg.PublicURL,
+		Zone:         func() *time.Location { return s.loc(ctx) },
+		Shot:         s.Shooter,
+		Audit:        func(ctx context.Context, event, detail string) { s.audit(ctx, event, "chat", "", detail) },
+		PastedDir:    func() string { return s.pastedDir(ctx) },
+		Monitor:      s.chatMonitor,
+		AnswerTyping: s.chatAnswerTyping,
 	})
 	s.Chat.Start(ctx)
 	if err := s.RebuildAssistant(ctx); err != nil {

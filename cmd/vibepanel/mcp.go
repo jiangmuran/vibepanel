@@ -260,9 +260,24 @@ var mcpTools = []mcpTool{
 	},
 }
 
+// mcpToolset is one server's tools: the chat assistant's read-only ones
+// here, a session's own message tools in memsg.go. Two sets behind two
+// commands, never one list, so that the assistant's server cannot grow a
+// tool that writes by somebody adding it to the wrong slice.
+type mcpToolset interface {
+	toolList() []mcpTool
+	callTool(ctx context.Context, name string, args json.RawMessage) (any, *rpcError)
+}
+
+func (c *mcpClient) toolList() []mcpTool { return mcpTools }
+
+func (c *mcpClient) callTool(ctx context.Context, name string, args json.RawMessage) (any, *rpcError) {
+	return callMCPTool(ctx, c, name, args)
+}
+
 // serveMCP answers requests from r on w until r ends. Exposed on readers
 // and writers rather than the process's so the test drives it over a pipe.
-func serveMCP(r io.Reader, w io.Writer, errw io.Writer, client *mcpClient) error {
+func serveMCP(r io.Reader, w io.Writer, errw io.Writer, client mcpToolset) error {
 	var wmu sync.Mutex
 	write := func(res rpcResponse) {
 		res.JSONRPC = "2.0"
@@ -319,7 +334,7 @@ func idOrNull(id json.RawMessage) json.RawMessage {
 	return id
 }
 
-func handleMCP(ctx context.Context, client *mcpClient, req rpcRequest) (any, *rpcError) {
+func handleMCP(ctx context.Context, client mcpToolset, req rpcRequest) (any, *rpcError) {
 	switch req.Method {
 	case "initialize":
 		var p struct {
@@ -340,7 +355,7 @@ func handleMCP(ctx context.Context, client *mcpClient, req rpcRequest) (any, *rp
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
-		return map[string]any{"tools": mcpTools}, nil
+		return map[string]any{"tools": client.toolList()}, nil
 	case "tools/call":
 		var p struct {
 			Name      string          `json:"name"`
@@ -349,7 +364,7 @@ func handleMCP(ctx context.Context, client *mcpClient, req rpcRequest) (any, *rp
 		if err := json.Unmarshal(req.Params, &p); err != nil || p.Name == "" {
 			return nil, &rpcError{Code: rpcInvalidParams, Message: "tools/call needs a name"}
 		}
-		return callMCPTool(ctx, client, p.Name, p.Arguments)
+		return client.callTool(ctx, p.Name, p.Arguments)
 	}
 	return nil, &rpcError{Code: rpcMethodNotFound, Message: "method not found: " + req.Method}
 }

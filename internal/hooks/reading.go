@@ -57,6 +57,22 @@ type Reading struct {
 	// Empty for every other agent.
 	Conversation string
 
+	// Opens marks Claude Code's SessionStart, whose hook output Claude reads
+	// as context: on a new conversation, a resume, a clear and after a
+	// compaction, which is every time what it knew about the panel is gone.
+	Opens bool
+
+	// Event is the document's hook_event_name, as sent, for the events the
+	// panel answers (httpapi/hooktalk.go); StopActive is Claude Code's and
+	// Codex's stop_hook_active, true on a Stop that follows a Stop a hook
+	// already turned back, which is never turned back again.
+	Event      string
+	StopActive bool
+	// Talker is what the pi/omp extension says it is: a reporter whose
+	// answer reaches its model, sent in the document so that a panel that
+	// does not answer ignores it.
+	Talker string
+
 	// Starts marks a report that opens a conversation: agy's SessionStart,
 	// which only the main conversation fires (measured: a subagent's first
 	// event is PreInvocation). The server learns the main conversation from it
@@ -112,6 +128,8 @@ type readingDocument struct {
 	Source           string  `json:"source"`
 	AgentID          string  `json:"agent_id"`
 	IsInterrupt      bool    `json:"is_interrupt"`
+	StopHookActive   bool    `json:"stop_hook_active"`
+	Talker           string  `json:"vibepanel_talker"`
 	ToolName         string  `json:"tool_name"`
 	BackgroundTasks  []struct {
 		Type   string `json:"type"`
@@ -148,6 +166,11 @@ func Read(reported string, raw []byte) Reading {
 		return r
 	}
 
+	r.Event = Clean(doc.Event, 64)
+	r.StopActive = doc.StopHookActive
+	if doc.Talker == "pi" {
+		r.Talker = "pi"
+	}
 	switch doc.Event {
 	case "Notification":
 		// Absent is an agent or an older Claude that does not say why; the
@@ -177,6 +200,7 @@ func Read(reported string, raw []byte) Reading {
 			r.State = "done"
 		}
 	case "SessionStart":
+		r.Opens = true
 		// A compaction restarts the session record halfway through a turn,
 		// and the turn goes on.
 		if doc.Source == "compact" {

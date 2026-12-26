@@ -285,6 +285,16 @@ const (
 	// (`event: "new"`, with the device), or the list of them changing.
 	MsgDevice = "device"
 
+	// MsgMessage is a message between sessions, the owner and programs
+	// (docs/messages.md) sent, refused, read or rejected, or the rules
+	// around them changed: refetch. It carries the words only for a message
+	// to the owner, which the page shows as a toast.
+	MsgMessage = "message"
+
+	// MsgInputRequest says a session asked to type into another, or such a
+	// request was answered or ran out: refetch. The text is never on it.
+	MsgInputRequest = "inputRequest"
+
 	// MsgNotice is a session speaking up (`vibepanel me notify`): a toast
 	// on every open page, and a browser notification when the page is not
 	// in front. An event, not part of the snapshot: it happened once.
@@ -307,7 +317,7 @@ const (
 var (
 	AllServerMessages = []string{
 		MsgSubscribed, MsgSize, MsgClipboard, MsgTitle, MsgExit,
-		MsgDropped, MsgError, MsgPong, MsgState, MsgPanel, MsgResources, MsgNotice, MsgCollab, MsgDevice,
+		MsgDropped, MsgError, MsgPong, MsgState, MsgPanel, MsgResources, MsgNotice, MsgCollab, MsgDevice, MsgMessage, MsgInputRequest,
 	}
 	AllClientMessages = []string{
 		MsgSubscribe, MsgUnsubscribe, MsgResize, MsgTakeControl, MsgPing,

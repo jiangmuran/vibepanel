@@ -133,6 +133,13 @@ export interface ServerMessage {
     // A browser signed in or a token was used from a new address (`event`
     // 'new', with the device), or the list of them changed.
     | 'device'
+    // A message between sessions, the owner and programs was sent, refused,
+    // read or rejected, or the rules around them changed: refetch. Carries
+    // the words only for a message to the owner (docs/messages.md).
+    | 'message'
+    // A session asked to type into another, or such a request was answered
+    // or ran out: refetch /api/input-requests. Never carries the text.
+    | 'inputRequest'
   sessionId?: string
   ref?: number
   cols?: number
@@ -1106,6 +1113,114 @@ export interface ApiToken {
   /** Where it was last used from; empty until used since this was recorded. */
   lastIp: string
   lastUserAgent: string
+}
+
+/** Messages between sessions, the owner and programs (docs/messages.md). */
+export type MessageParty = 'session' | 'owner' | 'program'
+export type MessageMode = 'inbox' | 'context' | 'file' | 'stream'
+export type MessageStatus = 'queued' | 'delivered' | 'read' | 'refused' | 'rejected'
+
+export interface Message {
+  seq: number
+  id: string
+  createdAt: number
+  fromKind: MessageParty
+  fromId: string
+  fromLabel: string
+  fromProject: string
+  toKind: MessageParty
+  toId: string
+  toLabel: string
+  toProject: string
+  replyTo: string
+  mode: MessageMode
+  /** Empty on a refused message: its words were never kept. */
+  text: string
+  fileName: string
+  fileBytes: number
+  status: MessageStatus
+  /** Why it was refused, or where it went instead of where it was sent. */
+  why: string
+  statusAt: number
+  /** The file's path on the server; for its recipient and the owner. */
+  file?: string
+}
+
+/** inbox | context (typed into its prompt after a turn) | closed */
+export type MessageAccept = 'inbox' | 'context' | 'closed'
+export type MessageReach = 'project' | 'closed'
+
+export interface MessageGraph {
+  projects: { id: string; name: string; reach: MessageReach }[]
+  sessions: {
+    id: string
+    title: string
+    projectId: string
+    state: string
+    stateSource: string
+    accept: MessageAccept
+    unread: number
+  }[]
+  links: { a: string; b: string; createdAt: number }[]
+  /** Two sessions the owner gave each other's contact: session ids. */
+  intros: { a: string; b: string; createdAt: number }[]
+  /** holder: a session id or 'owner'; blocked: 's:<id>' or 'p:<project>'. */
+  blocks: { holder: string; blocked: string; by: string; createdAt: number }[]
+  edges: {
+    fromKind: MessageParty
+    fromId: string
+    fromLabel: string
+    toKind: MessageParty
+    toId: string
+    delivered: number
+    refused: number
+    rejected: number
+    queued: number
+    last: number
+  }[]
+  unread: number
+  since: number
+}
+
+/** What the socket says when a message moves. */
+export interface MessageEvent {
+  id: string
+  fromKind: string
+  fromLabel: string
+  toKind: string
+  status: string
+  /** Only for a message to the owner. */
+  text: string
+}
+
+/**
+ * A session asking to type into another's terminal; the owner answers
+ * (docs/messages.md, "Typing into another session"). The titles and the
+ * text are agents' words: drawn through safeText and safeBody.
+ */
+export interface InputRequest {
+  id: string
+  from: string
+  fromTitle: string
+  fromProject: string
+  to: string
+  toTitle: string
+  toProject: string
+  text: string
+  enter: boolean
+  createdAt: number
+  expiresAt: number
+  status: 'pending' | 'done' | 'denied' | 'expired' | 'failed'
+  why?: string
+}
+
+/** A pair the owner said yes to for a while: from types into to without asking. */
+export interface InputGrant {
+  from: string
+  fromTitle: string
+  to: string
+  toTitle: string
+  until: number
 }
 
 /** One way in: a signed-in browser, an API token, or the command line. */
@@ -2816,4 +2931,13 @@ export interface CollabEvent {
   sessionId: string
   label: string
   text: string
+}
+
+/** GET/POST /api/settings/message-tools: what the panel wrote for session messages. */
+export interface MessageToolsStatus {
+  codexMcp: { installed: boolean; stale: boolean; foreign: boolean; path: string }
+  claudeDenied: string[]
+  claudeByPanel: string[]
+  claudePath: string
+  claudeError?: string
 }

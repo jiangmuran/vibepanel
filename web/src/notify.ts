@@ -4,7 +4,7 @@ import { sessionLabel } from './components/label'
 import { formatBytes } from './components/bytes'
 import { safeText } from './components/text'
 import { deviceName } from './components/devices/words'
-import type { Device } from './protocol/wire'
+import type { Device, InputRequest } from './protocol/wire'
 
 /**
  * Telling you an agent is waiting, when you are not looking at the panel.
@@ -280,4 +280,26 @@ export function notifyOnCollab(
       }),
     )
     .catch(() => {})
+}
+
+/**
+ * A session asked to type into another (docs/messages.md). It waits for you
+ * and runs out in ten minutes, so a page that is not in front says so. The
+ * titles are agents' words; the text is not on it at all, only on the card.
+ */
+export function notifyOnInputRequest(q: InputRequest, focused: boolean) {
+  if (focused) return
+  if (!notifyEnabled() || !notifySupported() || Notification.permission !== 'granted') return
+  void navigator.serviceWorker.ready
+    .then((reg) =>
+      reg.showNotification(t('inp.title', { from: safeText(q.fromTitle) || q.from, to: safeText(q.toTitle) || q.to }), {
+        body: t('inp.notifyBody'),
+        icon: '/icon-192.png',
+        badge: '/icon-192.png',
+        tag: `vibepanel-input-${q.id}`,
+      }),
+    )
+    .catch(() => {
+      /* a page without a worker is one without notifications */
+    })
 }

@@ -79,6 +79,8 @@ type Server struct {
 	Resources *resources.Governor
 	res       resourcesState
 	dev       deviceState
+	msg       messageState
+	inputs    inputState
 
 	// installable answers whether this binary can be replaced in place. A
 	// field so a test can force the answer: the real one asks about the
@@ -522,6 +524,8 @@ func (s *Server) Routes() http.Handler {
 		s.registerPluginInboundRoute(r)
 		s.registerPluginHTTPRoute(r)
 		s.registerMeRoutes(r)
+		s.registerMeMessageRoutes(r)
+		s.registerMeInputRoutes(r)
 		// A guest's seat on a shared session: its own credential, its own
 		// table, the same placement as the share routes, and which of its
 		// routes answer is the capability table's decision. See collab.go
@@ -553,6 +557,8 @@ func (s *Server) Routes() http.Handler {
 			r.Post("/sessions/{id}/restart", s.handleRestartSession)
 			s.registerSessionIORoutes(r)
 			s.registerSessionNoticeRoutes(r)
+			s.registerMessageRoutes(r)
+			s.registerInputRoutes(r)
 			s.registerAttachmentRoutes(r)
 			// Plural and id-less on purpose. Restoring after a reboot is a
 			// batch by nature — the whole machine went down, so the whole list
@@ -1026,6 +1032,23 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 	// What the hook was installed to report, corrected by what its document
 	// says happened. See hooks.Read for the cases, each one measured.
 	reading := hooks.Read(req.State, body)
+	// What the agent is told back (hooktalk.go): its brief, new messages,
+	// a queued message at Stop. Every answer from here on goes through
+	// this, so a report the detector declines still gets it. A Stop turned
+	// back is the turn going on, and is recorded as that.
+	brief, goesOn := s.hookTalk(ctx, prev, req.Source, reading)
+	if goesOn {
+		reading.State = string(session.StateWorking)
+	}
+	answer := func() {
+		if brief == "" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, brief)
+	}
 	// An agy subagent's report. Its working is the session working and is
 	// kept, under the subagent's name so it cannot answer the main
 	// conversation's prompt; its Stop is the subagent finishing, not the turn,
@@ -1039,7 +1062,7 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 				// The poller writes the row from this on its next tick.
 				s.Detector.ReportLog(req.SessionID, st, time.Now())
 			}
-			w.WriteHeader(http.StatusNoContent)
+			answer()
 			return
 		}
 		reading.Agent = reading.Conversation
@@ -1049,7 +1072,7 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 		note = s.recordHookMessage(ctx, prev, body)
 	}
 	if reading.State == "" {
-		w.WriteHeader(http.StatusNoContent)
+		answer()
 		return
 	}
 	// Validated again: the reading is a second producer of state strings, and
@@ -1081,7 +1104,7 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 	}, received) {
 		// Heard and not taken: see Detector.Hook. The row keeps what the
 		// report would have replaced, which is the point.
-		w.WriteHeader(http.StatusNoContent)
+		answer()
 		return
 	}
 	// The row is kept rather than discarded because the transition has to be
@@ -1093,6 +1116,10 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// The agent itself said it finished: a turn a waiting message may be
+	// typed into (messages.go). Here and not in setSessionState, which is
+	// told the same "hook" for what the panel read off a log or the screen.
+	s.msgHookReported(req.SessionID, st)
 	s.notifyState()
 	if st != prev.State {
 		// The webhook has to be sent from here, and it was not.
@@ -1115,7 +1142,7 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 		// moment too slowly should still ring the phone it was about.
 		s.fireWebhooks(context.WithoutCancel(ctx), prev, string(st))
 	}
-	w.WriteHeader(http.StatusNoContent)
+	answer()
 }
 
 // HandleInput records that a viewer sent a session a line. Wired to
@@ -1125,6 +1152,7 @@ func (s *Server) HandleInput(sessionID string) {
 		s.Detector.Input(sessionID, time.Now())
 	}
 	s.noteResourceInput(sessionID)
+	s.msgNoteKey(sessionID)
 }
 
 // HandleKey records that a viewer pressed a key in a session. Wired to
@@ -1133,6 +1161,7 @@ func (s *Server) HandleKey(sessionID string) {
 	if s.Detector != nil {
 		s.Detector.Key(sessionID, time.Now())
 	}
+	s.msgNoteKey(sessionID)
 }
 
 // outputTouchEvery is how often a printing session's last_output_at is

@@ -87,6 +87,10 @@ type Deps struct {
 	// package variable so a test can run in milliseconds without writing
 	// something a running bridge reads.
 	Coalesce time.Duration
+	// AnswerTyping answers a session's request to type into another
+	// (typing.go) as the owner; by names the contact for the audit log. Nil
+	// when the panel does not take requests, and then none are sent.
+	AnswerTyping func(ctx context.Context, reqID, answer, by string) (string, error)
 }
 
 // Health is how one channel is doing, for the settings page.

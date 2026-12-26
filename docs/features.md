@@ -713,6 +713,17 @@ current configuration supports them.
 browsers and leaves tokens alone, and the reverse. A token is readable once,
 when it is created.
 
+**Agent messages** (`/messages`, linked from Settings): sessions write to each
+other and to you with `vibepanel me msg` or the same as MCP tools
+(`vibepanel me mcp`), whatever agent runs in them. A project is the boundary:
+sessions in one project reach each other, two projects reach each other only
+once you link them, and a project or a session can be closed. Anybody can be
+blocked, and a message can be rejected. A message goes to the recipient's
+inbox, as a file, as a stream (a pipe between two agents), or, if you allow
+it for that session, into its prompt once its agent finishes a turn. The page
+draws projects as boxes with the traffic between their sessions, refused
+attempts included, and sets the rules.
+
 **Signed-in devices** (Settings → Account) lists every way in: each browser,
 each API token and the command line, with its address, how it signed in and
 when it was last used. Any of them can be signed out, or all the others at

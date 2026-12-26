@@ -544,7 +544,8 @@ A session's own door (`docs/cli.md`, `vibepanel me`). The credential is
 the session's derived token -- `VIBEPANEL_TOKEN` in its environment, the
 same one its state reporter uses -- as a Bearer, with the session's id in
 `X-Vibepanel-Session`; it names that one session and reaches this prefix
-and nothing else, and there is no target parameter. `GET` answers what the
+and nothing else, and no route under it reads another session (the one
+that names another is a message, below). `GET` answers what the
 session may know about itself: `{id, project, title, state, summary,
 progress, labels, pinned, exited}`. `PATCH` takes any of `title`, `state`
 (with an optional `why`, kept as a notice the chat card shows), `summary`
@@ -589,6 +590,97 @@ the session cookie: images, audio, video and text inline with `nosniff`,
 everything else -- HTML and SVG included -- as a download under
 `Content-Security-Policy: sandbox`. Audited `session.sent` with the name
 and the byte count.
+
+### `POST /api/me/v1/input`
+### `GET /api/me/v1/input/{reqID}`
+
+Asking to type into another session's terminal (`docs/messages.md`,
+"Typing into another session"). `POST {to, text, enter}`: `to` a session
+id or the exact title of one live session, `text` up to 8000 characters
+with no control characters but newline and tab, `enter` presses Enter
+after it. 201 with `{id, to, toTitle, text, enter, expiresAt, status}`;
+`status` is `pending` until the owner answers, or `done` at once under a
+yes the owner gave this pair. 400 for itself or nothing to type, 404 for
+no such session, 409 for an ended one, 429 past three waiting or thirty
+an hour. `GET` is the asker's own request, `?wait=` up to 30 s for the
+answer: `done`, `denied`, `expired` (ten minutes), or `failed` with `why`.
+Another session's request is a 404.
+
+### `GET /api/input-requests`
+### `POST /api/input-requests/{reqID}`
+### `POST /api/input-grants/revoke`
+
+The owner's answer, from a **signed-in browser only**: an API token or a
+session's token is refused, because an agent can mint the owner's token
+from the data directory, and the agent that asked must not be able to say
+yes. `GET` is `{pending, grants}`; `POST {answer}` is `allow`,
+`allow-pair` (this pair, this direction, thirty minutes) or `deny`, and the
+panel types the request's text at that moment: 200 with the request, 409
+if it was already answered or ran out. `revoke {from, to}` ends a pair's
+yes. Every change is an `inputRequest` event on the owner's socket,
+without the text.
+
+### `GET /api/me/v1/peers`
+### `GET /api/me/v1/msg`
+### `POST /api/me/v1/msg`
+### `GET /api/me/v1/msg/wait`
+### `POST /api/me/v1/msg/read`
+### `POST /api/me/v1/msg/{msgID}/reject`
+### `PUT /api/me/v1/msg/blocks/{who}`
+### `DELETE /api/me/v1/msg/blocks/{who}`
+
+Messages between sessions, through the session's own door
+(`docs/messages.md`). `peers` is `{me, you, peers, closed}`: the sessions
+this one may write to by the rules -- its project's, and linked projects' --
+each `{id, title, project, projectId, state, prompt, refuses, blocked}`.
+`POST msg` takes `{to, text, mode, replyTo}` as JSON, or the same fields as
+multipart with a `file` part for `mode: "file"` (16 MiB); `to` is a session
+id or `"you"`, `mode` is `inbox` (default), `context`, `file` or `stream`,
+`text` up to 8000 characters with no control characters but newline and
+tab. 201 with the message; 403 `{error, message}` when the rules refused it,
+with `message.why` one of `self`, `ended`, `project-closed`,
+`other-project`, `not-accepting`, `blocked`, and `error` the same in a
+sentence; a refusal at another project's door names no recipient.
+`replyTo` is a message this session sent or received. A delivered message's `why`
+says where it went instead: `no-prompt`, `until-done` (queued),
+`timed-out`, `paste-failed`, `accept-closed`. `GET msg` is the inbox
+(`box=in`; `unread=1` is oldest first), `box=out`, `box=all`, or one
+message with `id=` that this session was a side of; at most 200 (`limit`
+up to 500); the recipient of a file sees its server path as `file`.
+`wait` holds up to 25 s (`timeout`) and answers what is unread, marked
+read; four at once per session. `read {ids}` marks exactly those read.
+`reject {why}` only by the recipient, the reason one line of 200
+characters. `blocks/{who}` takes a session id or `project:<id>` that
+exists, 200 a session. Rate: 30 a minute, 240 in stream mode, 8 MiB of
+words an hour; 429 with `Retry-After`. Audited
+`message.sent`, `message.refused`, `message.rejected`, `message.block`
+with byte counts, not words.
+
+### `GET /api/messages/graph`
+### `GET /api/messages`
+### `POST /api/messages`
+### `POST /api/messages/read`
+### `POST /api/messages/{msgID}/reject`
+### `POST /api/messages/blocks`
+### `POST /api/messages/rules`
+### `POST /api/messages/links`
+### `POST /api/messages/intros`
+
+The owner's side, under the session cookie or an API token. `graph?hours=`
+(24 by default) is `{projects, sessions, links, intros, blocks, edges, unread,
+since}` for the page. `GET` is a party's conversation (`party=owner`, a
+session id, or `program:<token id>`), or the one between two with `peer`.
+`POST` sends as the owner, or as a program under the token's name when a
+token is presented, past every rule but an ended session. `read {ids}`. `blocks {holder,
+who, on}` (holder a session id or `owner`); `rules {kind, id, value}` --
+`project`: `project` or `closed`; `session`: `inbox`, `context` or
+`closed`; `links {a, b, on}`; `intros {a, b, on, note, mode}` gives
+session `b` the contact of session `a` and tells `a` (two owner messages,
+`{messages}` in the answer), 409 with why when `b` still could not write to
+`a`, and takes it back with `on: false` (204). A session's token is not a
+credential here.
+Every change is a `message` event on the owner's socket; a message to the
+owner carries its words, for a toast.
 
 ### `GET /api/sessions/{id}/screen`
 
@@ -1108,6 +1200,16 @@ viewer outside a project".
 ### `GET /api/settings/share-skill`
 ### `POST /api/settings/share-skill`
 ### `DELETE /api/settings/share-skill`
+### `GET /api/settings/message-tools`
+### `POST /api/settings/message-tools`
+
+What the panel wrote for session messages (docs/messages.md, "Installing"):
+Codex's MCP block in `config.toml` and Claude Code's own `SendMessage` and
+`ListAgents` denied in `settings.json`. `POST` takes `{"item": "codex-mcp" |
+"claude-own-tools", "on": bool}`; each write backs the file up first. A
+vibepanel MCP server the panel did not write is a 409, and turning Claude's
+pair back on removes only the entries the panel added.
+
 ### `GET /api/settings/tokens`
 ### `POST /api/settings/tokens`
 ### `DELETE /api/settings/tokens/{tokenID}`

@@ -144,6 +144,9 @@ func run(args []string) error {
 		}
 		return run(rest)
 	}
+	if wantsHelp(args) {
+		insideSessionHint()
+	}
 	if len(args) > 0 && (args[0] == "--version" || args[0] == "-version") {
 		fmt.Println("vibepanel", version.String())
 		return nil
@@ -661,6 +664,20 @@ func liftPanelFlags(args []string) []string {
 		_ = os.Setenv(env, value)
 	}
 	return out
+}
+
+// insideSessionHint is the line an agent reads when it reaches for the
+// owner's commands from inside a session. Measured: Codex, asked to ask
+// another session something, ran `vibepanel session send` first -- the
+// owner's keyboard, typed into that pane with no frame and past every rule
+// the messages keep -- and found `vibepanel me msg` two commands later.
+// A line on stderr and not a refusal: the owner runs these from a shell
+// in a session too. `session send` itself now asks the owner from inside a
+// session (askToType), and `--owner` is the owner's way past that.
+func insideSessionHint() {
+	if sid := os.Getenv("VIBEPANEL_SESSION_ID"); sid != "" {
+		fmt.Fprintf(os.Stderr, "vibepanel: this shell is session %s. To write to another session: vibepanel me msg send <id> \"...\" (vibepanel me msg help). session send from here asks the panel's owner before typing into a terminal.\n", sid)
+	}
 }
 
 // wantsHelp is the three spellings of "show me the usage".
