@@ -89,3 +89,49 @@ func TestAFlagIsNeverATarget(t *testing.T) {
 		t.Fatalf("help without a session's environment: %v", err)
 	}
 }
+
+// From a shell inside a session, `session send` asks through the session's
+// door and waits for the owner's answer; the owner's route is never called.
+func TestSessionSendInsideASessionAsks(t *testing.T) {
+	for _, c := range []struct {
+		answer, wantErr string
+	}{{"done", ""}, {"denied", "said no"}, {"expired", "nobody answered"}} {
+		var owner, asked bool
+		var body map[string]any
+		polls := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPost && r.URL.Path == "/api/me/v1/input":
+				asked = r.Header.Get("X-Vibepanel-Session") == "s1"
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(`{"id":"q1","toTitle":"other","text":"1","enter":true,"status":"pending","expiresAt":9999999999}`))
+			case r.URL.Path == "/api/me/v1/input/q1":
+				polls++
+				status := "pending"
+				if polls > 1 {
+					status = c.answer
+				}
+				_, _ = w.Write([]byte(`{"id":"q1","toTitle":"other","status":"` + status + `"}`))
+			default:
+				owner = true
+				http.NotFound(w, r)
+			}
+		}))
+		t.Setenv("VIBEPANEL_SESSION_ID", "s1")
+		t.Setenv("VIBEPANEL_TOKEN", "tok")
+		t.Setenv("VIBEPANEL_URL", srv.URL)
+		t.Setenv("VIBEPANEL_CLI_URL", srv.URL)
+		err := run([]string{"session", "send", "s2", "1", "--enter"})
+		srv.Close()
+		if owner || !asked || body["to"] != "s2" || body["text"] != "1" || body["enter"] != true {
+			t.Fatalf("%s: owner route %v, asked %v, body %v", c.answer, owner, asked, body)
+		}
+		if polls < 2 {
+			t.Errorf("%s: did not wait for the answer", c.answer)
+		}
+		if (c.wantErr == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.wantErr)) {
+			t.Errorf("%s: %v", c.answer, err)
+		}
+	}
+}

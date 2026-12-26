@@ -321,7 +321,7 @@ func sessionViaAPI(ctx context.Context, sub string, rest []string) (handled bool
 	var project, title, sid, profile, level, choices, caption string
 	var cols, rows int
 	var ephemeral bool
-	enter := false
+	enter, asOwner := false, false
 	switch sub {
 	case "attach":
 		fs.StringVar(&caption, "caption", "", "a line with the file")
@@ -339,10 +339,16 @@ func sessionViaAPI(ctx context.Context, sub string, rest []string) (handled bool
 		fs.StringVar(&sid, "id", "", "session id (or give the session as the argument)")
 	case "send":
 		fs.BoolVar(&enter, "enter", false, "press Enter after the text")
+		fs.BoolVar(&asOwner, "owner", false, "from a shell inside a session: type as the panel's owner instead of asking (for you, not for an agent)")
 	}
 	args, err := parseInterspersed(fs, rest)
 	if err != nil {
 		return true, nil, err
+	}
+	// From inside a session, typing into another one is asked for and the
+	// owner answers on the panel (inputrequests.go in internal/httpapi).
+	if sub == "send" && !asOwner && os.Getenv("VIBEPANEL_SESSION_ID") != "" {
+		return true, nil, askToType(ctx, args, enter)
 	}
 	c, err := openClient(ctx, nil)
 	if err != nil {
@@ -523,7 +529,6 @@ func sessionViaAPI(ctx context.Context, sub string, rest []string) (handled bool
 		fmt.Printf("killed session %s (%s)\n", s.ID, s.Title)
 		return true, nil, nil
 	case "send":
-		insideSessionHint()
 		if len(args) < 1 {
 			return true, nil, errors.New("usage: vibepanel session send <session> [text…] [--enter]   (text from stdin when none is given)")
 		}

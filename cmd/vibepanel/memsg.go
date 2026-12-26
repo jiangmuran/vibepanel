@@ -629,6 +629,30 @@ var meMCPTools = []mcpTool{
 		},
 	},
 	{
+		Name:        "ask_to_type",
+		Description: "Ask the person who runs the panel to let you type into another session's terminal: keystrokes, not a message, for answering its menu or finishing its line. They see the exact text on the panel and the panel types it if they say yes. Waits up to 15 seconds; a pending answer is checked with typing_answer. A no is final: do not ask again for the same thing.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"to":    map[string]any{"type": "string", "description": "A session id, or its exact title."},
+				"text":  map[string]any{"type": "string", "description": "What to type, up to 8000 characters; may be empty with enter."},
+				"enter": map[string]any{"type": "boolean", "description": "Press Enter after the text."},
+			},
+			"required":             []string{"to"},
+			"additionalProperties": false,
+		},
+	},
+	{
+		Name:        "typing_answer",
+		Description: "The answer to an ask_to_type request, waiting up to 15 seconds for it: done, denied, expired, failed, or still pending.",
+		InputSchema: map[string]any{
+			"type":                 "object",
+			"properties":           map[string]any{"id": map[string]any{"type": "string", "description": "The request's id from ask_to_type."}},
+			"required":             []string{"id"},
+			"additionalProperties": false,
+		},
+	},
+	{
 		Name:        "block_sender",
 		Description: "Refuse every further message from a session id or from a whole project (\"project:<id>\"); unblock undoes it.",
 		InputSchema: map[string]any{
@@ -657,6 +681,7 @@ func (m *meTools) callTool(ctx context.Context, name string, raw json.RawMessage
 		Why     string `json:"why"`
 		Who     string `json:"who"`
 		Unblock bool   `json:"unblock"`
+		Enter   bool   `json:"enter"`
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -676,6 +701,19 @@ func (m *meTools) callTool(ctx context.Context, name string, raw json.RawMessage
 	}
 	c := m.c
 	switch name {
+	case "ask_to_type":
+		var v inputView
+		if err := c.do(ctx, http.MethodPost, "/api/me/v1/input", map[string]any{"to": a.To, "text": a.Text, "enter": a.Enter}, &v); err != nil {
+			return answer(nil, err)
+		}
+		if v.Status == "pending" {
+			_ = c.do(ctx, http.MethodGet, "/api/me/v1/input/"+url.PathEscape(v.ID)+"?wait=15", nil, &v)
+		}
+		return answer(v, nil)
+	case "typing_answer":
+		var v inputView
+		err := c.do(ctx, http.MethodGet, "/api/me/v1/input/"+url.PathEscape(a.ID)+"?wait=15", nil, &v)
+		return answer(v, err)
 	case "list_peers":
 		var v peersView
 		err := c.do(ctx, http.MethodGet, "/api/me/v1/peers", nil, &v)

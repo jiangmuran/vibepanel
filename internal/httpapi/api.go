@@ -80,6 +80,7 @@ type Server struct {
 	res       resourcesState
 	dev       deviceState
 	msg       messageState
+	inputs    inputState
 
 	// installable answers whether this binary can be replaced in place. A
 	// field so a test can force the answer: the real one asks about the
@@ -524,6 +525,7 @@ func (s *Server) Routes() http.Handler {
 		s.registerPluginHTTPRoute(r)
 		s.registerMeRoutes(r)
 		s.registerMeMessageRoutes(r)
+		s.registerMeInputRoutes(r)
 		// A guest's seat on a shared session: its own credential, its own
 		// table, the same placement as the share routes, and which of its
 		// routes answer is the capability table's decision. See collab.go
@@ -556,6 +558,7 @@ func (s *Server) Routes() http.Handler {
 			s.registerSessionIORoutes(r)
 			s.registerSessionNoticeRoutes(r)
 			s.registerMessageRoutes(r)
+			s.registerInputRoutes(r)
 			s.registerAttachmentRoutes(r)
 			// Plural and id-less on purpose. Restoring after a reboot is a
 			// batch by nature — the whole machine went down, so the whole list

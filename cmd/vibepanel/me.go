@@ -34,6 +34,7 @@ const meUsage = `usage: vibepanel me [--json]
        vibepanel me notify <text> [--level info|warn|ask] [--choices a,b]
        vibepanel me send <file> [--caption "..."]
        vibepanel me msg <peers|send|reply|inbox|out|wait|pipe|reject|block|unblock> ...
+       vibepanel me type <session> ["text"] [--enter]
        vibepanel me mcp
        vibepanel me guide [--write [dir]]
 
@@ -42,6 +43,8 @@ state (mark waiting before asking a person), a title, a one-line summary,
 progress 0-100, up to five labels (comma-separated). "guide" prints when
 to use which; "guide --write" puts it in a project's AGENTS.md, once.
 "msg" writes to other sessions and to the person (vibepanel me msg help);
+"type" asks the person to let you type into another session's terminal
+(keys, a menu's answer), and waits for their answer on the panel;
 "mcp" serves the same as MCP tools, for an agent that prefers them.`
 
 type meClient struct {
@@ -149,6 +152,8 @@ func cmdMe(args []string) error {
 	switch args[0] {
 	case "msg":
 		return meMsg(ctx, c, args[1:])
+	case "type":
+		return meType(ctx, c, args[1:])
 	case "mcp":
 		return serveMCP(os.Stdin, os.Stdout, os.Stderr, &meTools{c: c})
 	case "say", "notify":
@@ -310,6 +315,10 @@ needs nothing: the environment already holds your session's credential.
   for a reply the person reads later; ` + "`say`" + ` and ` + "`notify`" + ` are for news
   and for a decision needed now. ` + "`vibepanel me msg help`" + ` has the rest;
   ` + "`vibepanel me mcp`" + ` serves the same as MCP tools.
+- ` + "`vibepanel me type <id> \"1\" --enter`" + ` when another session needs
+  keystrokes rather than a message: answering its menu, finishing its
+  line. The person is asked on the panel, sees the exact text, and the
+  panel types it if they say yes. A no is final; do not ask again.
 - Do not loop on these. A state change is an event on somebody's phone;
   say a thing once.
 `

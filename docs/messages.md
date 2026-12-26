@@ -236,10 +236,10 @@ Three changes came out of it:
   server and holds every other event, Codex, another agent, a bad token and
   an unknown session to printing nothing; `--fail` is what keeps an error's
   body out of a conversation.
-- **The owner's commands say whose they are.** `vibepanel --help` and
-  `vibepanel session send`, run with `VIBEPANEL_SESSION_ID` set, print one
-  line on stderr pointing at `vibepanel me msg send`. A line and not a
-  refusal: the owner runs these from a shell in a session too.
+- **The owner's keyboard is asked for.** From a shell inside a session,
+  `vibepanel session send` no longer types with the owner's token: it asks
+  (next section). `vibepanel --help` there prints a line pointing at
+  `vibepanel me msg send`.
 - **Codex in its sandbox uses MCP.** The MCP server is started by Codex
   outside the sandbox, so it reaches the panel where the CLI cannot. It
   needs the three variables passed on and its tools approved ahead, because
@@ -274,6 +274,51 @@ two tools in its settings, which removes them from the session entirely
 ```json
 { "permissions": { "deny": ["SendMessage", "ListAgents"] } }
 ```
+
+## Typing into another session
+
+A message is framed, quoted and typed into a prompt only where its
+recipient's owner allowed it. Some things it cannot do: answer another
+session's permission menu with `1`, press Enter on a line it left half
+typed, drive a REPL. Those are keystrokes, and keystrokes into a pane are
+the owner's. So a session asks:
+
+```
+vibepanel me type <session> "1" --enter        # or: vibepanel session send ...
+```
+
+and every open page of the owner's shows a card in the corner where the
+new-device cards are: who wants to type into whom, across which projects,
+**the exact text** in a box, Enter as a line of its own, and **Allow
+once**, **Allow for 30 min** and **Refuse**. A page in the background
+raises a notification without the text. The command waits for the answer
+(ten minutes, then it lapses) and says what happened; a refusal tells the
+agent not to ask again. `ask_to_type` and `typing_answer` are the same as
+MCP tools. Code: `internal/httpapi/inputrequests.go`,
+`cmd/vibepanel/meinput.go`, `web/src/components/messages/InputRequestCards.tsx`.
+
+What makes the answer the owner's (`TestTypingIntoAnotherSessionIsTheOwnersYes`):
+
+- **Only a signed-in browser answers.** The answer routes take the cookie
+  and refuse every token, the owner's API tokens included: an agent can
+  mint itself the owner's CLI token from the data directory, and with a
+  token accepted there the agent that asked could also say yes.
+- **The panel types, at the yes, the text the card showed.** The request
+  is the text; nothing sent later changes it. Two pages pressing allow at
+  once type it once.
+- **Allow for 30 min is one pair in one direction**, and is listed under
+  the asking session on the messages page with **Take back**.
+- Three waiting per session, thirty an hour, 8000 characters of plain text
+  (newline and tab, no escapes: a key is `--enter`), not into itself or an
+  ended session. A target is an id or the exact title of one live session.
+
+Nothing of it is stored: a request lives ten minutes, a yes thirty, and a
+restart forgets both. The audit log has each request (`input_request.*`)
+and each typing (`session.input`, with who asked and who said yes).
+
+`--owner` on `session send` is the old behaviour, for the person typing
+from a shell that happens to be a session. An agent that reads `--help`
+can use it too, which is the next section.
 
 ## What the rule is, and is not
 

@@ -137,6 +137,9 @@ export interface ServerMessage {
     // read or rejected, or the rules around them changed: refetch. Carries
     // the words only for a message to the owner (docs/messages.md).
     | 'message'
+    // A session asked to type into another, or such a request was answered
+    // or ran out: refetch /api/input-requests. Never carries the text.
+    | 'inputRequest'
   sessionId?: string
   ref?: number
   cols?: number
@@ -1188,6 +1191,36 @@ export interface MessageEvent {
   status: string
   /** Only for a message to the owner. */
   text: string
+}
+
+/**
+ * A session asking to type into another's terminal; the owner answers
+ * (docs/messages.md, "Typing into another session"). The titles and the
+ * text are agents' words: drawn through safeText and safeBody.
+ */
+export interface InputRequest {
+  id: string
+  from: string
+  fromTitle: string
+  fromProject: string
+  to: string
+  toTitle: string
+  toProject: string
+  text: string
+  enter: boolean
+  createdAt: number
+  expiresAt: number
+  status: 'pending' | 'done' | 'denied' | 'expired' | 'failed'
+  why?: string
+}
+
+/** A pair the owner said yes to for a while: from types into to without asking. */
+export interface InputGrant {
+  from: string
+  fromTitle: string
+  to: string
+  toTitle: string
+  until: number
 }
 
 /** One way in: a signed-in browser, an API token, or the command line. */

@@ -538,7 +538,15 @@ func TestEveryAuditEventIsAccountedFor(t *testing.T) {
 		"message.rule":     true,
 		"message.link":     true,
 		"message.intro":    true,
-		"update.installed": true,
+		// Asking to type into another session, and the owner's answer.
+		// What was typed is session.input, with the asker and who said yes.
+		"input_request.asked":        true,
+		"input_request.allowed":      true,
+		"input_request.allowed_pair": true,
+		"input_request.denied":       true,
+		"input_request.expired":      true,
+		"input_request.revoked":      true,
+		"update.installed":           true,
 		// Written when somebody authorises the upgrade of a binary this panel
 		// does not own. The same prefix as update.installed on purpose: "what
 		// has this panel replaced itself with, and who said so" is one

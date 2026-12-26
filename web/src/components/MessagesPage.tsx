@@ -5,6 +5,8 @@ import { useMediaQuery } from '../hooks/useMediaQuery'
 import { t, useLang } from '../i18n'
 import { api, errorText } from '../protocol/api'
 import { PanelSocket } from '../protocol/socket'
+import { InputRequestCards } from './messages/InputRequestCards'
+import { useInputRequests } from './messages/useInputRequests'
 import type { AuthState, Message, MessageGraph } from '../protocol/wire'
 import { PANEL_PATH } from '../routes'
 import { Mark } from './AuthGate'
@@ -89,8 +91,11 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
 
   // Several events arrive together when a pipe is running: one refetch for
   // the lot.
+  const inputs = useInputRequests()
+  const refreshInputs = inputs.refresh
   useEffect(() => {
     const socket = new PanelSocket()
+    const offInputs = socket.onInputRequest(refreshInputs)
     let timer = 0
     const off = socket.onMessage(() => {
       window.clearTimeout(timer)
@@ -99,10 +104,11 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
     socket.connect()
     return () => {
       off()
+      offInputs()
       window.clearTimeout(timer)
       socket.close()
     }
-  }, [reload])
+  }, [reload, refreshInputs])
 
   // The graph is laid out for the width it has.
   const box = useRef<HTMLDivElement>(null)
@@ -206,6 +212,16 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
         )}
       </main>
       <ToastStack narrow={narrow} />
+      {inputs.requests.length > 0 && (
+        <div
+          data-testid="input-requests"
+          className={`pointer-events-none fixed z-[60] flex flex-col ${
+            narrow ? 'vp-device-stack-narrow right-2 left-2' : 'vp-device-stack right-4 w-80 max-w-[calc(100vw-2rem)]'
+          }`}
+        >
+          <InputRequestCards requests={inputs.requests} gone={inputs.gone} narrow={narrow} onDone={inputs.done} />
+        </div>
+      )}
     </div>
   )
 }

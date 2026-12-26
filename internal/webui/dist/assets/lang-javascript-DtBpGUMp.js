@@ -1,1 +1,0 @@
-export{t as javascript}from"./dist-C6Il6GY0.js";

@@ -156,8 +156,9 @@ func TestASessionTokenReachesOnlyTheseRoutes(t *testing.T) {
 	sort.Strings(got)
 	want := []string{
 		"DELETE /api/me/v1/msg/blocks/{who}",
-		"GET /api/me/v1", "GET /api/me/v1/msg", "GET /api/me/v1/msg/wait", "GET /api/me/v1/peers",
+		"GET /api/me/v1", "GET /api/me/v1/input/{reqID}", "GET /api/me/v1/msg", "GET /api/me/v1/msg/wait", "GET /api/me/v1/peers",
 		"PATCH /api/me/v1",
+		"POST /api/me/v1/input",
 		"POST /api/me/v1/msg", "POST /api/me/v1/msg/read", "POST /api/me/v1/msg/{msgID}/reject",
 		"POST /api/me/v1/notify", "POST /api/me/v1/say", "POST /api/me/v1/send",
 		"PUT /api/me/v1/msg/blocks/{who}",

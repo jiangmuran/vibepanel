@@ -182,6 +182,7 @@ export class PanelSocket {
   private noticeListeners = new Set<(n: SessionNotice) => void>()
   private deviceListeners = new Set<(device: Device | null) => void>()
   private messageListeners = new Set<(e: MessageEvent) => void>()
+  private inputRequestListeners = new Set<() => void>()
   private collabListeners = new Set<(e: CollabEvent) => void>()
   private errorListeners = new Set<(sessionId: string, message: string) => void>()
 
@@ -572,6 +573,11 @@ export class PanelSocket {
         for (const fn of this.messageListeners) fn(e)
         break
       }
+      case 'inputRequest': {
+        // Nothing on it worth reading: the list is asked for, by cookie.
+        for (const fn of this.inputRequestListeners) fn()
+        break
+      }
       case 'notice': {
         // Rebuilt from checked fields: the words are a session's, shown
         // through safeText by whoever draws them, and the shape is this.
@@ -721,6 +727,14 @@ export class PanelSocket {
     this.noticeListeners.add(fn)
     return () => {
       this.noticeListeners.delete(fn)
+    }
+  }
+
+  /** Called when a request to type into a session arrives, is answered or runs out. */
+  onInputRequest(fn: () => void) {
+    this.inputRequestListeners.add(fn)
+    return () => {
+      this.inputRequestListeners.delete(fn)
     }
   }
 

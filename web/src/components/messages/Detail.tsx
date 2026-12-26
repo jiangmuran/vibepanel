@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowRight, File, Inbox, Loader2, Radio, Send, SquareTerminal } from 'lucide-react'
 
 import { api, errorText } from '../../protocol/api'
-import type { Message, MessageAccept, MessageGraph, MessageMode } from '../../protocol/wire'
+import type { InputGrant, Message, MessageAccept, MessageGraph, MessageMode } from '../../protocol/wire'
 import { t } from '../../i18n'
 import { safeBody, safeText } from '../text'
 import { isEnter } from '../enter'
@@ -133,6 +133,7 @@ export function Detail({
         <>
           {rules}
           <Introductions key={s.id} graph={graph} session={s.id} projectName={projectName} onAct={act} />
+          <TypingGrants key={`g${s.id}`} graph={graph} session={s.id} onAct={act} />
         </>
       )
     }
@@ -497,6 +498,57 @@ function Introductions({
         </form>
       )}
       <p className="mt-1.5 text-vp-sm text-ink-3">{t('msg.intro.help')}</p>
+    </Rule>
+  )
+}
+
+/**
+ * The pairs this session may type into without asking, because the owner
+ * said yes for thirty minutes on a request's card. Listed so a yes is
+ * never invisible, and taken back here.
+ */
+function TypingGrants({ graph, session, onAct }: { graph: MessageGraph; session: string; onAct: (fn: () => Promise<unknown>) => Promise<void> }) {
+  const [grants, setGrants] = useState<InputGrant[]>([])
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    let live = true
+    api
+      .listInputRequests()
+      .then((l) => live && setGrants(l.grants.filter((g) => g.from === session)))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [graph, session, tick])
+  if (grants.length === 0) return null
+  return (
+    <Rule label={t('inp.grants')}>
+      <ul className="space-y-1" data-testid="input-grants">
+        {grants.map((g) => (
+          <li key={g.to} className="flex min-w-0 items-center gap-2 text-vp-base">
+            <span aria-hidden="true">⌨</span>
+            <span className="min-w-0 flex-1 truncate">
+              {t('inp.grantUntil', {
+                to: safeText(g.toTitle) || t('msg.untitled'),
+                time: new Date(g.until * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              })}
+            </span>
+            <button
+              type="button"
+              data-testid="input-grant-revoke"
+              className="vp-outline text-vp-sm"
+              onClick={() =>
+                void onAct(async () => {
+                  await api.revokeInputGrant(g.from, g.to)
+                  setTick((n) => n + 1)
+                })
+              }
+            >
+              {t('inp.revoke')}
+            </button>
+          </li>
+        ))}
+      </ul>
     </Rule>
   )
 }

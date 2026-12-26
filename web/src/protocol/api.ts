@@ -2,6 +2,8 @@ import { t, tKey, type Key as I18nKey } from '../i18n'
 import { readArchiveListing, readDBListing, type ArchiveListing, type DBListing } from './listings'
 import type {
   Device,
+  InputGrant,
+  InputRequest,
   Message,
   MessageAccept,
   MessageGraph,
@@ -833,6 +835,11 @@ export const api = {
     request<void>('/api/messages/rules', { method: 'POST', body: JSON.stringify({ kind: 'project', id, value }) }),
   setMessageLink: (a: string, b: string, on: boolean) =>
     request<void>('/api/messages/links', { method: 'POST', body: JSON.stringify({ a, b, on }) }),
+  listInputRequests: () => request<{ pending: InputRequest[]; grants: InputGrant[] }>('/api/input-requests'),
+  answerInputRequest: (id: string, answer: 'allow' | 'allow-pair' | 'deny') =>
+    request<InputRequest>(`/api/input-requests/${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify({ answer }) }),
+  revokeInputGrant: (from: string, to: string) =>
+    request<void>('/api/input-grants/revoke', { method: 'POST', body: JSON.stringify({ from, to }) }),
   /** Gives session b the contact of session a, and tells a. */
   introduceSessions: (a: string, b: string, on: boolean, note = '') =>
     request<unknown>('/api/messages/intros', { method: 'POST', body: JSON.stringify({ a, b, on, note }) }),

@@ -69,7 +69,7 @@ scripts.
 | `session state <s> working\|waiting\|done` | set the state by hand |
 | `session restart <s>` | the same command again, in place: the session keeps its id and its pane |
 | `session kill <s>` | |
-| `session send <s> [text] [--enter]` | type into it; with no text, stdin; `--enter` presses Enter after |
+| `session send <s> [text] [--enter] [--owner]` | type into it; with no text, stdin; `--enter` presses Enter after. From a shell inside a session it asks the owner first, as `me type` does; `--owner` is you typing from such a shell |
 | `session screen <s>` | the pane as text |
 | `session info <s> summary <text> \| progress <0-100> \| labels a,b \| clear` | what the session says about itself, set from outside |
 | `session say <s> <text>` | a line in the session's messages: the chat card shows it, the routes push it by their rules, every open page gets a quiet toast |
@@ -125,6 +125,7 @@ session is write to its inbox, as the project rules allow (`me msg`,
 | `me msg pipe <id\|you>` | each line of stdin as a stream message: with `wait --follow` on the other side, a socket between two agents |
 | `me msg reject <id> [--why "…"]` / `me msg block\|unblock <id\|project:id>` | the recipient's answers |
 | `me mcp` | the same as MCP tools over stdio: `claude mcp add vibepanel -- vibepanel me mcp` |
+| `me type <s> [text] [--enter]` | ask the person to let this session type into another's terminal (keys, a menu's answer); they see the exact text on the panel, and it waits up to ten minutes for allow, allow for thirty minutes, or refuse |
 | `me guide [--write [dir]]` | the best practice, one page; `--write` appends it to the project's `AGENTS.md` once, with a `CLAUDE.md` pointing at it when there is none |
 
 The practice, in short: mark `waiting` with a why **before** asking a

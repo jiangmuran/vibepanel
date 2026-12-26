@@ -591,6 +591,35 @@ everything else -- HTML and SVG included -- as a download under
 `Content-Security-Policy: sandbox`. Audited `session.sent` with the name
 and the byte count.
 
+### `POST /api/me/v1/input`
+### `GET /api/me/v1/input/{reqID}`
+
+Asking to type into another session's terminal (`docs/messages.md`,
+"Typing into another session"). `POST {to, text, enter}`: `to` a session
+id or the exact title of one live session, `text` up to 8000 characters
+with no control characters but newline and tab, `enter` presses Enter
+after it. 201 with `{id, to, toTitle, text, enter, expiresAt, status}`;
+`status` is `pending` until the owner answers, or `done` at once under a
+yes the owner gave this pair. 400 for itself or nothing to type, 404 for
+no such session, 409 for an ended one, 429 past three waiting or thirty
+an hour. `GET` is the asker's own request, `?wait=` up to 30 s for the
+answer: `done`, `denied`, `expired` (ten minutes), or `failed` with `why`.
+Another session's request is a 404.
+
+### `GET /api/input-requests`
+### `POST /api/input-requests/{reqID}`
+### `POST /api/input-grants/revoke`
+
+The owner's answer, from a **signed-in browser only**: an API token or a
+session's token is refused, because an agent can mint the owner's token
+from the data directory, and the agent that asked must not be able to say
+yes. `GET` is `{pending, grants}`; `POST {answer}` is `allow`,
+`allow-pair` (this pair, this direction, thirty minutes) or `deny`, and the
+panel types the request's text at that moment: 200 with the request, 409
+if it was already answered or ran out. `revoke {from, to}` ends a pair's
+yes. Every change is an `inputRequest` event on the owner's socket,
+without the text.
+
 ### `GET /api/me/v1/peers`
 ### `GET /api/me/v1/msg`
 ### `POST /api/me/v1/msg`

@@ -1,5 +1,5 @@
 import { Tour } from './components/Tour'
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronUp,
   LogOut,
@@ -30,6 +30,11 @@ import { RightPanel } from './components/RightPanel'
 import { Settings } from './components/Settings'
 import { ResourceAlertBar } from './components/resources/ResourceAlert'
 import { NewDeviceStack } from './components/devices/NewDeviceStack'
+import { useInputRequests } from './components/messages/useInputRequests'
+
+// Loaded the first time a session asks to type into another: most pages
+// never show one, and the main bundle has a size it is held to.
+const InputRequestCards = lazy(() => import('./components/messages/InputRequestCards').then((m) => ({ default: m.InputRequestCards })))
 import { devicesChanged } from './components/devices/changed'
 import { ThemeToggle } from './components/ThemeToggle'
 import { SETTINGS_HOME } from './components/settings/groups'
@@ -565,6 +570,9 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
       }),
     [socket],
   )
+  const inputs = useInputRequests()
+  const refreshInputs = inputs.refresh
+  useEffect(() => socket.onInputRequest(refreshInputs), [socket, refreshInputs])
   // Deduplicated by the question's id inside, so the sessions changing under
   // a standing question does not notify twice.
   useEffect(
@@ -2239,7 +2247,13 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
           gone={goneDevices}
           narrow={narrow}
           onDone={(id) => setNewDevices((list) => list.filter((x) => x.id !== id))}
-        />
+        >
+          {inputs.requests.length > 0 && (
+            <Suspense fallback={null}>
+              <InputRequestCards requests={inputs.requests} gone={inputs.gone} narrow={narrow} onDone={inputs.done} />
+            </Suspense>
+          )}
+        </NewDeviceStack>
         <LiveCard
           current={current?.id ?? null}
           narrow={narrow}

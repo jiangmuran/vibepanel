@@ -32009,3 +32009,34 @@ instance, is the wall.
 One rendering bug fell out of the screenshots: a message of several lines
 was drawn through `safeText`, the one-line neutraliser, and every newline
 was a replacement mark. `safeBody` is the one for text.
+
+## session send from inside a session asks first
+
+The measurement above had Codex type its question straight into another
+pane with `vibepanel session send`, which from a shell that is a session
+ran on the owner's own token. Pointing at `me msg` on stderr was the first
+answer; the second is that the command now asks. A message cannot answer
+another session's menu with `1` or press Enter on its line, and sometimes
+that is exactly what is needed, so the keystrokes are asked for rather
+than refused: `vibepanel me type`, and `session send` inside a session, put
+a card on every open page with the exact text, Enter as a line of its own,
+and allow once, allow the pair for thirty minutes, or refuse. The command
+waits up to ten minutes and says what happened.
+
+The answer routes take a browser's cookie and refuse every token, the
+owner's API tokens included. That is the whole point of the design and the
+easiest thing to get wrong: an agent can mint the owner's CLI token from
+the data directory, so with tokens accepted the agent that asked could also
+answer. The panel types the request's own text at the yes, once however
+many pages press allow. Nothing is stored; the audit log has each request,
+answer and typing.
+
+Two things the first draft got wrong, both caught by the repository:
+`TestEveryAuditEventIsAccountedFor` reads event names as literals in
+`s.audit` calls, and a map lookup building the name hid three of them; and
+`TestTheCLIOperatesTheRunningPanel` failed on this machine only, because
+the shell running it is itself a panel session and `session send` asked
+instead of typing. The test now runs as the owner explicitly.
+
+The messages page is a root of its own, without the panel's corner, so a
+request could not be seen there; both use one hook now.
