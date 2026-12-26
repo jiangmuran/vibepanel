@@ -51,6 +51,13 @@ func (s *Server) registerMeRoutes(r chi.Router) {
 	r.With(s.requireSessionToken).Post("/me/v1/say", s.handleSessionSay)
 	r.With(s.requireSessionToken).Post("/me/v1/notify", s.handleSessionNotify)
 	r.With(s.requireSessionToken).Post("/me/v1/send", s.handleSessionAttach)
+	// The folders mounted into this session's project from a browser's
+	// machine (mounts.go): names, paths and modes, read only.
+	r.With(s.requireSessionToken).Get("/me/v1/mounts", s.handleMeMounts)
+}
+
+func (s *Server) handleMeMounts(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.mountsFor(meFrom(r).ProjectID))
 }
 
 type meKey struct{}

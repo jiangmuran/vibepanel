@@ -22,6 +22,7 @@
     "check:devices": "node scripts/devices-check.mjs",
     "check:messages": "node scripts/messages-check.mjs",
     "check:agents": "node scripts/agents-check.mjs",
+    "check:mounts": "node scripts/mounts-check.mjs",
     "check:archive": "node scripts/archive-check.mjs",
     "check:drag": "node scripts/drag-check.mjs",
     "check:temp": "node scripts/temp-check.mjs",

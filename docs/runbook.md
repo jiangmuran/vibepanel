@@ -1127,6 +1127,25 @@ vibepanel service start && vibepanel service token
 Everything else — projects, sessions, notes — survives that. Passkeys do not:
 they are registered against the account that is being deleted.
 
+## A folder from somebody's laptop says "connecting", or reads fail
+
+`docs/client-mounts.md` is the design. In order:
+
+- **The dialog said the server could not mount it.** mountd never
+  connected, which it does only once the kernel has the mount.
+  `<data>/mounts/<id>.log` has why. The usual causes: no `/dev/fuse` (a
+  container started without `--device /dev/fuse`), no `fusermount3`
+  (`apt install fuse3`), or the tmux server under `NoNewPrivileges`,
+  where a setuid `fusermount3` cannot work. "Make a copy" works anywhere.
+- **Reads are EIO and the row says not answering.** No tab of the browser
+  that mounted it is open, or it is asleep (a laptop lid). Opening the
+  panel in that browser serves it again by itself; a row that says
+  *Needs your permission again* wants one click on *Allow*.
+- **A mount is left behind after a crash.** `grep fuse.vibepanel
+  /proc/self/mounts` lists them; `fusermount3 -uz <dir>` takes one away.
+  `ls` on a mount whose mountd is gone answers "Transport endpoint is not
+  connected" rather than hanging.
+
 ## The phone gets nothing, or the bot does not answer
 
 The Chat page (`/chat`) has a health line per channel. Read it before anything

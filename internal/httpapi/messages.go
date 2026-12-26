@@ -1423,6 +1423,27 @@ func (s *Server) sessionBrief(ctx context.Context, row store.Session) string {
 	if n, err := s.DB.CountUnread(ctx, store.PartySession, row.ID); err == nil && n > 0 {
 		fmt.Fprintf(&b, " You have %d unread message(s): `vibepanel me msg inbox`.", n)
 	}
+	// Folders from the person's own computer: said only when there are
+	// some, by path and mode, because an agent that does not know .client
+	// is their laptop treats a read-only EROFS or a stalled EIO as a bug
+	// to work around.
+	if ms := s.mountsFor(row.ProjectID); len(ms) > 0 {
+		b.WriteString(" Folders from the person's own computer are mounted here:")
+		for i, m := range ms {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			mode := "read-only"
+			if m.Mode == "rw" {
+				mode = "writable, changes land on their computer"
+			}
+			if m.Kind == "snapshot" {
+				mode += ", a copy"
+			}
+			fmt.Fprintf(&b, " %s (%s)", m.Path, mode)
+		}
+		b.WriteString("; `vibepanel me mounts` says whether each is answering.")
+	}
 	b.WriteString("\n")
 	return b.String()
 }

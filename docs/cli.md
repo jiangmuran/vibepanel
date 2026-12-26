@@ -128,6 +128,7 @@ session is write to its inbox, as the project rules allow (`me msg`,
 | `me msg reject <id> [--why "…"]` / `me msg block\|unblock <id\|project:id>` | the recipient's answers |
 | `me mcp` | the same as MCP tools over stdio: `claude mcp add vibepanel -- vibepanel me mcp` |
 | `me type <s> [text] [--enter]` | ask the person to let this session type into another's terminal (keys, a menu's answer); they see the exact text on the panel, and it waits up to ten minutes for allow, allow for thirty minutes, or refuse |
+| `me mounts [--json]` | the folders the person mounted into this project from their computer, at `.client/<name>`: read-only or writable, and whether their browser is answering (`docs/client-mounts.md`) |
 | `me guide [--write [dir]]` | the best practice, one page; `--write` appends it to the project's `AGENTS.md` once, with a `CLAUDE.md` pointing at it when there is none |
 
 The practice, in short: mark `waiting` with a why **before** asking a
