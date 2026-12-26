@@ -523,6 +523,7 @@ func sessionViaAPI(ctx context.Context, sub string, rest []string) (handled bool
 		fmt.Printf("killed session %s (%s)\n", s.ID, s.Title)
 		return true, nil, nil
 	case "send":
+		insideSessionHint()
 		if len(args) < 1 {
 			return true, nil, errors.New("usage: vibepanel session send <session> [text…] [--enter]   (text from stdin when none is given)")
 		}

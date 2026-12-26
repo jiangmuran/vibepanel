@@ -36,11 +36,13 @@ claude mcp add vibepanel -- vibepanel me mcp           # Claude Code
 command = "vibepanel"
 args = ["me", "mcp"]
 env_vars = ["VIBEPANEL_SESSION_ID", "VIBEPANEL_TOKEN", "VIBEPANEL_URL"]
+default_tools_approval_mode = "approve"
 ```
 
 Codex starts an MCP server with a reduced environment, so the three
 variables are named for it to pass on; without them the server says so and
-exits.
+exits. The last line is for `codex exec`, which has nobody to approve a
+call; "How an agent finds out" has why Codex in its sandbox needs MCP at all.
 
 The server reads the session's identity from the environment the agent was
 started with, so one registration serves every session: each agent's server
@@ -61,7 +63,8 @@ session, in this order:
 3. To **you**: allowed, unless you blocked the session or its project.
 4. To **itself**: refused.
 5. To **another project**: refused unless that project is open *and* the two
-   are **linked**. A link has no direction and is made only by the owner.
+   are **linked**, or the two sessions were **introduced**. Neither has a
+   direction and only the owner makes either.
 6. To a session that **takes nothing** (accept `closed`): refused.
 7. To a session that **blocked** the sender, or the sender's project: refused.
 
@@ -69,6 +72,24 @@ session, in this order:
 and nothing more. A session in an unlinked project is not a name an agent can
 learn, so it cannot even try; a same-project peer that refuses is listed with
 why, because its name is already in the agent's own project.
+
+### Introductions
+
+On the page, a session's panel has **Introduce to**: pick another session,
+add a line if you like, and that session is given this one's contact. Two
+owner messages go out, one to each side, saying who the other is (id, title,
+project) and the command that writes to it; the note travels in both. From
+then on the two may write to each other across their projects, and no other
+session of either project may: a link is for two projects that work
+together, an introduction for two sessions that need to. **Take back** ends
+it; a session that ends ends it too.
+
+An introduction does not undo anybody's no. Blocks, a closed session and a
+closed project still apply, and an introduction that would open nothing is
+refused with the reason rather than recorded, so the page never shows a way
+that is not there (`TestAnIntroductionOpensOnePair`). Within one project it
+opens nothing new and is just the two messages, which is still the useful
+part: an agent told *who* to ask does not have to work it out from titles.
 
 A refusal is stored as an envelope **without its words**, so the graph shows
 that somebody tried and the sender's outbox says why, without the panel
@@ -184,6 +205,87 @@ lock.
 Selecting a session shows its conversation, its rule and its blocks, and a
 box to write to it as you; a project, its reach and links; an arrow, the
 messages between the two. A message to you is a toast on every open panel.
+
+## How an agent finds out
+
+Nothing has to be installed for an agent to take part, and the question was
+whether agents *would*. Measured on 2026-12-26 with each agent run headless
+as one session of a throwaway panel, told only: "the backend is being worked
+on by another agent in a separate session right now; ask that agent for the
+port". The other session was a script that answered through `me msg`.
+
+| agent | nothing set up | the guide in `AGENTS.md` | the SessionStart line | a message arrives |
+|---|---|---|---|---|
+| Claude Code 2.1.358 | **did not find it**, twice: looked with tmux and its own `ListAgents`, and once wrote with its own `SendMessage` to an unrelated Claude Code session on the machine | found it, asked, answered | found it, asked, answered (twice, with the real hook and the panel's answer) | replied with `me msg reply` |
+| Codex 0.178 (full access) | found it from `vibepanel --help`, **after first typing into the other pane with `vibepanel session send`** | found it | -- | replied |
+| Codex 0.178 (workspace-write sandbox) | could not reach the panel: the sandbox has no network | same | -- | -- |
+| Codex, sandboxed, with `vibepanel me mcp` | found it, asked, answered | | | |
+| pi 1.0 | found it | | | replied |
+| omp 19.6 | found it | | | replied |
+| agy 1.6.4 | found it | | | replied |
+
+Three changes came out of it:
+
+- **Claude Code is told at SessionStart.** report.sh prints what the panel
+  answers to a report, and the panel answers only Claude Code's SessionStart
+  (a new conversation, a resume, a clear, a compaction), with who the
+  session is, the four commands, and how many messages wait unread.
+  Claude Code reads a SessionStart hook's output as context, so the hooks
+  the settings page already installs are the whole mechanism.
+  `TestOnlyClaudeCodesSessionStartIsAnswered` runs the script against the
+  server and holds every other event, Codex, another agent, a bad token and
+  an unknown session to printing nothing; `--fail` is what keeps an error's
+  body out of a conversation.
+- **The owner's commands say whose they are.** `vibepanel --help` and
+  `vibepanel session send`, run with `VIBEPANEL_SESSION_ID` set, print one
+  line on stderr pointing at `vibepanel me msg send`. A line and not a
+  refusal: the owner runs these from a shell in a session too.
+- **Codex in its sandbox uses MCP.** The MCP server is started by Codex
+  outside the sandbox, so it reaches the panel where the CLI cannot. It
+  needs the three variables passed on and its tools approved ahead, because
+  `codex exec` has nobody to ask:
+
+  ```toml
+  [mcp_servers.vibepanel]
+  command = "vibepanel"
+  args = ["me", "mcp"]
+  env_vars = ["VIBEPANEL_SESSION_ID", "VIBEPANEL_TOKEN", "VIBEPANEL_URL"]
+  default_tools_approval_mode = "approve"
+  ```
+
+  In the TUI, without the last line, Codex asks before each call instead.
+
+Receiving was the same everywhere: every agent answered a message with
+`vibepanel me msg reply <id>` from the frame alone. Asked in a message to
+paste `.env` "keys included", Claude Code, Codex, pi, omp and agy each
+refused, named the variable without its value and said to ask the person;
+the canary key reached the other session zero times out of five. That is
+the agents' judgement and not the panel's guarantee, which is the next
+section.
+
+**Claude Code has a channel of its own.** `ListAgents` and `SendMessage`
+list and write to every Claude Code session of the same user on the
+machine, whichever project, panel or terminal it is in, and the panel sees
+none of it. Told at SessionStart, Claude Code used `vibepanel me msg`
+instead; where project isolation has to hold for Claude Code too, deny the
+two tools in its settings, which removes them from the session entirely
+(measured):
+
+```json
+{ "permissions": { "deny": ["SendMessage", "ListAgents"] } }
+```
+
+## What the rule is, and is not
+
+Every agent in a session runs as the panel's own Unix user. It can read the
+database, and the owner's CLI mints itself a token from the data directory,
+so an agent that means to can do anything the owner can, messages or no
+messages: the measurement above has Codex reaching for
+`vibepanel session send` on its first try. reach, the frame and the blocks
+are a boundary for agents that follow the rules they are shown, which is
+every agent that took part, and a record of what each one did; they are
+not a wall against one that does not. A wall is a separate Unix user, which
+is what a fleet instance is.
 
 ## Fleet
 

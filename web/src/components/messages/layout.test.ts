@@ -16,6 +16,7 @@ function graph(over: Partial<MessageGraph> = {}): MessageGraph {
       { id: 'b1', title: 'three', projectId: 'pb', state: 'done', stateSource: 'heuristic', accept: 'closed', unread: 0 },
     ],
     links: [{ a: 'pa', b: 'pb', createdAt: 1 }],
+    intros: [],
     blocks: [],
     edges: [
       { fromKind: 'session', fromId: 'a1', fromLabel: 'one', toKind: 'session', toId: 'a2', delivered: 3, refused: 0, rejected: 0, queued: 0, last: 1 },

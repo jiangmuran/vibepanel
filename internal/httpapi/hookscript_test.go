@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,5 +134,75 @@ func TestTheReporterScriptActuallyReportsState(t *testing.T) {
 	if st, _ := srv.Detector.Evaluate(sess.ID, session.Observation{}, time.Now().Add(2*time.Second)); st != session.StateWorking {
 		t.Errorf("a notify report the script sent was not released by input: %s; "+
 			"the script did not say it was the notify line", st)
+	}
+}
+
+// TestOnlyClaudeCodesSessionStartIsAnswered: the reporter prints what the
+// panel answers, and the panel answers only Claude Code's SessionStart, whose
+// output Claude reads as context. Anything printed on another event, for
+// another agent or from an error lands in somebody's conversation or in an
+// agent that parses its hooks' output.
+func TestOnlyClaudeCodesSessionStartIsAnswered(t *testing.T) {
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("curl not installed; the reporter shells out to it")
+	}
+	ts, srv := newTestServer(t)
+	ctx := context.Background()
+	project := postJSON[store.Project](t, ts, "/api/projects",
+		`{"path":"`+t.TempDir()+`","name":"hooked"}`)
+	// A program named claude: what echoAgentOf reads is the name.
+	bin := t.TempDir() + "/claude"
+	if err := os.Symlink("/bin/sleep", bin); err != nil {
+		t.Fatal(err)
+	}
+	claude := postJSON[store.Session](t, ts, "/api/sessions",
+		`{"projectId":"`+project.ID+`","title":"api work","command":["`+bin+`","60"]}`)
+	other := postJSON[store.Session](t, ts, "/api/sessions",
+		`{"projectId":"`+project.ID+`","command":["sleep","60"]}`)
+	token, err := srv.HookToken(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := hooks.InstallScript(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(sid, tok, state, doc string, extra ...string) string {
+		t.Helper()
+		cmd := exec.Command(script, append([]string{state}, extra...)...)
+		cmd.Env = append(os.Environ(), "VIBEPANEL_SESSION_ID="+sid, "VIBEPANEL_TOKEN="+tok, "VIBEPANEL_URL="+ts.URL)
+		cmd.Stdin = strings.NewReader(doc)
+		out, rerr := cmd.CombinedOutput()
+		if rerr != nil {
+			t.Fatalf("the reporter exited %v: %s", rerr, out)
+		}
+		return string(out)
+	}
+	start := `{"hook_event_name":"SessionStart","source":"startup"}`
+	got := run(claude.ID, token, "done", start)
+	for _, want := range []string{"vibepanel session " + claude.ID, `"api work"`, `"hooked"`, "vibepanel me msg peers", "not your user"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Claude's SessionStart was told %q, without %q", got, want)
+		}
+	}
+	if strings.Contains(got, "unread") {
+		t.Errorf("an empty inbox was mentioned: %q", got)
+	}
+	postJSON[map[string]any](t, ts, "/api/messages", `{"to":"`+claude.ID+`","text":"hello"}`)
+	if got := run(claude.ID, token, "done", `{"hook_event_name":"SessionStart","source":"compact"}`); !strings.Contains(got, "1 unread") {
+		t.Errorf("after a compaction, with a message waiting, Claude was told %q", got)
+	}
+	for name, out := range map[string]string{
+		"a prompt":                 run(claude.ID, token, "working", `{"hook_event_name":"UserPromptSubmit","prompt":"hi"}`),
+		"a stop":                   run(claude.ID, token, "done", `{"hook_event_name":"Stop"}`),
+		"codex's SessionStart":     run(claude.ID, token, "done", start, "codex"),
+		"another agent's start":    run(other.ID, token, "done", start),
+		"agy's start":              run(claude.ID, token, "done", `{"hookEventName":"SessionStart","conversationId":"c1"}`),
+		"a bad token":              run(claude.ID, "not-the-token", "done", start),
+		"a session the panel lost": run("0000000000000000", token, "done", start),
+	} {
+		if out != "" {
+			t.Errorf("%s printed %q; only Claude Code's SessionStart is answered", name, out)
+		}
 	}
 }

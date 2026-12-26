@@ -1029,6 +1029,22 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 	// What the hook was installed to report, corrected by what its document
 	// says happened. See hooks.Read for the cases, each one measured.
 	reading := hooks.Read(req.State, body)
+	// What the agent is told back, which is nothing but on Claude Code's
+	// SessionStart (sessionBrief). Every answer from here on goes through
+	// this, so a report the detector declines still gets it.
+	brief := ""
+	if reading.Opens && req.Source == "" && echoAgentOf(prev) == "claude" {
+		brief = s.sessionBrief(ctx, prev)
+	}
+	answer := func() {
+		if brief == "" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, brief)
+	}
 	// An agy subagent's report. Its working is the session working and is
 	// kept, under the subagent's name so it cannot answer the main
 	// conversation's prompt; its Stop is the subagent finishing, not the turn,
@@ -1042,7 +1058,7 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 				// The poller writes the row from this on its next tick.
 				s.Detector.ReportLog(req.SessionID, st, time.Now())
 			}
-			w.WriteHeader(http.StatusNoContent)
+			answer()
 			return
 		}
 		reading.Agent = reading.Conversation
@@ -1052,7 +1068,7 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 		note = s.recordHookMessage(ctx, prev, body)
 	}
 	if reading.State == "" {
-		w.WriteHeader(http.StatusNoContent)
+		answer()
 		return
 	}
 	// Validated again: the reading is a second producer of state strings, and
@@ -1084,7 +1100,7 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 	}, received) {
 		// Heard and not taken: see Detector.Hook. The row keeps what the
 		// report would have replaced, which is the point.
-		w.WriteHeader(http.StatusNoContent)
+		answer()
 		return
 	}
 	// The row is kept rather than discarded because the transition has to be
@@ -1122,7 +1138,7 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 		// moment too slowly should still ring the phone it was about.
 		s.fireWebhooks(context.WithoutCancel(ctx), prev, string(st))
 	}
-	w.WriteHeader(http.StatusNoContent)
+	answer()
 }
 
 // HandleInput records that a viewer sent a session a line. Wired to

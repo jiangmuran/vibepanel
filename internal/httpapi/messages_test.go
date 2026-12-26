@@ -695,6 +695,10 @@ func TestTheOwnersMessageRoutesAreTheOwners(t *testing.T) {
 			t.Errorf("%s with a session's token: %d", path, res.StatusCode)
 		}
 	}
+	// Nor introduce itself to a session in another project.
+	if status, _ := f.me(t, f.a1, http.MethodPost, "/api/messages/intros", `{"a":"`+f.a1.ID+`","b":"`+f.b1.ID+`","on":true}`); status != http.StatusUnauthorized {
+		t.Errorf("a session introducing itself: %d", status)
+	}
 	// A session cannot open itself to prompt input.
 	if status, _ := f.me(t, f.a1, http.MethodPost, "/api/messages/rules", `{"kind":"session","id":"`+f.a1.ID+`","value":"context"}`); status != http.StatusUnauthorized {
 		t.Errorf("a session setting its own rule: %d", status)
@@ -702,5 +706,70 @@ func TestTheOwnersMessageRoutesAreTheOwners(t *testing.T) {
 	status, body := doJSON(t, f.ts, http.MethodGet, "/api/messages/graph", "")
 	if status != http.StatusOK || !strings.Contains(string(body), f.a1.ID) {
 		t.Fatalf("graph: %d %s", status, body)
+	}
+}
+
+// An introduction opens one pair across two projects and nothing else, tells
+// both, and is refused rather than recorded where it would open nothing.
+func TestAnIntroductionOpensOnePair(t *testing.T) {
+	f := newMsgFixture(t)
+	b2 := msgSession(t, f.ts, f.pb, "b-two")
+	root, _ := f.srv.HookToken(t.Context())
+	f.tok[b2.ID] = hooks.ReportToken(root, b2.ID)
+	intro := func(a, b string, on bool, note string) (int, string) {
+		body, _ := json.Marshal(map[string]any{"a": a, "b": b, "on": on, "note": note})
+		status, out := doJSON(t, f.ts, http.MethodPost, "/api/messages/intros", string(body))
+		return status, string(out)
+	}
+	wantRefused(t, f, f.b1, f.a1.ID, whyOtherProject)
+
+	status, out := intro(f.a1.ID, f.b1.ID, true, "the port question")
+	if status != http.StatusOK {
+		t.Fatalf("introduce: %d %s", status, out)
+	}
+	_, inbox := f.me(t, f.b1, http.MethodGet, "/api/me/v1/msg?box=in", "")
+	for _, want := range []string{f.a1.ID, "vibepanel me msg send " + f.a1.ID, `"fromKind":"owner"`, "the port question"} {
+		if !strings.Contains(string(inbox), want) {
+			t.Errorf("the introduced session's inbox lacks %q: %s", want, inbox)
+		}
+	}
+	if _, inbox := f.me(t, f.a1, http.MethodGet, "/api/me/v1/msg?box=in", ""); !strings.Contains(string(inbox), f.b1.ID) {
+		t.Errorf("the other side was not told who has its contact: %s", inbox)
+	}
+	wantDelivered(t, f, f.b1, f.a1.ID)
+	wantDelivered(t, f, f.a1, f.b1.ID)
+	// One pair: neither project's other sessions.
+	wantRefused(t, f, b2, f.a1.ID, whyOtherProject)
+	wantRefused(t, f, f.a2, f.b1.ID, whyOtherProject)
+	if _, peers := f.me(t, f.b1, http.MethodGet, "/api/me/v1/peers", ""); !strings.Contains(string(peers), f.a1.ID) || strings.Contains(string(peers), f.a2.ID) {
+		t.Errorf("peers after an introduction: %s", peers)
+	}
+	if _, g := doJSON(t, f.ts, http.MethodGet, "/api/messages/graph", ""); !strings.Contains(string(g), `"intros":[{`) {
+		t.Errorf("the graph does not list the introduction: %s", g)
+	}
+
+	if status, out := intro(f.a1.ID, f.b1.ID, false, ""); status != http.StatusNoContent {
+		t.Fatalf("take it back: %d %s", status, out)
+	}
+	wantRefused(t, f, f.b1, f.a1.ID, whyOtherProject)
+
+	// A block is the recipient's, and an introduction does not undo it.
+	if status, body := f.me(t, f.a1, http.MethodPut, "/api/me/v1/msg/blocks/"+f.b1.ID, ""); status != http.StatusNoContent {
+		t.Fatalf("block: %d %s", status, body)
+	}
+	if status, out := intro(f.a1.ID, f.b1.ID, true, ""); status != http.StatusConflict || !strings.Contains(out, "blocked") {
+		t.Fatalf("introducing a blocked pair: %d %s", status, out)
+	}
+	f.me(t, f.a1, http.MethodDelete, "/api/me/v1/msg/blocks/"+f.b1.ID, "")
+	wantRefused(t, f, f.b1, f.a1.ID, whyOtherProject) // refused, so not recorded
+
+	if status, _ := intro(f.a1.ID, f.a1.ID, true, ""); status != http.StatusBadRequest {
+		t.Errorf("a session introduced to itself: %d", status)
+	}
+	if err := f.srv.DB.SetSessionExit(t.Context(), b2.ID, true, 0); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := intro(f.a1.ID, b2.ID, true, ""); status != http.StatusConflict {
+		t.Errorf("introducing an ended session: %d", status)
 	}
 }

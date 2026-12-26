@@ -22,8 +22,12 @@
 # travels in the query string so that a document the panel cannot read costs
 # the message and never the state.
 
-# Never fail, never block, never print. A hook that makes an agent wait — or
-# worse, error — is far more expensive than a missed state update.
+# Never fail, never block, and print only what the panel answers with a 2xx.
+# A hook that makes an agent wait -- or worse, error -- is far more expensive
+# than a missed state update. The panel answers with nothing but on Claude
+# Code's SessionStart, whose output Claude reads as context: who this session
+# is and how to reach the others (sessionBrief in internal/httpapi). --fail
+# is what keeps an error's body out of a conversation.
 [ -n "$VIBEPANEL_SESSION_ID" ] || exit 0
 [ -n "$VIBEPANEL_TOKEN" ] || exit 0
 [ -n "$VIBEPANEL_URL" ] || exit 0
@@ -56,11 +60,11 @@ esac
 # an immediate EOF (empty body).
 if [ "$source" != "codex-notify" ] && [ ! -t 0 ]; then
   head -c 262144 2>/dev/null
-fi | curl --silent --show-error --insecure --max-time 2 --output /dev/null \
+fi | curl --silent --fail --insecure --max-time 2 \
   --request POST "$VIBEPANEL_URL/api/hook/state?sessionId=$VIBEPANEL_SESSION_ID&state=$state&source=$source" \
   --header "Authorization: Bearer $VIBEPANEL_TOKEN" \
   --header 'Content-Type: application/json' \
   --data-binary @- \
-  >/dev/null 2>&1
+  2>/dev/null
 
 exit 0

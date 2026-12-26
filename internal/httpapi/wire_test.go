@@ -537,6 +537,7 @@ func TestEveryAuditEventIsAccountedFor(t *testing.T) {
 		"message.block":    true,
 		"message.rule":     true,
 		"message.link":     true,
+		"message.intro":    true,
 		"update.installed": true,
 		// Written when somebody authorises the upgrade of a binary this panel
 		// does not own. The same prefix as update.installed on purpose: "what

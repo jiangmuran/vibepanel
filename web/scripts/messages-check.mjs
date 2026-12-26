@@ -220,6 +220,27 @@ try {
   await page.getByTestId('msg-unblock').first().click()
   await until(() => page.getByTestId('msg-blocks').count().then((n) => n === 0))
 
+  // Introduce a2 to b1 from the page: one pair across the two projects.
+  await page.locator(`[data-testid="msg-node"][data-key="s:${a2.id}"]`).click()
+  await page.getByTestId('msg-intro-to').selectOption(b1.id)
+  await page.getByTestId('msg-intro-note').fill('ask it about the schema')
+  await page.getByTestId('msg-intro-send').click()
+  check(await until(() => page.getByTestId('msg-intros').count().then((n) => n > 0)), 'introduce', 'listed under the session')
+  await until(async () => (await page.getByTestId('msg-detail').innerText()).includes('ask it about the schema'))
+  const detailText = await page.getByTestId('msg-detail').innerText()
+  check(detailText.includes('ask it about the schema') && !detailText.includes('\uFFFD'), 'introduce', 'a message of several lines reads as lines, no replacement marks', detailText.slice(0, 300))
+  await type(b1, 'vibepanel me msg inbox')
+  check(await until(async () => (await screen(b1)).includes(`vibepanel me msg send ${a2.id}`), 8000), 'introduce', 'the other session reads who and how', (await screen(b1)).slice(-400))
+  await type(b1, `vibepanel me msg send ${a2.id} "introduced"`)
+  await until(async () => (await lastFrom(b1))?.text === 'introduced', 8000)
+  check((await lastFrom(b1))?.status === 'delivered', 'introduce', 'the pair may write across projects')
+  await type(a1, `vibepanel me msg send ${b1.id} "not me"`)
+  await until(async () => (await lastFrom(a1))?.why === 'other-project', 8000)
+  check((await lastFrom(a1))?.why === 'other-project', 'introduce', 'a third session may not')
+  await page.getByTestId('msg-intro-remove').first().click()
+  check(await until(() => page.getByTestId('msg-intros').count().then((n) => n === 0)), 'introduce', 'taken back')
+  await page.screenshot({ path: join(SHOTS, 'introduce.png'), fullPage: true })
+
   // Link the two projects from the page.
   await page.locator(`[data-testid="msg-box"][data-project="${alpha.id}"] [data-testid="msg-box-head"]`).click()
   await page.locator(`[data-testid="msg-link-toggle"][data-project="${beta.id}"]`).click()

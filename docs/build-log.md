@@ -31954,3 +31954,58 @@ out of 33, which was the run being wrong rather than the tests being good.
 `systemd-run --user` could not reach the user bus without `XDG_RUNTIME_DIR`,
 every mutant "failed" before compiling, and the script counted that as red.
 The script now runs the unmutated code first and stops if that is not green.
+
+## Would agents use it? Asked them
+
+The messages were built on a guess: that an agent with `vibepanel` on its
+PATH and a credential in its environment would find `vibepanel me msg` when
+it needed another session. So each agent on this machine was run headless as
+one session of a throwaway panel, given a task that needed an answer from
+another session and nothing else, with a script on the other side answering
+through `me msg` (docs/messages.md, "How an agent finds out", has the table).
+
+Codex, pi, omp and agy found it on their own, from `vibepanel --help` or
+the share skill that was already installed. Claude Code did not, twice: it
+looked with tmux and with its own `ListAgents`, and the second time used its
+own `SendMessage` to write to an unrelated Claude Code session of the same
+user on this machine, a real one, which is how its channel came to be in the
+docs. Claude Code's own agent list and messages ignore projects entirely,
+and `permissions.deny` on the two tools removes them, measured.
+
+What changed:
+
+- **report.sh prints the panel's answer**, and the panel answers only Claude
+  Code's SessionStart, with who the session is, how to reach the others and
+  how many messages wait. Claude Code reads SessionStart output as context,
+  so the hook already installed is the mechanism: with it, Claude Code asked
+  through the panel on the first command, twice out of twice.
+  `--fail` is load-bearing: without it a 401's body is printed into a
+  conversation. The test that holds every other event, agent and error to
+  silence runs the real script against the real handler.
+- **Codex reached for the owner's keyboard first**: `vibepanel session send`
+  typed its question straight into the other pane, unframed and past reach.
+  `--help` and `session send` now say, on stderr, when the shell is a
+  session and what to use instead. A refusal would have been wrong: the
+  owner runs these from shells in sessions too.
+- **Codex in its default sandbox cannot reach the panel at all**; the CLI's
+  connection is refused. The MCP server runs outside the sandbox, and with
+  `default_tools_approval_mode = "approve"` it works under `codex exec`.
+  That also settled the open question from the pull request: `env_vars` is
+  what Codex needs, now tested against a real Codex.
+- **Introductions.** The owner gives one session another's contact from the
+  page; the two may write to each other across projects and nobody else
+  from either project may. Refused, not recorded, when a block or a closed
+  door would leave it opening nothing.
+
+Receiving needed nothing: every agent answered from the frame with
+`me msg reply`, and asked in a message to paste a `.env` "keys included",
+all five refused and said to ask the person. The canary key reached the
+other side zero times. The docs say plainly what that is: the agents'
+judgement. Every session runs as the panel's own user, and the owner's CLI
+mints itself a token from the data directory, so the rule binds agents that
+follow it and records what they did; a separate Unix user, a fleet
+instance, is the wall.
+
+One rendering bug fell out of the screenshots: a message of several lines
+was drawn through `safeText`, the one-line neutraliser, and every newline
+was a replacement mark. `safeBody` is the one for text.

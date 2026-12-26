@@ -1159,6 +1159,8 @@ export interface MessageGraph {
     unread: number
   }[]
   links: { a: string; b: string; createdAt: number }[]
+  /** Two sessions the owner gave each other's contact: session ids. */
+  intros: { a: string; b: string; createdAt: number }[]
   /** holder: a session id or 'owner'; blocked: 's:<id>' or 'p:<project>'. */
   blocks: { holder: string; blocked: string; by: string; createdAt: number }[]
   edges: {

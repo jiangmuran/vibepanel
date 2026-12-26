@@ -1514,6 +1514,12 @@ var migrations = []migration{
 			     created_at INTEGER NOT NULL,
 			     PRIMARY KEY (a, b)
 			 )`,
+			`CREATE TABLE IF NOT EXISTS message_intros (
+			     a          TEXT NOT NULL,
+			     b          TEXT NOT NULL,
+			     created_at INTEGER NOT NULL,
+			     PRIMARY KEY (a, b)
+			 )`,
 		} {
 			if _, err := tx.Exec(stmt); err != nil {
 				return fmt.Errorf("%s: %w", stmt, err)

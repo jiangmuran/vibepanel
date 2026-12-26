@@ -635,16 +635,21 @@ with byte counts, not words.
 ### `POST /api/messages/blocks`
 ### `POST /api/messages/rules`
 ### `POST /api/messages/links`
+### `POST /api/messages/intros`
 
 The owner's side, under the session cookie or an API token. `graph?hours=`
-(24 by default) is `{projects, sessions, links, blocks, edges, unread,
+(24 by default) is `{projects, sessions, links, intros, blocks, edges, unread,
 since}` for the page. `GET` is a party's conversation (`party=owner`, a
 session id, or `program:<token id>`), or the one between two with `peer`.
 `POST` sends as the owner, or as a program under the token's name when a
 token is presented, past every rule but an ended session. `read {ids}`. `blocks {holder,
 who, on}` (holder a session id or `owner`); `rules {kind, id, value}` --
 `project`: `project` or `closed`; `session`: `inbox`, `context` or
-`closed`; `links {a, b, on}`. A session's token is not a credential here.
+`closed`; `links {a, b, on}`; `intros {a, b, on, note, mode}` gives
+session `b` the contact of session `a` and tells `a` (two owner messages,
+`{messages}` in the answer), 409 with why when `b` still could not write to
+`a`, and takes it back with `on: false` (204). A session's token is not a
+credential here.
 Every change is a `message` event on the owner's socket; a message to the
 owner carries its words, for a toast.
 

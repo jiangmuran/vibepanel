@@ -57,6 +57,11 @@ type Reading struct {
 	// Empty for every other agent.
 	Conversation string
 
+	// Opens marks Claude Code's SessionStart, whose hook output Claude reads
+	// as context: on a new conversation, a resume, a clear and after a
+	// compaction, which is every time what it knew about the panel is gone.
+	Opens bool
+
 	// Starts marks a report that opens a conversation: agy's SessionStart,
 	// which only the main conversation fires (measured: a subagent's first
 	// event is PreInvocation). The server learns the main conversation from it
@@ -177,6 +182,7 @@ func Read(reported string, raw []byte) Reading {
 			r.State = "done"
 		}
 	case "SessionStart":
+		r.Opens = true
 		// A compaction restarts the session record halfway through a turn,
 		// and the turn goes on.
 		if doc.Source == "compact" {

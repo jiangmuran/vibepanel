@@ -4,7 +4,7 @@ import { ArrowRight, File, Inbox, Loader2, Radio, Send, SquareTerminal } from 'l
 import { api, errorText } from '../../protocol/api'
 import type { Message, MessageAccept, MessageGraph, MessageMode } from '../../protocol/wire'
 import { t } from '../../i18n'
-import { safeText } from '../text'
+import { safeBody, safeText } from '../text'
 import { isEnter } from '../enter'
 import { exactTime, shortAgo } from '../settings/resources/time'
 import type { Selection } from './Graph'
@@ -128,6 +128,12 @@ export function Detail({
             <p className="mt-1 text-vp-sm text-ink-3">{t('msg.accept.noHook')}</p>
           )}
         </Rule>
+      )
+      rules = (
+        <>
+          {rules}
+          <Introductions key={s.id} graph={graph} session={s.id} projectName={projectName} onAct={act} />
+        </>
       )
     }
     const blocks = graph.blocks.filter((b) => b.holder === holder)
@@ -338,7 +344,7 @@ function Conversation({
                   {shortAgo(m.createdAt, now)}
                 </span>
               </div>
-              {m.text && <p className="mt-1 text-vp-base break-words whitespace-pre-wrap text-ink">{safeText(m.text)}</p>}
+              {m.text && <p className="mt-1 text-vp-base break-words whitespace-pre-wrap text-ink">{safeBody(m.text)}</p>}
               {m.fileName && (
                 <p className="mt-1 flex min-w-0 items-center gap-1 text-vp-sm text-ink-2">
                   <File size={12} aria-hidden="true" className="shrink-0" />
@@ -393,6 +399,105 @@ function Conversation({
         })}
       </ol>
     </section>
+  )
+}
+
+/**
+ * Who this session has been introduced to, and a way to introduce it to one
+ * more: the other session is given this one's contact. Across projects it is
+ * the narrow way, two sessions and not two projects.
+ */
+function Introductions({
+  graph,
+  session,
+  projectName,
+  onAct,
+}: {
+  graph: MessageGraph
+  session: string
+  projectName: (id: string) => string
+  onAct: (fn: () => Promise<unknown>) => Promise<void>
+}) {
+  const [to, setTo] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const intros = graph.intros.filter((i) => i.a === session || i.b === session).map((i) => (i.a === session ? i.b : i.a))
+  const others = graph.sessions.filter((o) => o.id !== session && !intros.includes(o.id))
+  const label = (id: string) => {
+    const o = graph.sessions.find((x) => x.id === id)
+    return o ? `${safeText(o.title) || t('msg.untitled')} · ${safeText(projectName(o.projectId))}` : id
+  }
+  const introduce = async () => {
+    if (!to) return
+    setBusy(true)
+    await onAct(() => api.introduceSessions(session, to, true, note.trim()))
+    setBusy(false)
+    setTo('')
+    setNote('')
+  }
+  return (
+    <Rule label={t('msg.intros')}>
+      {intros.length > 0 && (
+        <ul className="mb-2 space-y-1" data-testid="msg-intros">
+          {intros.map((id) => (
+            <li key={id} className="flex min-w-0 items-center gap-2 text-vp-base">
+              <span aria-hidden="true">↔</span>
+              <span className="min-w-0 flex-1 truncate">{label(id)}</span>
+              <button
+                type="button"
+                data-testid="msg-intro-remove"
+                className="vp-outline text-vp-sm"
+                onClick={() => void onAct(() => api.introduceSessions(session, id, false))}
+              >
+                {t('msg.intro.remove')}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {others.length > 0 && (
+        <form
+          className="space-y-1.5"
+          data-testid="msg-intro"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void introduce()
+          }}
+        >
+          <label className="flex min-w-0 items-center gap-2 text-vp-sm text-ink-2">
+            <span className="shrink-0">{t('msg.intro.pick')}</span>
+            <select
+              data-testid="msg-intro-to"
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+              className="min-w-0 flex-1 rounded-vp border border-hairline bg-surface px-2 py-1 text-vp-base text-ink"
+            >
+              <option value="">{t('msg.intro.none')}</option>
+              {others.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {label(o.id)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="flex min-w-0 items-center gap-2">
+            <input
+              data-testid="msg-intro-note"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              maxLength={2000}
+              aria-label={t('msg.intro.note')}
+              placeholder={t('msg.intro.note')}
+              className="min-w-0 flex-1 rounded-vp border border-hairline bg-surface px-2 py-1 text-vp-base text-ink outline-none focus:border-accent"
+            />
+            <button type="submit" data-testid="msg-intro-send" disabled={!to || busy} className="vp-outline shrink-0 text-vp-sm">
+              {t('msg.intro.send')}
+            </button>
+          </div>
+        </form>
+      )}
+      <p className="mt-1.5 text-vp-sm text-ink-3">{t('msg.intro.help')}</p>
+    </Rule>
   )
 }
 

@@ -833,6 +833,9 @@ export const api = {
     request<void>('/api/messages/rules', { method: 'POST', body: JSON.stringify({ kind: 'project', id, value }) }),
   setMessageLink: (a: string, b: string, on: boolean) =>
     request<void>('/api/messages/links', { method: 'POST', body: JSON.stringify({ a, b, on }) }),
+  /** Gives session b the contact of session a, and tells a. */
+  introduceSessions: (a: string, b: string, on: boolean, note = '') =>
+    request<unknown>('/api/messages/intros', { method: 'POST', body: JSON.stringify({ a, b, on, note }) }),
 
   listDevices: () => request<Device[]>('/api/settings/devices'),
   removeDevice: (id: string) =>

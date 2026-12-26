@@ -560,6 +560,58 @@ func (d *DB) ListMessageLinks(ctx context.Context) ([]MessageLink, error) {
 	return out, rows.Err()
 }
 
+// SetMessageIntro opens or closes the way between two sessions: the owner
+// gave each the other's contact. Narrower than a link, which opens two whole
+// projects, and the same in having no direction.
+func (d *DB) SetMessageIntro(ctx context.Context, a, b string, on bool) error {
+	a, b = linkPair(a, b)
+	var err error
+	if on {
+		_, err = d.sql.ExecContext(ctx, `INSERT INTO message_intros (a, b, created_at) VALUES (?, ?, ?)
+			ON CONFLICT(a, b) DO NOTHING`, a, b, now())
+	} else {
+		_, err = d.sql.ExecContext(ctx, `DELETE FROM message_intros WHERE a = ? AND b = ?`, a, b)
+	}
+	if err != nil {
+		return fmt.Errorf("store: message intro: %w", err)
+	}
+	return nil
+}
+
+func (d *DB) MessageIntroduced(ctx context.Context, a, b string) (bool, error) {
+	a, b = linkPair(a, b)
+	var n int
+	if err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM message_intros WHERE a = ? AND b = ?`, a, b).Scan(&n); err != nil {
+		return false, fmt.Errorf("store: message introduced: %w", err)
+	}
+	return n > 0, nil
+}
+
+// ListMessageIntros is every pair whose two sessions both still exist. A
+// pair outlives a deleted session only until the next listing: a session id
+// is never reused, so the row could reopen nothing, and it is dropped here
+// rather than by every place a session is deleted.
+func (d *DB) ListMessageIntros(ctx context.Context) ([]MessageLink, error) {
+	if _, err := d.sql.ExecContext(ctx, `DELETE FROM message_intros
+		WHERE a NOT IN (SELECT id FROM sessions) OR b NOT IN (SELECT id FROM sessions)`); err != nil {
+		return nil, fmt.Errorf("store: prune message intros: %w", err)
+	}
+	rows, err := d.sql.QueryContext(ctx, `SELECT a, b, created_at FROM message_intros ORDER BY created_at`)
+	if err != nil {
+		return nil, fmt.Errorf("store: list message intros: %w", err)
+	}
+	defer rows.Close()
+	out := []MessageLink{}
+	for rows.Next() {
+		var l MessageLink
+		if err := rows.Scan(&l.A, &l.B, &l.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
 // APITokenName is the name a token was given, for a message a program
 // writes: "ci" is who it is from, not the account the token belongs to.
 func (d *DB) APITokenName(ctx context.Context, tokenHash []byte) (id, name string, err error) {
