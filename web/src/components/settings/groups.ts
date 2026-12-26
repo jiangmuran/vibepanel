@@ -91,6 +91,7 @@ export const SETTINGS_SECTIONS = [
   'reporting',
   'tune',
   'shareskill',
+  'msgtools',
   'paste',
   'archive',
   'ephemeral',
@@ -147,6 +148,9 @@ export const SECTION_GROUP: Record<SettingsSection, SettingsGroup> = {
   // Beside reporting and tune: all three are optional integrations the panel
   // writes inside the user's coding-agent home directories.
   shareskill: 'agents',
+  // The same question again: what the panel writes into an agent's home so
+  // that sessions can write to each other.
+  msgtools: 'agents',
   // Where a screenshot pasted into a terminal goes: about what a session
   // does, and next to the other things that write outside the panel.
   paste: 'sessions',

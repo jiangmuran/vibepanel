@@ -59,7 +59,7 @@ import type {
   UpdateRefusal,
   Webhook,
   WebhookTest,
-  TuneStatus,
+  TuneStatus, MessageToolsStatus,
   RestartResult,
   EnvSettings,
   ChatAlerts,
@@ -761,6 +761,9 @@ export const api = {
    *  home directory gets written. */
   /** What the panel would change in ~/.claude/settings.json beyond hooks. */
   tuneStatus: () => request<TuneStatus>('/api/settings/tune'),
+  messageTools: () => request<MessageToolsStatus>('/api/settings/message-tools'),
+  setMessageTool: (item: 'codex-mcp' | 'claude-own-tools', on: boolean) =>
+    request<MessageToolsStatus>('/api/settings/message-tools', { method: 'POST', body: JSON.stringify({ item, on }) }),
   /** Writes them. Answers with the comparison as it was *before* the write. */
   tuneApply: () => request<TuneStatus>('/api/settings/tune', { method: 'POST' }),
 

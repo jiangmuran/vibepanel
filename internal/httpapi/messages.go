@@ -121,7 +121,11 @@ type messageState struct {
 	// memory: after a restart nothing is typed until the next real report.
 	// changedAt is when the panel last changed its state, by any path: a
 	// hook report older than that is not about the turn on the screen.
-	hookDone  map[string]time.Time
+	hookDone map[string]time.Time
+	// told is, per session, the last message its agent was told of through
+	// a hook answer (hooktalk.go). In memory: after a restart an unread
+	// message is named once more, which is the cheaper mistake.
+	told      map[string]int64
 	changedAt map[string]time.Time
 	typedAt   map[string]time.Time
 	keyAt     map[string]time.Time

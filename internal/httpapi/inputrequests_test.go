@@ -1,7 +1,10 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"github.com/jiangmuran/vibepanel/internal/chat"
 	"net/http"
 	"strings"
 	"testing"
@@ -167,5 +170,33 @@ func TestATypingRequestRunsOut(t *testing.T) {
 	}
 	if captureHas(t, f, f.a2, "TOO-LATE", 500*time.Millisecond) {
 		t.Error("typed after it ran out")
+	}
+}
+
+// TestAChatContactAnswersThroughTheSamePath: the bridge's answer is the
+// owner's answer, once, and a request that ran out or was answered says
+// which, as a page's would.
+func TestAChatContactAnswersThroughTheSamePath(t *testing.T) {
+	f := newMsgFixture(t)
+	ctx := context.Background()
+	_, q := f.askToType(t, f.a1.ID, f.a2.ID, "FROM-PHONE", true)
+	st, err := f.srv.chatAnswerTyping(ctx, q.ID, "allow", "chat telegram me")
+	if err != nil || st != inputTyped {
+		t.Fatalf("the phone's yes: %q %v", st, err)
+	}
+	if !captureHas(t, f, f.a2, "FROM-PHONE", 5*time.Second) {
+		t.Fatal("not typed after the phone said yes")
+	}
+	if _, err := f.srv.chatAnswerTyping(ctx, q.ID, "deny", "chat telegram me"); !errors.Is(err, chat.ErrTypingAnswered) {
+		t.Errorf("a second answer: %v", err)
+	}
+	if code, _ := f.answerInput(t, q.ID, "allow"); code != http.StatusConflict {
+		t.Errorf("the page after the phone: %d", code)
+	}
+	if _, err := f.srv.chatAnswerTyping(ctx, "no-such-request", "allow", "chat telegram me"); !errors.Is(err, chat.ErrTypingGone) {
+		t.Errorf("an unknown request: %v", err)
+	}
+	if _, err := f.srv.chatAnswerTyping(ctx, q.ID, "type-it", "chat telegram me"); err == nil {
+		t.Error("an answer that is not one of the three was taken")
 	}
 }

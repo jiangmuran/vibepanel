@@ -32040,3 +32040,40 @@ instead of typing. The test now runs as the owner explicitly.
 
 The messages page is a root of its own, without the panel's corner, so a
 request could not be seen there; both use one hook now.
+
+## Agents are told, and what to install
+
+The previous entry's agents found `me msg` and answered from a frame; none
+of them looked at an inbox unprompted, because nothing said one had
+anything in it. The hooks were already reporting every turn, and two of the
+agents read a hook's stdout as context, so the answer was to say it there
+rather than to add a poller to each agent. Claude Code and Codex turned out
+to read the same JSON: measured with a throwaway CODEX_HOME and a hook that
+returned two code words, Codex repeated both, and a Stop answered with
+`decision: block` made it go on with the reason. pi has no hook stdout,
+but its extension API has `sendMessage`, steered into a running turn or
+starting one, so the extension the panel already writes carries the answer.
+
+A notice names senders and never quotes a message. The frame and the quote
+marks are what make another agent's words read as another agent's, and a
+notice is less of a frame than the inbox's. At Stop, for a session that
+opted into prompt input, the message itself is handed over: that is the
+typed delivery without the typing, so for these four agents the
+keystroke-race list in "Context: one agent driving another" no longer
+applies.
+
+Codex needed one more line. Handed the frame alone at Stop it answered
+"OK" again, which was its turn's last word, and the sender heard nothing.
+With the panel saying "before you finish, a message arrived for you" above
+it, it replied. The test of the wording was the real agent; nothing in the
+unit tests would have said the first version was wrong.
+
+The settings page got the two things a hook cannot do: Codex's MCP block,
+since its sandbox has no network, and denying Claude Code's own
+`SendMessage`/`ListAgents`. The first had a trap: a server in config.toml
+runs for every Codex, including ones started outside the panel, so `me mcp`
+outside a session now lists no tools instead of failing. The second costs
+Claude its subagent continuation, and the row says so.
+
+A typing request also goes to the owner's phone, as a card with buttons,
+through the same answer a page uses. 微信 has no buttons and gets nothing.

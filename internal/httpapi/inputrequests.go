@@ -3,7 +3,9 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/jiangmuran/vibepanel/internal/chat"
 	"net/http"
 	"sort"
 	"strconv"
@@ -254,6 +256,7 @@ func (s *Server) handleMeInputAsk(w http.ResponseWriter, r *http.Request) {
 		s.typeRequest(ctx, q, "a standing yes")
 	} else {
 		s.inputsChanged(q.ID, q.Status)
+		s.pushInputRequest(q)
 	}
 	writeJSON(w, http.StatusCreated, s.inputView(q))
 }
@@ -434,57 +437,69 @@ func (s *Server) handleInputAnswer(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	switch req.Answer {
+	v, code, msg := s.answerInput(ctx, chi.URLParam(r, "reqID"), req.Answer, u.Username, s.clientIP(r))
+	switch {
+	case code == http.StatusConflict:
+		writeJSON(w, code, v)
+	case code != http.StatusOK:
+		writeErr(w, code, msg)
+	default:
+		writeJSON(w, code, v)
+	}
+}
+
+// answerInput is the owner's answer to a request, from a browser or a chat
+// contact (StartChat's AnswerTyping): the one place a request is allowed,
+// refused, or found already answered. by is who, for the audit log.
+func (s *Server) answerInput(ctx context.Context, reqID, answer, by, ip string) (inputRequest, int, string) {
+	switch answer {
 	case "allow", "allow-pair", "deny":
 	default:
-		writeErr(w, http.StatusBadRequest, "answer is allow, allow-pair or deny")
-		return
+		return inputRequest{}, http.StatusBadRequest, "answer is allow, allow-pair or deny"
 	}
 	s.sweepInputs(ctx)
 	st := &s.inputs
 	st.mu.Lock()
 	st.init()
-	q, found := st.byID[chi.URLParam(r, "reqID")]
+	q, found := st.byID[reqID]
 	if !found {
 		st.mu.Unlock()
-		writeErr(w, http.StatusNotFound, "no such request")
-		return
+		return inputRequest{}, http.StatusNotFound, "no such request"
 	}
 	if q.Status != inputAsked || q.claimed {
 		// Answered on another page, or run out: the card says which.
 		v := *q
 		v.settled = nil
 		st.mu.Unlock()
-		writeJSON(w, http.StatusConflict, v)
-		return
+		return v, http.StatusConflict, ""
 	}
-	if req.Answer == "deny" {
+	if answer == "deny" {
 		q.Status = inputDenied
 		close(q.settled)
 	} else {
 		q.claimed = true
 	}
-	if req.Answer == "allow-pair" {
+	if answer == "allow-pair" {
 		st.grants[[2]string{q.From, q.To}] = inputGrant{From: q.From, FromTitle: q.FromTitle, To: q.To, ToTitle: q.ToTitle,
 			Until: time.Now().Add(inputGrantFor).Unix()}
 	}
 	st.mu.Unlock()
 
 	pair := fmt.Sprintf("%s into %s", q.From, q.To)
-	switch req.Answer {
+	switch answer {
 	case "allow":
-		s.audit(ctx, "input_request.allowed", u.Username, s.clientIP(r), pair)
+		s.audit(ctx, "input_request.allowed", by, ip, pair)
 	case "allow-pair":
-		s.audit(ctx, "input_request.allowed_pair", u.Username, s.clientIP(r), pair)
+		s.audit(ctx, "input_request.allowed_pair", by, ip, pair)
 	case "deny":
-		s.audit(ctx, "input_request.denied", u.Username, s.clientIP(r), pair)
+		s.audit(ctx, "input_request.denied", by, ip, pair)
 	}
-	if req.Answer == "deny" {
+	if answer == "deny" {
 		s.inputsChanged(q.ID, inputDenied)
 	} else {
-		s.typeRequest(ctx, q, u.Username)
+		s.typeRequest(ctx, q, by)
 	}
-	writeJSON(w, http.StatusOK, s.inputView(q))
+	return s.inputView(q), http.StatusOK, ""
 }
 
 func (s *Server) handleInputRevoke(w http.ResponseWriter, r *http.Request) {
@@ -507,4 +522,39 @@ func (s *Server) handleInputRevoke(w http.ResponseWriter, r *http.Request) {
 	s.audit(r.Context(), "input_request.revoked", u.Username, s.clientIP(r), fmt.Sprintf("%s into %s", req.From, req.To))
 	s.inputsChanged("", "")
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// pushInputRequest puts a request on the owner's phone as well, through the
+// chat bridge, when one runs: a request nobody sees runs out in ten minutes,
+// and the person most likely not to be looking at a page is the one with a
+// phone. Off the request's goroutine, since an IM can take seconds.
+func (s *Server) pushInputRequest(q *inputRequest) {
+	if s.Chat == nil {
+		return
+	}
+	v := s.inputView(q)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		s.Chat.AskToType(ctx, chat.TypingRequest{
+			ID: v.ID, From: v.From, FromTitle: v.FromTitle, FromProject: v.FromProject,
+			To: v.To, ToTitle: v.ToTitle, ToProject: v.ToProject, Text: v.Text, Enter: v.Enter, ExpiresAt: v.ExpiresAt,
+		})
+	}()
+}
+
+// chatAnswerTyping is the bridge's way to answer: a paired contact is the
+// owner on another screen, as the chat bridge already treats them when it
+// types a reply into a session.
+func (s *Server) chatAnswerTyping(ctx context.Context, reqID, answer, by string) (string, error) {
+	v, code, msg := s.answerInput(ctx, reqID, answer, by, "")
+	switch code {
+	case http.StatusOK:
+		return v.Status, nil
+	case http.StatusConflict:
+		return v.Status, chat.ErrTypingAnswered
+	case http.StatusNotFound:
+		return "", chat.ErrTypingGone
+	}
+	return "", errors.New(msg)
 }

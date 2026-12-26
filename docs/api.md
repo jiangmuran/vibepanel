@@ -1200,6 +1200,16 @@ viewer outside a project".
 ### `GET /api/settings/share-skill`
 ### `POST /api/settings/share-skill`
 ### `DELETE /api/settings/share-skill`
+### `GET /api/settings/message-tools`
+### `POST /api/settings/message-tools`
+
+What the panel wrote for session messages (docs/messages.md, "Installing"):
+Codex's MCP block in `config.toml` and Claude Code's own `SendMessage` and
+`ListAgents` denied in `settings.json`. `POST` takes `{"item": "codex-mcp" |
+"claude-own-tools", "on": bool}`; each write backs the file up first. A
+vibepanel MCP server the panel did not write is a 409, and turning Claude's
+pair back on removes only the entries the panel added.
+
 ### `GET /api/settings/tokens`
 ### `POST /api/settings/tokens`
 ### `DELETE /api/settings/tokens/{tokenID}`

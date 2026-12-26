@@ -119,7 +119,12 @@ func TestReadCorrectsWhatTheHookWasInstalledToReport(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := Read(c.reported, []byte(c.doc)); got != c.want {
+			got := Read(c.reported, []byte(c.doc))
+			// The event name is carried as sent, for the answer; these cases
+			// are about the state, and TestReadCarriesWhatTheAnswerNeeds
+			// about the rest.
+			got.Event = ""
+			if got != c.want {
 				t.Fatalf("Read(%q) =\n  %+v\nwant\n  %+v", c.reported, got, c.want)
 			}
 		})
@@ -178,5 +183,15 @@ func TestAgyDocumentsNameTheirConversation(t *testing.T) {
 	// Claude Code's SessionStart is untouched by any of this.
 	if r := Read("done", []byte(`{"hook_event_name":"SessionStart","source":"startup"}`)); r.State != "done" || r.Starts || r.Conversation != "" {
 		t.Errorf("Claude's SessionStart = %+v", r)
+	}
+}
+
+func TestReadCarriesWhatTheAnswerNeeds(t *testing.T) {
+	r := Read("done", []byte(`{"hook_event_name":"Stop","stop_hook_active":true,"vibepanel_talker":"pi"}`))
+	if r.Event != "Stop" || !r.StopActive || r.Talker != "pi" {
+		t.Fatalf("%+v", r)
+	}
+	if r := Read("done", []byte(`{"hook_event_name":"Stop","vibepanel_talker":"claude"}`)); r.Talker != "" || r.StopActive {
+		t.Fatalf("a talker that is not pi's was taken: %+v", r)
 	}
 }

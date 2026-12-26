@@ -2932,3 +2932,12 @@ export interface CollabEvent {
   label: string
   text: string
 }
+
+/** GET/POST /api/settings/message-tools: what the panel wrote for session messages. */
+export interface MessageToolsStatus {
+  codexMcp: { installed: boolean; stale: boolean; foreign: boolean; path: string }
+  claudeDenied: string[]
+  claudeByPanel: string[]
+  claudePath: string
+  claudeError?: string
+}

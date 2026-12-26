@@ -1105,6 +1105,9 @@ func (b *Bridge) action(ctx context.Context, ch *channel, p store.ChatPeer, a Ac
 		out = plain(b.screen(ctx, sessionID, lang))
 	case "reply":
 		out = b.replyChoice(ctx, p, sessionID, extra, lang)
+	case "typing":
+		// typing:<request>:0:<answer>; the "session" is the request.
+		out = b.answerTyping(ctx, p, sessionID, extra, lang)
 	default:
 		return
 	}
@@ -1114,7 +1117,7 @@ func (b *Bridge) action(ctx context.Context, ch *channel, p store.ChatPeer, a Ac
 	// A press that did what it said is already visible twice: the IM's own
 	// acknowledgement and the card, edited to say who answered. A third
 	// message saying the same is noise; anything else still needs saying.
-	if (verb == "approve" || verb == "deny") && ch.caps.Edit && strings.HasPrefix(out.text, "→") {
+	if (verb == "approve" || verb == "deny" || verb == "typing") && ch.caps.Edit && strings.HasPrefix(out.text, "→") {
 		return
 	}
 	b.tell(ctx, ch, p, out)

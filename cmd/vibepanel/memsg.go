@@ -382,7 +382,7 @@ func meMsgSend(ctx context.Context, c *meClient, sub string, args []string) erro
 	}
 	switch {
 	case out.Status == "queued":
-		fmt.Printf("%s queued: it is typed into %q when its agent finishes a turn, or put in its inbox within the hour\n", out.ID, out.ToLabel)
+		fmt.Printf("%s queued: %q is given it when its agent finishes a turn, or finds it in its inbox within the hour\n", out.ID, out.ToLabel)
 	case out.Why == "no-prompt":
 		fmt.Printf("%s delivered to %q's inbox: it does not take messages into its prompt\n", out.ID, out.ToLabel)
 	case out.Mode == "context":
@@ -667,9 +667,21 @@ var meMCPTools = []mcpTool{
 	},
 }
 
-func (m *meTools) toolList() []mcpTool { return meMCPTools }
+// toolList is empty outside a session. The panel's settings page writes
+// this server into Codex's config.toml for every Codex the user starts, and
+// one started in an ordinary terminal has no session to speak for: it gets
+// a server with nothing in it, not a startup error on every run.
+func (m *meTools) toolList() []mcpTool {
+	if m.c == nil {
+		return []mcpTool{}
+	}
+	return meMCPTools
+}
 
 func (m *meTools) callTool(ctx context.Context, name string, raw json.RawMessage) (any, *rpcError) {
+	if m.c == nil {
+		return nil, &rpcError{Code: -32602, Message: "not running in a vibepanel session"}
+	}
 	var a struct {
 		To      string `json:"to"`
 		Text    string `json:"text"`

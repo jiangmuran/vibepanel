@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 
 import { api } from '../../protocol/api'
+
+// Loaded with the group, not the panel: the main bundle has a size it is
+// held to, and this section is read once, when somebody sets it up.
+const MessageTools = lazy(() => import('./MessageTools').then((m) => ({ default: m.MessageTools })))
 import type { HookAgent, HookStatus } from '../../protocol/wire'
 import {
   HOOK_AGENTS,
@@ -57,6 +61,9 @@ export function AgentsGroup() {
       <HooksSection />
       <TuneClaude />
       <ShareSkillSettings />
+      <Suspense fallback={null}>
+        <MessageTools />
+      </Suspense>
     </>
   )
 }

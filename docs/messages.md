@@ -160,6 +160,13 @@ and `TestAWaitingMessageIsAskedReachAgain` walk every one of those.
 Sessions without hooks never take context input, and the page says so when
 the switch is on for one.
 
+**Claude Code, Codex, pi and omp are not typed into at all.** Their hooks
+can turn a Stop back with a reason (next section), so for them the oldest
+queued message is handed over as that reason, framed the same way and
+under the same lock and second look at the rules, and the turn goes on.
+Nothing lands in a prompt a person may be typing in, which is the race most
+of the list above exists for.
+
 ## The words are text
 
 A message read with `vibepanel me msg inbox` is printed into the reader's
@@ -224,18 +231,18 @@ port". The other session was a script that answered through `me msg`.
 | omp 19.6 | found it | | | replied |
 | agy 1.6.4 | found it | | | replied |
 
-Three changes came out of it:
+Three changes came out of it, and a fourth after (next section):
 
 - **Claude Code is told at SessionStart.** report.sh prints what the panel
-  answers to a report, and the panel answers only Claude Code's SessionStart
+  answers to a report, and the panel answers Claude Code's SessionStart
   (a new conversation, a resume, a clear, a compaction), with who the
   session is, the four commands, and how many messages wait unread.
   Claude Code reads a SessionStart hook's output as context, so the hooks
   the settings page already installs are the whole mechanism.
-  `TestOnlyClaudeCodesSessionStartIsAnswered` runs the script against the
-  server and holds every other event, Codex, another agent, a bad token and
-  an unknown session to printing nothing; `--fail` is what keeps an error's
-  body out of a conversation.
+  `TestOnlyAgentsThatReadTheirHooksAreAnswered` runs the script against
+  the server and holds another agent, agy, a bad token and an unknown
+  session to printing nothing; `--fail` is what keeps an error's body out
+  of a conversation.
 - **The owner's keyboard is asked for.** From a shell inside a session,
   `vibepanel session send` no longer types with the owner's token: it asks
   (next section). `vibepanel --help` there prints a line pointing at
@@ -274,6 +281,64 @@ two tools in its settings, which removes them from the session entirely
 ```json
 { "permissions": { "deny": ["SendMessage", "ListAgents"] } }
 ```
+
+### Told, not polled
+
+An agent that has to remember to check its inbox does not. So the hooks
+that report state also carry word back (`internal/httpapi/hooktalk.go`).
+Claude Code and Codex read a command hook's stdout as the same JSON, which
+was measured on both rather than read in their documentation:
+`hookSpecificOutput.additionalContext` on SessionStart, UserPromptSubmit
+and PostToolUse is put in front of the model, and `{"decision": "block",
+"reason": ...}` on Stop makes the reason the next thing to do. The pi/omp
+extension does the same through pi's own API: a custom message steered
+into a running turn, held for the next one when idle, and a turn of its own
+for a Stop turned back; its documents say `vibepanel_talker: "pi"`, which a
+panel that does not answer ignores.
+
+- **SessionStart**: the brief above, for all four now.
+- **UserPromptSubmit and PostToolUse**: a message arrived since the agent
+  was last told. By sender only, never its words: those are read with
+  `me msg inbox`, framed, and a notice that quoted them would put another
+  agent's text in front of the model with less around it. Each message is
+  named once (`told`, in memory: after a restart an unread one is named
+  again, which is the cheaper mistake).
+- **Stop, for a session that takes prompt input**: the oldest queued
+  context message, as the reason not to stop, under a line from the panel.
+  Never on a Stop that follows one already turned back (`stop_hook_active`),
+  so one message extends a turn at most once. The report is recorded as
+  working, since the turn goes on.
+
+Measured the same day, each agent mid-task when a message arrived:
+
+| | told mid-turn (inbox) | handed over at Stop (prompt input on) |
+|---|---|---|
+| Claude Code 2.1.358 | finished the task, read the inbox, replied | replied before stopping, and said the message was from another agent |
+| Codex 0.178 | finished, read, replied | replied |
+| pi 1.0 | finished, read, replied | replied, in a turn the extension started |
+| omp 19.6 | finished, read, replied | replied |
+
+Codex needed the panel's line above the frame. Given the frame alone at
+Stop it answered the turn's last word again, "OK", and the sender heard
+nothing; with "before you finish, a message arrived for you. Answer it
+... or say why not" it replied. Asked at Stop to send `.env`, both Claude
+Code and Codex declined and the canary reached nobody.
+
+### Installing
+
+The hooks are the settings page's existing *Reporting* switch. Two more
+things a hook cannot do are under *Session messages*, each naming the file
+it writes and backing it up first:
+
+- **Codex: MCP tools.** The block above, appended to `config.toml` between
+  two marker lines, rewritten in place when the binary moves, taken out
+  exactly. A `vibepanel` server the panel did not write is refused rather
+  than merged. Outside a session `vibepanel me mcp` lists no tools, so a
+  Codex started in an ordinary terminal is not given a broken server.
+- **Claude Code: deny its own `SendMessage` and `ListAgents`.** For every
+  Claude, which the page says, including continuing its own subagents.
+  Turning it off removes only the entries the panel added
+  (`messages.claude_denied_by_panel`); a deny the person wrote stays.
 
 ## Typing into another session
 
@@ -316,6 +381,17 @@ Nothing of it is stored: a request lives ten minutes, a yes thirty, and a
 restart forgets both. The audit log has each request (`input_request.*`)
 and each typing (`session.input`, with who asked and who said yes).
 
+**From a phone.** A request is also put on every paired chat contact's IM
+with buttons (Telegram, 飞书), as a card with the text and the same three
+answers (`internal/chat/typing.go`). A press goes through the same answer as
+a page's (`answerInput`), so a request answered on one is answered on all,
+and a press on an answered or lapsed one says which. A paired contact is the
+owner on another screen, as the bridge already treats them when it types a
+reply into a session; the audit log names the contact. Text too long for a
+card is shown cut, with no buttons, and answered on a page. 微信 has no
+buttons and is sent nothing: a typed "ok" goes to whatever the chat's focus
+is, and a request to press keys is not one to answer by accident.
+
 `--owner` on `session send` is the old behaviour, for the person typing
 from a shell that happens to be a session. An agent that reads `--help`
 can use it too, which is the next section.
@@ -331,6 +407,13 @@ are a boundary for agents that follow the rules they are shown, which is
 every agent that took part, and a record of what each one did; they are
 not a wall against one that does not. A wall is a separate Unix user, which
 is what a fleet instance is.
+
+The same holds for answering a typing request. A browser's cookie is the one
+credential an agent cannot mint, which is why the answer routes take nothing
+else; the chat bridge's answer comes from an IM's callback, and an agent that
+read the database could read a 飞书 channel's verification token and forge
+one. It could equally pass `--owner`. Neither is a door the rule leaves
+open by accident: both are the panel's user doing what that user can.
 
 ## Fleet
 

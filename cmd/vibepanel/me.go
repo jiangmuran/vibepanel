@@ -134,6 +134,9 @@ func cmdMe(args []string) error {
 		return nil
 	}
 	ctx := context.Background()
+	if len(args) > 0 && args[0] == "mcp" && os.Getenv("VIBEPANEL_SESSION_ID") == "" {
+		return serveMCP(os.Stdin, os.Stdout, os.Stderr, &meTools{})
+	}
 	c, err := openMe()
 	if err != nil {
 		return err

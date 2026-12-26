@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"os/exec"
 	"strings"
@@ -137,12 +138,12 @@ func TestTheReporterScriptActuallyReportsState(t *testing.T) {
 	}
 }
 
-// TestOnlyClaudeCodesSessionStartIsAnswered: the reporter prints what the
-// panel answers, and the panel answers only Claude Code's SessionStart, whose
-// output Claude reads as context. Anything printed on another event, for
-// another agent or from an error lands in somebody's conversation or in an
-// agent that parses its hooks' output.
-func TestOnlyClaudeCodesSessionStartIsAnswered(t *testing.T) {
+// TestOnlyAgentsThatReadTheirHooksAreAnswered: the reporter prints what the
+// panel answers, and the panel answers only Claude Code and Codex, whose hook
+// output reaches their model. Anything printed on another event, for another
+// agent or from an error lands in somebody's conversation or in an agent
+// that parses its hooks' output.
+func TestOnlyAgentsThatReadTheirHooksAreAnswered(t *testing.T) {
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("curl not installed; the reporter shells out to it")
 	}
@@ -178,8 +179,25 @@ func TestOnlyClaudeCodesSessionStartIsAnswered(t *testing.T) {
 		}
 		return string(out)
 	}
+	// What the model is given, read the way Claude Code and Codex read it.
+	said := func(out, event string) string {
+		t.Helper()
+		if out == "" {
+			return ""
+		}
+		var doc struct {
+			Specific struct {
+				Event   string `json:"hookEventName"`
+				Context string `json:"additionalContext"`
+			} `json:"hookSpecificOutput"`
+		}
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Specific.Event != event {
+			t.Fatalf("not an answer to %s either agent reads: %q (%v)", event, out, err)
+		}
+		return doc.Specific.Context
+	}
 	start := `{"hook_event_name":"SessionStart","source":"startup"}`
-	got := run(claude.ID, token, "done", start)
+	got := said(run(claude.ID, token, "done", start), "SessionStart")
 	for _, want := range []string{"vibepanel session " + claude.ID, `"api work"`, `"hooked"`, "vibepanel me msg peers", "not your user"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("Claude's SessionStart was told %q, without %q", got, want)
@@ -189,20 +207,86 @@ func TestOnlyClaudeCodesSessionStartIsAnswered(t *testing.T) {
 		t.Errorf("an empty inbox was mentioned: %q", got)
 	}
 	postJSON[map[string]any](t, ts, "/api/messages", `{"to":"`+claude.ID+`","text":"hello"}`)
-	if got := run(claude.ID, token, "done", `{"hook_event_name":"SessionStart","source":"compact"}`); !strings.Contains(got, "1 unread") {
+	if got := said(run(claude.ID, token, "done", `{"hook_event_name":"SessionStart","source":"compact"}`), "SessionStart"); !strings.Contains(got, "1 unread") {
 		t.Errorf("after a compaction, with a message waiting, Claude was told %q", got)
 	}
+	// The brief counted it: it is not announced again.
+	prompt := `{"hook_event_name":"UserPromptSubmit","prompt":"hi"}`
+	tool := `{"hook_event_name":"PostToolUse","tool_name":"Bash"}`
+	if out := run(claude.ID, token, "working", prompt); out != "" {
+		t.Errorf("a message the brief named was named again: %q", out)
+	}
+	postJSON[map[string]any](t, ts, "/api/messages", `{"to":"`+claude.ID+`","text":"SECRET-WORDS"}`)
+	got = said(run(claude.ID, token, "working", tool), "PostToolUse")
+	if !strings.Contains(got, "1 new message") || !strings.Contains(got, "the person who runs this panel") || !strings.Contains(got, "me msg inbox") {
+		t.Errorf("a new message was announced as %q", got)
+	}
+	if strings.Contains(got, "SECRET-WORDS") {
+		t.Errorf("the notice carried the words: %q", got)
+	}
+	if out := run(claude.ID, token, "working", tool); out != "" {
+		t.Errorf("one message, announced twice: %q", out)
+	}
+
+	// Codex reads the same shape, and its reporter says so.
+	if got := said(run(other.ID, token, "done", start, "codex"), "SessionStart"); !strings.Contains(got, "vibepanel session "+other.ID) {
+		t.Errorf("Codex's SessionStart was told %q", got)
+	}
+
+	// A Stop is turned back only for a session that takes prompt input, with
+	// the oldest queued context message, once.
+	stop := `{"hook_event_name":"Stop","stop_hook_active":false}`
+	if out := run(claude.ID, token, "done", stop); out != "" {
+		t.Errorf("a stop with nothing queued printed %q", out)
+	}
+	// A session that has not opted in is not handed one, queued or not.
+	run(claude.ID, token, "working", prompt)
+	early := postJSON[store.Message](t, ts, "/api/messages", `{"to":"`+claude.ID+`","text":"not for a stop","mode":"context"}`)
+	if early.Status != store.MsgQueued {
+		t.Fatalf("the owner's context message was not queued: %+v", early)
+	}
+	if out := run(claude.ID, token, "done", stop); out != "" {
+		t.Errorf("a session that takes no prompt input was handed %q", out)
+	}
+	_ = srv.DB.SetMessageStatus(ctx, early.ID, store.MsgRead, "", "")
+	if code, body := doJSON(t, ts, http.MethodPost, "/api/messages/rules", `{"kind":"session","id":"`+claude.ID+`","value":"context"}`); code >= 300 {
+		t.Fatalf("rule: %d %s", code, body)
+	}
+	// Working, so the typed path does not take it first.
+	run(claude.ID, token, "working", prompt)
+	sent := postJSON[store.Message](t, ts, "/api/messages", `{"to":"`+claude.ID+`","text":"run the tests","mode":"context"}`)
+	if sent.Status != store.MsgQueued {
+		t.Fatalf("the context message was not queued: %+v", sent)
+	}
+	out := run(claude.ID, token, "done", stop)
+	var block struct {
+		Decision string `json:"decision"`
+		Reason   string `json:"reason"`
+	}
+	if err := json.Unmarshal([]byte(out), &block); err != nil || block.Decision != "block" ||
+		!strings.Contains(block.Reason, "> run the tests") || !strings.Contains(block.Reason, "me msg reply "+sent.ID) {
+		t.Fatalf("the queued message was not handed over at Stop: %q", out)
+	}
+	if m, _ := srv.DB.GetMessage(ctx, sent.ID); m.Status != store.MsgRead {
+		t.Errorf("a message handed over is %s", m.Status)
+	}
+	if row, _ := srv.DB.GetSession(ctx, claude.ID); row.State == session.StateDone {
+		t.Errorf("a stop turned back recorded the turn as done")
+	}
+	postJSON[store.Message](t, ts, "/api/messages", `{"to":"`+claude.ID+`","text":"and the lint","mode":"context"}`)
+	if out := run(claude.ID, token, "done", `{"hook_event_name":"Stop","stop_hook_active":true}`); out != "" {
+		t.Errorf("a stop already turned back was turned back again: %q", out)
+	}
+
 	for name, out := range map[string]string{
-		"a prompt":                 run(claude.ID, token, "working", `{"hook_event_name":"UserPromptSubmit","prompt":"hi"}`),
-		"a stop":                   run(claude.ID, token, "done", `{"hook_event_name":"Stop"}`),
-		"codex's SessionStart":     run(claude.ID, token, "done", start, "codex"),
 		"another agent's start":    run(other.ID, token, "done", start),
+		"another agent's tool":     run(other.ID, token, "working", tool),
 		"agy's start":              run(claude.ID, token, "done", `{"hookEventName":"SessionStart","conversationId":"c1"}`),
 		"a bad token":              run(claude.ID, "not-the-token", "done", start),
 		"a session the panel lost": run("0000000000000000", token, "done", start),
 	} {
 		if out != "" {
-			t.Errorf("%s printed %q; only Claude Code's SessionStart is answered", name, out)
+			t.Errorf("%s printed %q; only Claude Code and Codex are answered", name, out)
 		}
 	}
 }

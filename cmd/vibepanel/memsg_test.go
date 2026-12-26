@@ -135,3 +135,16 @@ func TestSessionSendInsideASessionAsks(t *testing.T) {
 		}
 	}
 }
+
+// TestMCPOutsideASessionListsNothing: the settings page writes this server
+// into Codex's config.toml for every Codex, and one in an ordinary terminal
+// gets a server with no tools rather than a failure on every start.
+func TestMCPOutsideASessionListsNothing(t *testing.T) {
+	m := &meTools{}
+	if got := m.toolList(); len(got) != 0 {
+		t.Fatalf("outside a session: %d tools", len(got))
+	}
+	if _, err := m.callTool(context.Background(), "send_message", []byte(`{}`)); err == nil {
+		t.Fatal("a call outside a session was taken")
+	}
+}

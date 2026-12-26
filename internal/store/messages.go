@@ -387,6 +387,27 @@ func (d *DB) MessageEdges(ctx context.Context, since int64) ([]MessageEdge, erro
 	return out, rows.Err()
 }
 
+// UnreadAfter lists up to limit unread messages to a session after seq,
+// oldest first: what its agent has not been told about yet.
+func (d *DB) UnreadAfter(ctx context.Context, sessionID string, after int64, limit int) ([]Message, error) {
+	rows, err := d.sql.QueryContext(ctx, `SELECT `+messageColumns+` FROM messages
+		WHERE to_kind = ? AND to_id = ? AND status = ? AND seq > ? ORDER BY seq LIMIT ?`,
+		PartySession, sessionID, MsgDelivered, after, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: unread after: %w", err)
+	}
+	defer rows.Close()
+	var out []Message
+	for rows.Next() {
+		m, err := scanMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 // CountUnread is how many messages to a party have not been read.
 func (d *DB) CountUnread(ctx context.Context, toKind, toID string) (int, error) {
 	var n int

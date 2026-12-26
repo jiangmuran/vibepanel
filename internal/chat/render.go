@@ -90,7 +90,7 @@ func ago(d time.Duration, lang string) string {
 // learns its IM's markup.
 func RenderPlain(c *Card) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s [%d] %s", c.Glyph, c.Handle, c.Title)
+	fmt.Fprintf(&b, "%s %s%s", c.Glyph, handleTag(c.Handle), c.Title)
 	if c.Project != "" {
 		fmt.Fprintf(&b, " · %s", c.Project)
 	}
@@ -115,7 +115,7 @@ func RenderPlain(c *Card) string {
 // everything else escaped, the link as a word rather than the whole URL.
 func RenderHTML(c *Card) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s <b>[%d] %s</b>", html.EscapeString(c.Glyph), c.Handle, html.EscapeString(c.Title))
+	fmt.Fprintf(&b, "%s <b>%s%s</b>", html.EscapeString(c.Glyph), handleTag(c.Handle), html.EscapeString(c.Title))
 	if c.Project != "" {
 		fmt.Fprintf(&b, " · %s", html.EscapeString(c.Project))
 	}
@@ -138,7 +138,7 @@ func RenderHTML(c *Card) string {
 // RenderMarkdown draws a card for a markdown body: 飞书's card element.
 func RenderMarkdown(c *Card) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "**%s [%d] %s**", c.Glyph, c.Handle, mdEscape(c.Title))
+	fmt.Fprintf(&b, "**%s %s%s**", c.Glyph, handleTag(c.Handle), mdEscape(c.Title))
 	if c.Project != "" {
 		fmt.Fprintf(&b, " · %s", mdEscape(c.Project))
 	}
@@ -171,4 +171,14 @@ func linkLabel(c *Card) string {
 		return c.LinkLabel
 	}
 	return "open"
+}
+
+// handleTag is "[n] " before a session's title. A card that is not one
+// session's -- a request between two -- has no handle, and "[0]" would read
+// as one to answer with.
+func handleTag(h int) string {
+	if h == 0 {
+		return ""
+	}
+	return fmt.Sprintf("[%d] ", h)
 }

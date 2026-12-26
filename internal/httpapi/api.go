@@ -1032,19 +1032,20 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 	// What the hook was installed to report, corrected by what its document
 	// says happened. See hooks.Read for the cases, each one measured.
 	reading := hooks.Read(req.State, body)
-	// What the agent is told back, which is nothing but on Claude Code's
-	// SessionStart (sessionBrief). Every answer from here on goes through
-	// this, so a report the detector declines still gets it.
-	brief := ""
-	if reading.Opens && req.Source == "" && echoAgentOf(prev) == "claude" {
-		brief = s.sessionBrief(ctx, prev)
+	// What the agent is told back (hooktalk.go): its brief, new messages,
+	// a queued message at Stop. Every answer from here on goes through
+	// this, so a report the detector declines still gets it. A Stop turned
+	// back is the turn going on, and is recorded as that.
+	brief, goesOn := s.hookTalk(ctx, prev, req.Source, reading)
+	if goesOn {
+		reading.State = string(session.StateWorking)
 	}
 	answer := func() {
 		if brief == "" {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, brief)
 	}

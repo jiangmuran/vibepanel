@@ -1835,6 +1835,20 @@ const DICT = {
 
   // Optional agent skill/plugin for creating and publishing share pages in one prompt.
   'shareSkill.title': { zh: 'Agent 分享插件', en: 'Agent share plugin' },
+  'msgtools.title': { zh: '会话消息', en: 'Session messages' },
+  'msgtools.what': { zh: 'hook 已经告诉 agent 身份和新消息。下面两项 hook 做不到。', en: 'The hooks already tell agents who they are and when a message arrives. These two they cannot.' },
+  'msgtools.codex': { zh: 'Codex：MCP 工具', en: 'Codex: MCP tools' },
+  'msgtools.codexWhat': { zh: '沙箱里没有网络，消息走 MCP。面板外的 Codex 看到空工具列表。', en: 'Codex’s sandbox has no network, so messages go through MCP. Outside the panel it lists no tools.' },
+  'msgtools.claude': { zh: 'Claude Code：关掉自带的跨会话工具', en: 'Claude Code: deny its own cross-session tools' },
+  'msgtools.claudeWhat': { zh: 'SendMessage、ListAgents 不受项目规则限制。', en: 'SendMessage and ListAgents reach every Claude session here, whatever the project rules.' },
+  'msgtools.claudeCost': { zh: '关掉后对所有 Claude 生效，子 agent 也不能续接。', en: 'Denied for every Claude, which also stops it continuing its own subagents.' },
+  'msgtools.claudeYours': { zh: '这里已有你自己写的 deny，面板不会删它。', en: 'A deny you wrote is already here; the panel does not remove it.' },
+  'msgtools.stale': { zh: '写的是另一个 vibepanel 程序的路径。', en: 'It names another vibepanel binary.' },
+  'msgtools.foreign': { zh: '已有一个不是面板写的 vibepanel MCP 配置。', en: 'There is a vibepanel MCP server the panel did not write.' },
+  'msgtools.on': { zh: '写入', en: 'Write' },
+  'msgtools.off': { zh: '移除', en: 'Remove' },
+  'msgtools.again': { zh: '改成这个程序', en: 'Point at this binary' },
+  'msgtools.busy': { zh: '正在写入', en: 'Writing' },
   'shareSkill.why': {
     zh: 'Agent 可在任意项目发布分享页并返回链接。',
     en: 'Agents in any project can publish a share page and return its link.',
