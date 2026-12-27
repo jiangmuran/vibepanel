@@ -19,6 +19,8 @@ import { watchSystemTheme } from './components/theme'
 // by navigation, so the index that names the chunk is the one just served.
 const MessagesPage = lazy(() => import('./components/MessagesPage').then((m) => ({ default: m.MessagesPage })))
 
+const AgentsPage = lazy(() => import('./components/AgentsPage').then((m) => ({ default: m.AgentsPage })))
+
 const root = document.getElementById('root')
 if (!root) throw new Error('missing #root')
 
@@ -70,6 +72,16 @@ if (document.documentElement.dataset.vpUnsupported !== '1') createRoot(root).ren
           {(auth, signOut) => (
             <Suspense fallback={null}>
               <MessagesPage auth={auth} onSignOut={signOut} />
+            </Suspense>
+          )}
+        </AuthGate>
+      </ErrorBoundary>
+    ) : route.kind === 'agents' ? (
+      <ErrorBoundary label="The agents page">
+        <AuthGate>
+          {(auth, signOut) => (
+            <Suspense fallback={null}>
+              <AgentsPage auth={auth} onSignOut={signOut} />
             </Suspense>
           )}
         </AuthGate>

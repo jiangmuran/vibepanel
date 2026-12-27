@@ -37,6 +37,7 @@ const Commands = `  serve      run the panel (the default with no command)
   audit      print the activity log
   settings   the idle-archive days and the time zone
   hook       install or remove the agent state reporter
+  agents     what the panel writes into each agent: list, turn on, turn off (off --all)
   tune       adjust another tool's settings (only Claude Code so far)
   service    status, start, stop, logs, token, upgrade, uninstall
   account    create the first account without the browser

@@ -95,3 +95,7 @@ func UninstallOpencode() error {
 	}
 	return nil
 }
+
+// OpencodePlugin is the file InstallOpencode writes, for a page that shows
+// what it would write before it does.
+func OpencodePlugin() string { return string(opencodePlugin) }

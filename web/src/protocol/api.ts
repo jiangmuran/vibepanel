@@ -59,7 +59,10 @@ import type {
   UpdateRefusal,
   Webhook,
   WebhookTest,
-  TuneStatus, MessageToolsStatus,
+  TuneStatus,
+  AgentKind,
+  AgentsStatus,
+  AgentView,
   RestartResult,
   EnvSettings,
   ChatAlerts,
@@ -761,9 +764,18 @@ export const api = {
    *  home directory gets written. */
   /** What the panel would change in ~/.claude/settings.json beyond hooks. */
   tuneStatus: () => request<TuneStatus>('/api/settings/tune'),
-  messageTools: () => request<MessageToolsStatus>('/api/settings/message-tools'),
-  setMessageTool: (item: 'codex-mcp' | 'claude-own-tools', on: boolean) =>
-    request<MessageToolsStatus>('/api/settings/message-tools', { method: 'POST', body: JSON.stringify({ item, on }) }),
+  /** Everything the panel writes into every agent (internal/agentkit). */
+  agents: () => request<AgentsStatus>('/api/settings/agents'),
+  /** What turning one on would write, exactly, and where. */
+  agentPreview: (agent: string, kind: AgentKind) =>
+    request<{ text: string; files: string[] }>(
+      `/api/settings/agents/${encodeURIComponent(agent)}/${encodeURIComponent(kind)}`,
+    ),
+  setAgentItem: (agent: string, kind: AgentKind, on: boolean) =>
+    request<AgentView>(`/api/settings/agents/${encodeURIComponent(agent)}/${encodeURIComponent(kind)}`, {
+      method: 'POST',
+      body: JSON.stringify({ on }),
+    }),
   /** Writes them. Answers with the comparison as it was *before* the write. */
   tuneApply: () => request<TuneStatus>('/api/settings/tune', { method: 'POST' }),
 

@@ -5,7 +5,7 @@ import type { LucideIcon } from 'lucide-react'
 import { api } from '../protocol/api'
 import type { Session, SettingsInfo } from '../protocol/wire'
 import { t, useLang } from '../i18n'
-import { CHAT_PATH, MESSAGES_PATH, PLUGINS_PATH, SHARING_PATH } from '../routes'
+import { AGENTS_PATH, CHAT_PATH, MESSAGES_PATH, PLUGINS_PATH, SHARING_PATH } from '../routes'
 import { useDialogFocus } from './useDialogFocus'
 import { useSlidingMarker } from './useSlidingMarker'
 import { LanguageSwitch } from './LanguageSwitch'
@@ -328,6 +328,15 @@ export function Settings({
               >
                 <Mails size={13} className="vp-tab-icon shrink-0" />
                 <span className="text-vp-base">{t('grp.messages')}</span>
+                <ArrowUpRight size={12} className="ml-auto shrink-0 text-ink-3" aria-hidden="true" />
+              </a>
+              <a
+                href={AGENTS_PATH}
+                data-testid="settings-agents-link"
+                className="vp-tab shrink-0 justify-start @xl:w-full"
+              >
+                <Bot size={13} className="vp-tab-icon shrink-0" />
+                <span className="text-vp-base">{t('agents.title')}</span>
                 <ArrowUpRight size={12} className="ml-auto shrink-0 text-ink-3" aria-hidden="true" />
               </a>
               <a

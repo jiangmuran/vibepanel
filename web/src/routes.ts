@@ -32,6 +32,9 @@ export const CHAT_PATH = '/chat'
 /** The page messages between sessions are seen and ruled from (docs/messages.md). */
 export const MESSAGES_PATH = '/messages'
 
+/** The page that lists what the panel writes into each agent (docs/agents.md). */
+export const AGENTS_PATH = '/agents'
+
 /** The page plugins are installed, granted and switched from (docs/plugins.md). */
 export const PLUGINS_PATH = '/plugins'
 
@@ -67,6 +70,7 @@ export type Route =
   | { kind: 'chat' }
   | { kind: 'messages' }
   | { kind: 'plugins' }
+  | { kind: 'agents' }
   | { kind: 'plugin-page'; path: string }
 
 export function routeFor(pathname: string): Route {
@@ -82,6 +86,7 @@ export function routeFor(pathname: string): Route {
   if (pathname === CHAT_PATH || pathname === `${CHAT_PATH}/`) return { kind: 'chat' }
   if (pathname === MESSAGES_PATH || pathname === `${MESSAGES_PATH}/`) return { kind: 'messages' }
   if (pathname === PLUGINS_PATH || pathname === `${PLUGINS_PATH}/`) return { kind: 'plugins' }
+  if (pathname === AGENTS_PATH || pathname === `${AGENTS_PATH}/`) return { kind: 'agents' }
   const page = pluginPageOf(pathname)
   if (page !== null) return { kind: 'plugin-page', path: page }
   return { kind: 'panel' }

@@ -92,6 +92,8 @@ scripts.
 | `host setup` | asks what to share and who gets a panel, then does it; at a terminal, as root ([fleet.md](fleet.md#five-minutes)) |
 | `host init\|add\|plan\|apply\|list\|show\|restart\|rm\|ingress\|usage\|upgrade\|receive\|doctor` | several panels on this machine, as root ([fleet.md](fleet.md)); `--json` on most, `--lang en\|zh` for the sentences |
 | `fleet status\|push\|run -- …\|upgrade [--inventory f] [--host h]` | `vibepanel host` on many machines over SSH ([fleet-vm.md](fleet-vm.md)) |
+| `agents [ls]` | what the panel writes into each agent found here, with its state and file ([agents.md](agents.md)) |
+| `agents on\|off <agent>/<kind> …` | switch one, e.g. `codex/mcp` or `claude/state`; `off --all` takes back every one that can come back, with or without the panel running |
 | `page …`, `plugin …`, `account …`, `service …`, `hook …`, `tune …`, `doctor` | as before: share pages, plugins, the first account, the service, the agent hooks, another tool's settings, a health check |
 
 ## From inside a session

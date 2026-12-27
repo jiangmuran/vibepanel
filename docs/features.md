@@ -57,7 +57,7 @@ not exited -- it is sitting at its own prompt waiting for you -- so what the
 panel sees is a running process, and the session stays blue until you look. The
 first-run tour opens on this for a reason.
 
-**Settings → Agents → State reporting** has a button per agent: Claude Code, Codex, Kimi
+The **Agents page** (`/agents`) has a card per agent: Claude Code, Codex, Kimi
 Code, zcode, opencode, agy (Antigravity CLI), pi and omp. It installs a hook into the agent's own configuration,
 showing what it will write and backing up the file first. Each is a different
 mechanism in a different file and they fail separately, which is why there is a

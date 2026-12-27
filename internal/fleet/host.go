@@ -500,7 +500,8 @@ var panelWrites = []string{
 	".zcode", ".zcode/cli/config.json",
 	".gemini/config/hooks.json",
 	".pi/agent/extensions/vibepanel.ts", ".omp/agent/extensions/vibepanel.ts",
-	".config/opencode", ".local/share/vibepanel", ".config/vibepanel.env",
+	".config/opencode", ".config/opencode/plugin/vibepanel.js",
+	".local/share/vibepanel", ".config/vibepanel.env",
 }
 
 // checkHomeShareable refuses the two things that cannot be shared by link:

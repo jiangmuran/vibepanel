@@ -40,7 +40,7 @@ pane 回到 shell 提示符是*已完成*。安静的会话不会被当成跑完
 也就是说**「已完成」是猜不出来的**。agent 干完活并没有退出——它停在自己的提示符上等你——
 面板看见的仍然是一个在跑的进程，所以会话会一直是蓝的。新手教程第一件事就讲这个。
 
-**设置 → Agent 接入 → 状态上报**里每个 agent 一个按钮：Claude Code、Codex、Kimi Code、zcode、opencode、agy（Antigravity CLI）、pi、omp。
+**Agent 接入页**（`/agents`）里每个 agent 一张卡片：Claude Code、Codex、Kimi Code、zcode、opencode、agy（Antigravity CLI）、pi、omp。
 它把一小段 hook 装进 agent 自己的配置，写之前先把内容原样显示出来，并备份被改的文件。每个
 agent 是不同的机制、不同的文件，坏也是各坏各的，所以是一行一个按钮，而不是一个「打开状态
 上报」。

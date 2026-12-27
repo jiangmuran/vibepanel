@@ -141,3 +141,6 @@ func UninstallPiExtension(agent string) error {
 	}
 	return nil
 }
+
+// PiExtension is the file InstallPiExtension writes, for the same review.
+func PiExtension() string { return string(piExtension) }
