@@ -1833,6 +1833,7 @@ const DICT = {
   },
   'upd.failedNetwork': { zh: '下载失败', en: 'The download failed' },
   'upd.failedInstall': { zh: '替换面板程序失败', en: 'Replacing the panel binary failed' },
+  'upd.failedInstaller': { zh: '安装程序退出了，面板没有升级', en: 'The installer exited and the panel was not upgraded' },
   'upd.busy': { zh: '已有一次更新正在进行', en: 'An update is already in progress' },
   'upd.changed': {
     zh: '检查之后又出现了更新的版本，已重新检查，请再确认一次',

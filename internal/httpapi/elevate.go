@@ -357,8 +357,13 @@ func (s *Server) applyElevated(w http.ResponseWriter, r *http.Request, password,
 		case runErr := <-done:
 			if wrote() {
 				if runErr == nil {
-					closeLogs(true)
-					s.elevatedStarted(w, r, expected)
+					// Over before the tick saw it start. Exit 0 is not an
+					// upgrade: this process is still here, so nothing
+					// restarted it, and elevatedWatch says so on the page.
+					job := s.elevatedStarted(w, r, expected)
+					ended := make(chan error, 1)
+					ended <- nil
+					go s.elevatedWatch(job, ended, stdout.Name(), stderr.Name(), closeLogs)
 					return
 				}
 				// It got past sudo and then failed, before this loop saw it
@@ -397,15 +402,8 @@ func (s *Server) applyElevated(w http.ResponseWriter, r *http.Request, password,
 			if !wrote() {
 				continue
 			}
-			s.elevatedStarted(w, r, expected)
-			go func() {
-				if err := <-done; err != nil {
-					s.Log.Error("elevated upgrade", "err", err, "stdout", stdout.Name(), "stderr", stderr.Name())
-					closeLogs(false)
-					return
-				}
-				closeLogs(true)
-			}()
+			job := s.elevatedStarted(w, r, expected)
+			go s.elevatedWatch(job, done, stdout.Name(), stderr.Name(), closeLogs)
 			return
 		case <-deadline.C:
 			_ = cmd.Process.Kill()
@@ -427,7 +425,7 @@ func (s *Server) applyElevated(w http.ResponseWriter, r *http.Request, password,
 // this and ends by restarting the unit, and there is nothing this process
 // can see of its progress. A page that reloads meanwhile still finds out why
 // the socket is about to close.
-func (s *Server) elevatedStarted(w http.ResponseWriter, r *http.Request, expected string) {
+func (s *Server) elevatedStarted(w http.ResponseWriter, r *http.Request, expected string) *updateJob {
 	name := ""
 	if u, ok, err := s.currentUser(r); ok && err == nil {
 		name = u.Username
@@ -451,6 +449,70 @@ func (s *Server) elevatedStarted(w http.ResponseWriter, r *http.Request, expecte
 		"restarting": true,
 		"job":        s.currentJob(),
 	})
+	return job
+}
+
+// elevatedRestartGrace is how long this process waits, after the installer
+// exits, to be restarted by it. The installer restarts the unit before its
+// closing lines, so a process still answering this long after is one nobody
+// is going to replace.
+var elevatedRestartGrace = 30 * time.Second
+
+// elevatedWatch waits for the installer and, if this process outlives it,
+// turns the job from "restarting" into a failure that quotes it.
+//
+// Without it the page said "the installer is upgrading and restarting the
+// panel" forever: on 2026-12-26 raw.githubusercontent.com answered 503, the
+// one-liner's `curl | sh` handed sh an empty script, the pipeline exited 0,
+// and the job stayed at "restarting" in a process that was never replaced.
+// The logs are kept whenever it failed: they are the only record of why.
+func (s *Server) elevatedWatch(job *updateJob, done <-chan error, out, errOut string, closeLogs func(remove bool)) {
+	runErr := <-done
+	if runErr == nil {
+		time.Sleep(elevatedRestartGrace)
+	}
+	tail := installerTail(out, errOut)
+	msg := "the installer finished but did not restart the panel"
+	if runErr != nil {
+		msg = "the installer failed (" + runErr.Error() + ")"
+	}
+	if tail != "" {
+		msg += ": " + tail
+	}
+	msg += " (log: " + out + ")"
+	s.Log.Error("elevated upgrade", "err", runErr, "stdout", out, "stderr", errOut, "said", tail)
+	closeLogs(false)
+	s.updates.mu.Lock()
+	if s.updates.job == job {
+		job.Stage, job.Restarting, job.Reason, job.Error, job.EndedAt =
+			"failed", false, "installer", msg, time.Now().Unix()
+	}
+	s.updates.mu.Unlock()
+}
+
+// installerTail is the last few lines the installer wrote, stderr's first:
+// curl's refusal is there, and stdout's last line is usually the banner.
+func installerTail(out, errOut string) string {
+	var lines []string
+	for _, f := range []string{errOut, out} {
+		b, _ := os.ReadFile(f) //nolint:gosec // our own temp files
+		for _, l := range strings.Split(string(b), "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				lines = append(lines, l)
+			}
+		}
+		if len(lines) > 0 && f == errOut {
+			break
+		}
+	}
+	if len(lines) > 4 {
+		lines = lines[len(lines)-4:]
+	}
+	t := strings.Join(lines, " / ")
+	if len(t) > 600 {
+		t = t[len(t)-600:]
+	}
+	return t
 }
 
 // privilegeHelper names the command a person should type to upgrade from a

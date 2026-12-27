@@ -1272,7 +1272,7 @@ export type UpdateRefusal = ElevateRefusal | 'busy' | 'changed'
 export type UpdateStage = 'downloading' | 'installing' | 'restarting' | 'installed' | 'failed'
 
 /** Which step of a failed job failed; the page says a sentence for each. */
-export type UpdateFailure = 'checksum' | 'verify' | 'network' | 'install' | 'restart'
+export type UpdateFailure = 'checksum' | 'verify' | 'network' | 'install' | 'restart' | 'installer'
 
 /**
  * The apply in progress, or the last one, as both GETs report it.

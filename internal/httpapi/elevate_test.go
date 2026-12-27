@@ -984,3 +984,61 @@ func TestElevatedUpgradeHardening(t *testing.T) {
 		}
 	})
 }
+
+// An installer that exits while this process is still here did not upgrade
+// it, whether it said so or exited 0. The page must stop saying "restarting".
+// The regression: a 503 on the one-liner's fetch, `curl | sh` exiting 0, and
+// a page that said the installer was restarting the panel for a day.
+func TestAnInstallerThatEndsWithoutARestartIsAFailure(t *testing.T) {
+	old := elevatedRestartGrace
+	elevatedRestartGrace = 50 * time.Millisecond
+	t.Cleanup(func() { elevatedRestartGrace = old })
+	for _, c := range []struct {
+		name, script, want string
+	}{
+		// Over before the tick sees the banner, and exit 0.
+		{"exit-0-at-once", `echo "vibepanel: handing over to the installer"; echo "curl: (22) The requested URL returned error: 503" >&2`, "did not restart the panel"},
+		// Seen starting, then exit 0.
+		{"exit-0-later", `echo "vibepanel: handing over to the installer"; sleep 0.3; echo "curl: (22) The requested URL returned error: 503" >&2`, "did not restart the panel"},
+		// Seen starting, then a failure.
+		{"exit-1-later", `echo "vibepanel: handing over to the installer"; sleep 0.3; echo "curl: (22) The requested URL returned error: 503" >&2; exit 22`, "the installer failed"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newSudoRig(t, "classic", "nopasswd")
+			r.srv.upgradeCommand = []string{"/bin/sh", "-c", c.script}
+			t.Setenv("VP_FAKE_UPGRADE", strings.Join(r.srv.upgradeCommand, "\x1f"))
+			if a := r.apply(t, ""); a.code != http.StatusOK || !a.Elevated {
+				t.Fatalf("apply: %d %q %q, want 200 elevated", a.code, a.Reason, a.Error)
+			}
+			var job *updateJob
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) {
+				r.srv.updates.mu.Lock()
+				j := *r.srv.updates.job
+				r.srv.updates.mu.Unlock()
+				if j.Stage != "restarting" {
+					job = &j
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if job == nil {
+				t.Fatal("the job still says restarting after the installer ended")
+			}
+			if job.Stage != "failed" || job.Reason != "installer" || job.Restarting {
+				t.Errorf("job %+v, want failed/installer, not restarting", job)
+			}
+			if !strings.Contains(job.Error, c.want) || !strings.Contains(job.Error, "503") {
+				t.Errorf("the error %q does not say %q and quote the installer", job.Error, c.want)
+			}
+			// The log is kept: it is the only record of why.
+			i := strings.LastIndex(job.Error, "(log: ")
+			if i < 0 {
+				t.Fatalf("the error %q names no log", job.Error)
+			}
+			if _, err := os.Stat(strings.TrimSuffix(job.Error[i+6:], ")")); err != nil {
+				t.Errorf("the log was removed: %v", err)
+			}
+		})
+	}
+}

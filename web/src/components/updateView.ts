@@ -98,6 +98,8 @@ function failureKey(reason: UpdateJob['reason']): Key {
       return 'upd.failedNetwork'
     case 'install':
       return 'upd.failedInstall'
+    case 'installer':
+      return 'upd.failedInstaller'
     default:
       return 'upd.failed'
   }

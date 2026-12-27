@@ -81,6 +81,8 @@ describe('the job, stage by stage', () => {
     expect(jobLine(job('failed', { reason: 'verify', error: 'x' })).key).toBe('upd.failedVerify')
     expect(jobLine(job('failed', { reason: 'network', error: 'x' })).key).toBe('upd.failedNetwork')
     expect(jobLine(job('failed', { reason: 'install', error: 'x' })).key).toBe('upd.failedInstall')
+    // An elevated upgrade whose installer ended without replacing the panel.
+    expect(jobLine(job('failed', { reason: 'installer', error: 'x' }))).toEqual({ key: 'upd.failedInstaller', detail: 'x' })
     expect(jobLine(job('failed', { error: 'x' })).key).toBe('upd.failed')
   })
 
