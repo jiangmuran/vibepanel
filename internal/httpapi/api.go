@@ -80,6 +80,7 @@ type Server struct {
 	res       resourcesState
 	dev       deviceState
 	msg       messageState
+	mnt       mountState
 	inputs    inputState
 
 	// installable answers whether this binary can be replaced in place. A
@@ -631,6 +632,11 @@ func (s *Server) Routes() http.Handler {
 	// Origin must be refused. Written down here because the protection is a
 	// library default reached by writing nothing, and nothing about writing
 	// nothing announces itself when the library changes.
+	// A tab serving a folder from its machine (mounts.go). Not behind
+	// RequireAuth: the handler takes the browser's cookie and nothing else,
+	// which RequireAuth would widen to an API token.
+	r.Get("/ws/mount/{mountID}", s.handleMountSocket)
+
 	r.With(s.RequireAuth).Handle("/ws", &ws.Handler{
 		Manager:  s.Manager,
 		Resolve:  resolver{db: s.DB},

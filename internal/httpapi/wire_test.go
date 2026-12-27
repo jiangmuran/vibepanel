@@ -549,6 +549,9 @@ func TestEveryAuditEventIsAccountedFor(t *testing.T) {
 		// The settings page's Session messages: what it wrote into Codex's
 		// config.toml and Claude Code's settings.json, and took back.
 		"agents.integration_on":  true,
+		"mount.started":          true,
+		"mount.served":           true,
+		"mount.ended":            true,
 		"agents.integration_off": true,
 		"update.installed":       true,
 		// Written when somebody authorises the upgrade of a binary this panel

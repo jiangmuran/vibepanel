@@ -35,6 +35,7 @@ const meUsage = `usage: vibepanel me [--json]
        vibepanel me send <file> [--caption "..."]
        vibepanel me msg <peers|send|reply|inbox|out|wait|pipe|reject|block|unblock> ...
        vibepanel me type <session> ["text"] [--enter]
+       vibepanel me mounts [--json]
        vibepanel me mcp
        vibepanel me guide [--write [dir]]
 
@@ -45,6 +46,9 @@ to use which; "guide --write" puts it in a project's AGENTS.md, once.
 "msg" writes to other sessions and to the person (vibepanel me msg help);
 "type" asks the person to let you type into another session's terminal
 (keys, a menu's answer), and waits for their answer on the panel;
+"mounts" lists the folders the person mounted into this project from
+their own computer, at .client/<name>: read-only or writable, and
+whether their browser is answering (a read fails with EIO while not);
 "mcp" serves the same as MCP tools, for an agent that prefers them.`
 
 type meClient struct {
@@ -157,6 +161,8 @@ func cmdMe(args []string) error {
 		return meMsg(ctx, c, args[1:])
 	case "type":
 		return meType(ctx, c, args[1:])
+	case "mounts":
+		return meMounts(ctx, c, len(args) > 1 && args[1] == "--json")
 	case "mcp":
 		return serveMCP(os.Stdin, os.Stdout, os.Stderr, &meTools{c: c})
 	case "say", "notify":
@@ -433,6 +439,50 @@ func meGuideCmd(args []string) error {
 		if err := os.WriteFile(claude, []byte("@AGENTS.md\n"), 0o644); err == nil { //nolint:gosec // a project file
 			fmt.Printf("wrote %s pointing at it\n", claude)
 		}
+	}
+	return nil
+}
+
+type meMount struct {
+	Name  string `json:"name"`
+	Path  string `json:"path"`
+	Mode  string `json:"mode"`
+	Kind  string `json:"kind"`
+	State string `json:"state"`
+}
+
+// meMounts lists the folders from the person's computer in this project.
+// What each state means is said in words, because the one an agent has to
+// act on -- stalled -- looks like a broken disk from inside the folder.
+func meMounts(ctx context.Context, c *meClient, asJSON bool) error {
+	var ms []meMount
+	if err := c.do(ctx, http.MethodGet, "/api/me/v1/mounts", nil, &ms); err != nil {
+		return err
+	}
+	if asJSON {
+		return printJSON(ms)
+	}
+	if len(ms) == 0 {
+		fmt.Println("no folders are mounted into this project from the person's computer")
+		return nil
+	}
+	for _, m := range ms {
+		access := "read-only"
+		if m.Mode == "rw" {
+			access = "writable"
+		}
+		var state string
+		switch {
+		case m.Kind == "snapshot":
+			state = "a copy; changes stay on the server until the person brings them back"
+		case m.State == "live":
+			state = "live: reads and writes go to their computer now"
+		case m.State == "stalled":
+			state = "not answering: their browser tab is closed or asleep; reads fail with EIO until it is back"
+		default:
+			state = "connecting"
+		}
+		fmt.Printf("%s  %s  %s\n", m.Path, access, state)
 	}
 	return nil
 }

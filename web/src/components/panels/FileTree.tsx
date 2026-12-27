@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronLeft,
   Download,
@@ -41,6 +41,10 @@ import { crumbs } from '../viewer/nav'
  * looking at, which is the other half of the question, and the two share
  * everything but that last step (see components/upload.ts).
  */
+// Its own chunk: the section, its dialogs and the copy walker are drawn
+// only in the files panel, and the main bundle has a budget.
+const MountsSection = lazy(() => import('../mounts/Mounts').then((m) => ({ default: m.MountsSection })))
+
 export function FileTree({
   projectId,
   projectName,
@@ -718,6 +722,19 @@ export function FileTree({
         </p>
       )}
 
+      {/* Folders from the browser's machine, at the project's root where
+          .client is: the one place they live. */}
+      {path === '' && (
+        <Suspense fallback={null}>
+          <MountsSection
+          projectId={projectId}
+            onOpen={(p) => {
+              setPreviewing(null)
+              setPath(p)
+            }}
+          />
+        </Suspense>
+      )}
       <div role="list" onKeyDown={onListKey} data-testid="file-list">
         {shownEntries.map((e, i) => {
           // A symlink out of the project is shown but does nothing: every

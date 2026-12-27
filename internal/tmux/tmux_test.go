@@ -2215,3 +2215,68 @@ func TestEnsureServerAdvertisesHyperlinks(t *testing.T) {
 		t.Errorf("terminal-features missing *:hyperlinks:\n%s", out)
 	}
 }
+
+// TestRunBackgroundStartsAProcessFromTheServer: the argument reaches the
+// command whole, quotes and spaces included, and the call returns without
+// waiting for it.
+func TestRunBackgroundStartsAProcessFromTheServer(t *testing.T) {
+	c := newTestClient(t)
+	ctx := context.Background()
+	if err := c.EnsureServer(ctx); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "it's here.txt")
+	start := time.Now()
+	if err := c.RunBackground(ctx, []string{"sh", "-c", `sleep 0.3; printf '%s' "$1" > "$2"`, "_", "a 'quoted' arg; $(not run)", out}); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 250*time.Millisecond {
+		t.Fatalf("RunBackground waited %s for the command", d)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if b, err := os.ReadFile(out); err == nil {
+			if string(b) != "a 'quoted' arg; $(not run)" {
+				t.Fatalf("the argument arrived as %q", b)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the command never ran")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// A command that fails says nothing in a pane: tmux writes "returned 1"
+	// into the current pane otherwise, and the pane is somebody's session.
+	if err := c.Create(ctx, CreateOptions{Name: "vp_quiet", Dir: t.TempDir(), Command: []string{"sh"}}); err != nil {
+		t.Fatal(err)
+	}
+	// tmux writes it only while a client is attached, which the panel's
+	// own pump always is; script(1) gives the attach a terminal.
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip("no script(1) to attach a client with")
+	}
+	attach := exec.Command("script", "-qfc", c.Bin+" -L "+c.Socket+" attach -t =vp_quiet:", "/dev/null")
+	attach.Env = append(os.Environ(), "TERM=xterm-256color")
+	if err := attach.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = attach.Process.Kill(); _, _ = attach.Process.Wait() })
+	for i := 0; i < 50; i++ {
+		if out, _ := c.run(ctx, "list-clients"); strings.TrimSpace(out) != "" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := c.RunBackground(ctx, []string{"sh", "-c", "exit 3"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(700 * time.Millisecond)
+	// It is drawn as view mode over the pane, which capture-pane does not
+	// see; the pane being put into a mode is what the owner sees.
+	mode, _ := c.run(ctx, "display-message", "-p", "-t", target("vp_quiet"), "#{pane_in_mode}:#{pane_mode}")
+	if strings.TrimSpace(mode) != "0:" {
+		t.Fatalf("a failed background command put the pane into %q", mode)
+	}
+}

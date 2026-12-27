@@ -62,6 +62,10 @@ import type {
   TuneStatus,
   AgentKind,
   AgentsStatus,
+  MountChanges,
+  MountMode,
+  MountsStatus,
+  MountView,
   AgentView,
   RestartResult,
   EnvSettings,
@@ -764,6 +768,31 @@ export const api = {
    *  home directory gets written. */
   /** What the panel would change in ~/.claude/settings.json beyond hooks. */
   tuneStatus: () => request<TuneStatus>('/api/settings/tune'),
+  /** Folders mounted from a browser's machine (internal/mount). */
+  mounts: (projectId?: string) =>
+    request<MountsStatus>('/api/mounts' + (projectId ? `?project=${encodeURIComponent(projectId)}` : '')),
+  createMount: (projectId: string, name: string, mode: MountMode, snapshot: boolean) =>
+    request<MountView>(`/api/projects/${encodeURIComponent(projectId)}/mounts`, {
+      method: 'POST',
+      body: JSON.stringify({ name, mode, snapshot }),
+    }),
+  endMount: (id: string) => request<void>(`/api/mounts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  mountChanges: (id: string) => request<MountChanges>(`/api/mounts/${encodeURIComponent(id)}/changes`),
+  snapshotDone: (id: string) =>
+    request<MountView>(`/api/mounts/${encodeURIComponent(id)}/snapshot`, { method: 'POST', body: '{}' }),
+  /** One file of a copy, raw; not through request(), which is JSON. */
+  snapshotPut: async (id: string, path: string, body: Blob) => {
+    const res = await fetch(`/api/mounts/${encodeURIComponent(id)}/files?path=${encodeURIComponent(path)}`, {
+      method: 'PUT',
+      body,
+    })
+    if (!res.ok) throw await failure(res)
+  },
+  snapshotGet: async (id: string, path: string) => {
+    const res = await fetch(`/api/mounts/${encodeURIComponent(id)}/files?path=${encodeURIComponent(path)}`)
+    if (!res.ok) throw await failure(res)
+    return res.blob()
+  },
   /** Everything the panel writes into every agent (internal/agentkit). */
   agents: () => request<AgentsStatus>('/api/settings/agents'),
   /** What turning one on would write, exactly, and where. */

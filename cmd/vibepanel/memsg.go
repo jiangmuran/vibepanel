@@ -653,6 +653,11 @@ var meMCPTools = []mcpTool{
 		},
 	},
 	{
+		Name:        "list_mounts",
+		Description: "Folders the person mounted into this project from their own computer, at .client/<name>: read-only or writable, live or a copy, and whether their browser is answering. A read in a folder that is not answering fails with EIO; that is their tab being closed, not a broken disk.",
+		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
+	},
+	{
 		Name:        "block_sender",
 		Description: "Refuse every further message from a session id or from a whole project (\"project:<id>\"); unblock undoes it.",
 		InputSchema: map[string]any{
@@ -725,6 +730,10 @@ func (m *meTools) callTool(ctx context.Context, name string, raw json.RawMessage
 	case "typing_answer":
 		var v inputView
 		err := c.do(ctx, http.MethodGet, "/api/me/v1/input/"+url.PathEscape(a.ID)+"?wait=15", nil, &v)
+		return answer(v, err)
+	case "list_mounts":
+		var v []meMount
+		err := c.do(ctx, http.MethodGet, "/api/me/v1/mounts", nil, &v)
 		return answer(v, err)
 	case "list_peers":
 		var v peersView

@@ -32120,3 +32120,56 @@ panel will not start. It reads the same list and skips the one-way entry
 (tuned keys replace values, and only the backup has the old ones).
 `/settings/message-tools` was folded into the new route a day after it
 shipped. The tour's routes stay.
+
+## 2026-12-26 — A folder from the browser's machine (#73)
+
+`docs/client-mounts.md` is the design. A tab answers the folder's
+operations from a File System Access handle; the panel relays and checks;
+`vibepanel mountd`, started from tmux, is the FUSE filesystem the sessions
+read at `.client/<name>`. A copy where FUSE or Web Locks are missing.
+Writable folders refuse the files a laptop runs by itself, and the tab keeps
+a copy of each file before a session first changes it, so the changes view
+can undo.
+
+What went wrong on the way, each with a test now:
+
+- **tmux printed into a session.** `run-shell -b` draws a failed command's
+  `'cmd' returned 1` as view mode over whichever pane is current, so the
+  fallback unmount's harmless failure appeared in the middle of somebody's
+  session. The screenshot showed it; no assertion did, because
+  `capture-pane` does not see view mode and tmux draws it only while a
+  client is attached. `RunBackground` now ends every command with
+  `exit 0`, and the test attaches a client with `script(1)` and asks for
+  `pane_in_mode`. Without the client, removing the fix stayed green.
+- **"Live" with nothing mounted.** The broker called a folder live when its
+  tab connected. A server whose `fusermount3` refused showed a live folder
+  that every read failed on, and the dialog closed as though it had
+  worked. Live now needs a tab *and* a mountd, mountd connects only once
+  the kernel has the mount, and one that has not connected in fifteen
+  seconds ends the folder as `mount-failed`, with the reason in
+  `<data>/mounts/<id>.log` and a "Make a copy" button in the dialog.
+- **A read-only close returned EIO.** While the panel restarted, node's
+  `readFileSync` on the mount died on an assertion: `close()` reported the
+  EIO of a commit it never needed. Only a file opened for writing commits
+  on close now.
+- **Renaming into `.git`.** The first protected list named paths, and a
+  folder renamed to `.git` with `hooks/pre-commit` inside is a hook at a
+  path nobody wrote to. `.git` and `.vscode` are not made, moved or removed
+  either.
+- **The session hash in the list.** `Spec.Session` went out in JSON; it is
+  the key the auth sessions table is looked up by. It is `json:"-"` now,
+  persisted beside the spec by name, and the page is told `mine`.
+- **The panel's cleanup replaced.** The socket set the mount's ender each
+  time mountd connected, which overwrote the panel's own tidying (the
+  mountpoint, the secret); they are two fields.
+- **A guard that could not fire.** Mutation testing left the FUSE
+  handlers' read-only checks green: the kernel's `ro` refuses first. They
+  are called directly now (`TestAReadOnlyFolderRefusesInEveryHandler`) and
+  the mount options are read back from `/proc/self/mounts`.
+
+Forty-four guards were removed one at a time, each going red against a
+green baseline, none by a failed build: the broker's refusals and budgets,
+the state machine, the socket's three credential checks and its origin,
+the copy's `os.Root`, sign-out, the tab's own copy of every refusal
+(vitest), the brief and the session's list, and the mount-failed end
+(browser check).

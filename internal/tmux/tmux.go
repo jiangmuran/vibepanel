@@ -1500,3 +1500,29 @@ func (c *Client) KillServer(ctx context.Context) error {
 	}
 	return err
 }
+
+// RunBackground starts a command from the tmux server, detached, with no
+// session or window: `run-shell -b`. The process is the server's child, so
+// it is in the server's mount namespace -- the sessions' -- and outlives
+// the panel, which is what a FUSE mount the sessions read has to be
+// (internal/mount). Its output goes nowhere, and so does its exit status:
+// tmux prints "'cmd' returned 1" into whichever pane is current when a
+// run-shell command fails, which put a failed unmount's words in the
+// middle of somebody's session.
+func (c *Client) RunBackground(ctx context.Context, argv []string) error {
+	if len(argv) == 0 {
+		return errors.New("tmux: nothing to run")
+	}
+	quoted := make([]string, len(argv))
+	for i, a := range argv {
+		quoted[i] = shellQuote(a)
+	}
+	_, err := c.run(ctx, "run-shell", "-b", "("+strings.Join(quoted, " ")+") >/dev/null 2>&1; exit 0")
+	return err
+}
+
+// shellQuote is one argument for /bin/sh, single-quoted: the only quoting
+// in which nothing inside is special but the quote itself.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
