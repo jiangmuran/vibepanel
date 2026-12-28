@@ -105,7 +105,9 @@ type updateJob struct {
 	Restarting bool   `json:"restarting"`
 	RestartWhy string `json:"restartWhy,omitempty"`
 	// Error and Reason are set with Stage failed. Reason is one of checksum,
-	// verify, network, install, restart; Error is the sentence underneath.
+	// verify, network, install, restart, installer (an elevated upgrade
+	// whose installer ended without replacing this process); Error is the
+	// sentence underneath.
 	Error  string `json:"error,omitempty"`
 	Reason string `json:"reason,omitempty"`
 }

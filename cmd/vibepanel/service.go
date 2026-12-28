@@ -248,8 +248,16 @@ func plan(t svcTarget, sub string, o svcOpts) ([]step, error) {
 		// keeps whichever service kind is already installed on a bare re-run,
 		// so there is nothing left to ask, and because a prompt here would be
 		// a prompt inside a pipeline.
-		return []step{{Argv: []string{"sh", "-c",
-			"curl -fsSL " + installURL + " | sh -s -- --yes"}}}, nil
+		//
+		// Fetched to a file first, never piped. `curl | sh` exits with sh's
+		// status, so a refused fetch is an empty script and exit 0: a 503
+		// from raw.githubusercontent.com upgraded nothing and reported
+		// success, and the panel waited for a restart that never came.
+		// --retry because that 503 is the CDN's "max_conn", which clears in
+		// a second.
+		return []step{{Argv: []string{"sh", "-c", `f=$(mktemp) || exit 1
+curl -fsSL --retry 3 ` + installURL + ` -o "$f" || { rc=$?; rm -f "$f"; echo "vibepanel: could not fetch the installer from ` + installURL + `" >&2; exit "$rc"; }
+sh "$f" --yes; rc=$?; rm -f "$f"; exit "$rc"`}}}, nil
 	}
 	switch t.Kind {
 	case svcNone:

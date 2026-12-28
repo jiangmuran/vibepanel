@@ -838,6 +838,25 @@ A server started before this check existed reports `the running server predates
 this check`: the stamp is written at `start-server`, so there is nothing to
 compare against until the next one.
 
+## The page has said "the installer is upgrading and restarting the panel" for ages
+
+The upgrade went through sudo and the installer ended without replacing the
+panel. Before v1.71.1 the page had no way to learn that and kept the line until
+the panel was restarted by hand; since then it turns into "The installer exited
+and the panel was not upgraded" thirty seconds after the installer ends, with
+its last lines and the log's path (`/tmp/vibepanel-upgrade-*.out`, and `.err`
+beside it).
+
+The cause seen so far is the fetch: `raw.githubusercontent.com` answering 503
+`Backend.max_conn reached`, intermittently. The old `curl | sh` handed `sh`
+an empty script and exited 0, so nothing was upgraded and nothing was reported.
+It is fetched to a file with `--retry 3` now, and a fetch that fails fails the
+upgrade. Either way, try again from a shell, where you see every line:
+
+```sh
+sudo vibepanel service upgrade
+```
+
 ## Two panels: a user unit and a system unit at once
 
 **Symptom.** Nothing fails. Notes and todos come back stale or empty, a project

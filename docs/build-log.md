@@ -32173,3 +32173,36 @@ the state machine, the socket's three credential checks and its origin,
 the copy's `os.Root`, sign-out, the tab's own copy of every refusal
 (vitest), the brief and the session's list, and the mount-failed end
 (browser check).
+
+## 2026-12-27 — An elevated upgrade that never finished
+
+A panel on v1.69.0 said "Authorised; the installer is upgrading and
+restarting the panel…" from 18:50 one evening into the next day. Asked of the
+running system: the journal had sudo open and close its session within the
+same second, `update.elevated` audited, the binary still v1.69.0, and the
+upgrade's logs removed -- which the handler does only on exit 0. The upgrade
+is `sh -c 'curl -fsSL <install.sh> | sh -s -- --yes'`, and a pipeline's status
+is its last command's: `raw.githubusercontent.com` answers this machine 503
+`Backend.max_conn reached` now and then (one in four, the afternoon this was
+looked at), curl's refusal was an empty script to `sh`, and `sh` exited 0.
+
+Two faults, and either alone leaves the page stuck:
+
+- **The fetch.** It goes to a temp file with `--retry 3` (that 503 is the
+  CDN's and clears in a second), and a failed fetch exits with curl's status
+  and a line saying which URL. The script is removed afterwards.
+  `TestAnUpgradeWhoseFetchFailsFails` runs the planned shell against a curl
+  that answers 503 and one that fetches.
+- **The job.** `elevatedStarted` records the job as restarting and nothing
+  ever moved it on: the installer runs outside this process, and the only
+  sign of success is this process being replaced. Now a watcher waits for the
+  installer, and if this process is still answering 30 s after it ends --
+  whatever its status -- the job becomes `failed` with reason `installer`,
+  the installer's last lines and the log's path, and the log is kept.
+  `TestAnInstallerThatEndsWithoutARestartIsAFailure` covers an installer that
+  is over before the start tick sees it, one that exits 0 later, and one that
+  fails.
+
+Seven guards removed one at a time, each red against a green baseline (the
+two "unwatched" mutations first failed to build, from an unused variable, and
+were rewritten until they compiled and failed on the assertion).

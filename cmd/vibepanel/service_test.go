@@ -630,3 +630,45 @@ exit 0
 		t.Errorf("pre-existing home %s should not have been chowned", aliceHome)
 	}
 }
+
+// The upgrade's own shell, run against a curl that fails and one that
+// fetches: a fetch that fails must fail the upgrade. `curl | sh` exited 0
+// when raw.githubusercontent.com answered 503, and the panel waited for a
+// restart that was never coming.
+func TestAnUpgradeWhoseFetchFailsFails(t *testing.T) {
+	none := detectService("linux", t.TempDir(), t.TempDir(), "1000")
+	steps, err := plan(none, "upgrade", svcOpts{})
+	if err != nil || len(steps) != 1 {
+		t.Fatalf("plan: %v %v", steps, err)
+	}
+	for _, c := range []struct {
+		name, curl string
+		wantRC     int
+	}{
+		{"503", `echo "curl: (22) The requested URL returned error: 503" >&2; exit 22`, 22},
+		// The fetched installer runs, with --yes, and its status is the upgrade's.
+		{"fetched", `while [ $# -gt 0 ]; do [ "$1" = -o ] && { shift; printf 'echo "installer $*" > "$VP_OUT"; exit 7\n' > "$1"; }; shift; done`, 7},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			bin := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, "curl"), []byte("#!/bin/sh\n"+c.curl+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(t.TempDir(), "out")
+			cmd := exec.Command(steps[0].Argv[0], steps[0].Argv[1:]...) //nolint:gosec // the plan's own argv
+			cmd.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin", "VP_OUT="+out, "TMPDIR="+t.TempDir())
+			msg, _ := cmd.CombinedOutput()
+			if rc := cmd.ProcessState.ExitCode(); rc != c.wantRC {
+				t.Errorf("exit %d, want %d (%s)", rc, c.wantRC, msg)
+			}
+			if c.name == "fetched" {
+				if b, _ := os.ReadFile(out); strings.TrimSpace(string(b)) != "installer --yes" {
+					t.Errorf("the installer ran as %q, want with --yes", b)
+				}
+			}
+			if left, _ := filepath.Glob(filepath.Join(cmd.Env[len(cmd.Env)-1][len("TMPDIR="):], "*")); len(left) != 0 {
+				t.Errorf("the fetched script was left behind: %v", left)
+			}
+		})
+	}
+}
