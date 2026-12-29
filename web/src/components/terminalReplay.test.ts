@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { TerminalReplay, type ReplayTerminal } from './terminalReplay'
+import { TerminalReplay, asOneUpdate, type ReplayTerminal } from './terminalReplay'
 
 class FakeTerminal implements ReplayTerminal {
   writes: Uint8Array[] = []
@@ -220,5 +220,78 @@ describe('background-tab frame backstop', () => {
     term.finish()
     expect(queue.replaying).toBe(false)
     expect(done).toEqual([1])
+  })
+})
+
+const enc = (s: string) => new TextEncoder().encode(s)
+const dec = (b: Uint8Array) => new TextDecoder().decode(b)
+
+describe('a resumed gap held until it has all arrived', () => {
+  // Switching back to a terminal that missed a minute of agy played that
+  // minute back on screen, chunk by chunk: the screen scrolled from where it
+  // was to the bottom in a blur, and for seconds on a slow link.
+  it('writes nothing while holding, then the whole gap as one write', () => {
+    const { term, queue } = setup()
+    queue.hold()
+    queue.enqueue(enc('one'), true)
+    queue.enqueue(enc('two'), true)
+    expect(term.writes).toHaveLength(0)
+    expect(queue.replaying).toBe(true)
+    queue.release()
+    expect(term.writes).toHaveLength(1)
+    expect(dec(term.writes[0])).toBe('\x1b[?2026honetwo\x1b[?2026l')
+  })
+
+  it('keeps live output behind the gap it arrived after', () => {
+    const { term, queue } = setup()
+    queue.hold()
+    queue.enqueue(enc('gap'), true)
+    queue.enqueue(enc('live'), false)
+    expect(term.writes).toHaveLength(0)
+    queue.release()
+    term.finish()
+    expect(term.writes.map(dec)).toEqual(['\x1b[?2026hgap\x1b[?2026l', 'live'])
+  })
+
+  it('counts the gap by the bytes that arrived, not the bytes written', () => {
+    const term = new FakeTerminal()
+    const clock = frames()
+    const parsed: number[] = []
+    const queue = new TerminalReplay(term, clock.schedule, clock.cancel, undefined, (n) => parsed.push(n))
+    queue.hold()
+    queue.enqueue(enc('abc'), true)
+    queue.enqueue(enc('de'), true)
+    queue.release()
+    term.finish()
+    expect(parsed).toEqual([5])
+  })
+
+  it('drops what it held on a reconnect', () => {
+    const { term, queue } = setup()
+    queue.hold()
+    queue.enqueue(enc('stale'), true)
+    queue.restart()
+    expect(queue.replaying).toBe(false)
+    queue.enqueue(enc('fresh'), true)
+    expect(term.writes.map(dec)).toEqual(['fresh'])
+  })
+})
+
+describe('asOneUpdate', () => {
+  // tmux wraps each redraw in its own pair; the first `l` inside the gap
+  // would let xterm paint the rest one redraw at a time.
+  it('takes out the synchronized-update pairs inside and puts one round the whole', () => {
+    const got = dec(asOneUpdate([enc('\x1b[?2026hA\x1b[?2026l'), enc('\x1b[?2026hB\x1b[?2026l')]))
+    expect(got).toBe('\x1b[?2026hAB\x1b[?2026l')
+  })
+
+  it('finds a pair split across two chunks', () => {
+    const got = dec(asOneUpdate([enc('A\x1b[?20'), enc('26lB')]))
+    expect(got).toBe('\x1b[?2026hAB\x1b[?2026l')
+  })
+
+  it('leaves every other sequence alone', () => {
+    const body = '\x1b[?2004h\x1b[?25l\x1b[2J\x1b[?2026x\x1b['
+    expect(dec(asOneUpdate([enc(body)]))).toBe('\x1b[?2026h' + body + '\x1b[?2026l')
   })
 })

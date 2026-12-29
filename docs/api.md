@@ -667,6 +667,7 @@ with byte counts, not words.
 ### `POST /api/messages`
 ### `POST /api/messages/read`
 ### `POST /api/messages/{msgID}/reject`
+### `POST /api/messages/{msgID}/nudge`
 ### `POST /api/messages/blocks`
 ### `POST /api/messages/rules`
 ### `POST /api/messages/links`
@@ -685,6 +686,14 @@ session `b` the contact of session `a` and tells `a` (two owner messages,
 `{messages}` in the answer), 409 with why when `b` still could not write to
 `a`, and takes it back with `on: false` (204). A session's token is not a
 credential here.
+`nudge` types one line about an unread message into its recipient's prompt
+-- who wrote and the command that reads it, never the words -- for an agent
+nothing else tells (a session's `hears` in the graph: `told`, `shared`,
+`silent`, `never`). Only into a prompt at rest: 409 `busy` otherwise. The
+message is then `toldHow: "nudge"`. Audited `message.nudged`.
+A message's `toldAt`/`toldHow` say when and how its recipient agent was
+told it was there: `brief`, `notice`, `stop`, `typed`, `nudge`, or `read`
+when it read it unprompted; zero while nobody has.
 Every change is a `message` event on the owner's socket; a message to the
 owner carries its words, for a toast.
 

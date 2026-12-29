@@ -40,7 +40,7 @@ import (
 func hookTalker(source string, row store.Session, reading hooks.Reading) bool {
 	switch source {
 	case "":
-		return echoAgentOf(row) == "claude" || reading.Talker == "pi"
+		return echoAgentOf(row) == "claude" || reading.Talker == "pi" || reading.Talker == "agy"
 	case "codex":
 		return true
 	}
@@ -56,13 +56,29 @@ func (s *Server) hookTalk(ctx context.Context, row store.Session, source string,
 	if !hookTalker(source, row, reading) {
 		return "", false
 	}
+	switch {
+	case reading.Talker != "":
+		s.noteHeard(row.ID, reading.Talker)
+	case source == "codex":
+		s.noteHeard(row.ID, "codex")
+	default:
+		s.noteHeard(row.ID, "claude")
+	}
+	agy := reading.Talker == "agy"
 	switch reading.Event {
 	case "SessionStart":
 		s.markTold(ctx, row.ID)
-		return contextJSON("SessionStart", s.sessionBrief(ctx, row)), false
-	case "UserPromptSubmit", "PostToolUse":
+		return sayContext(agy, "SessionStart", s.sessionBrief(ctx, row)), false
+	case "UserPromptSubmit", "PostToolUse", "PreInvocation":
+		// agy's PostToolUse answer replaces the tool's result
+		// (`overwriteResult`) and has no place for context; its
+		// PreInvocation, before every model call, is where it reads it.
+		// Claude Code and Codex have no PreInvocation.
+		if agy != (reading.Event == "PreInvocation") {
+			return "", false
+		}
 		if n := s.newMessagesNotice(ctx, row.ID); n != "" {
-			return contextJSON(reading.Event, n), false
+			return sayContext(agy, reading.Event, n), false
 		}
 	case "Stop":
 		if reading.StopActive || reading.State != "done" {
@@ -72,11 +88,29 @@ func (s *Server) hookTalk(ctx context.Context, row store.Session, source string,
 			return "", false
 		}
 		if m, ok := s.handQueued(ctx, row); ok {
-			b, _ := json.Marshal(map[string]string{"decision": "block", "reason": stopReason + contextFrame(m)})
+			decision := "block"
+			if agy {
+				decision = "continue"
+			}
+			b, _ := json.Marshal(map[string]string{"decision": decision, "reason": stopReason + contextFrame(m)})
 			return string(b), true
 		}
 	}
 	return "", false
+}
+
+// sayContext puts text in front of the model in the shape its agent reads.
+// agy parses PreInvocation's answer as a strict schema, where an unknown key
+// such as additionalContext makes the whole answer invalid and nothing is
+// injected; and its systemMessage is an object, not a string.
+func sayContext(agy bool, event, text string) string {
+	if !agy {
+		return contextJSON(event, text)
+	}
+	b, _ := json.Marshal(map[string]any{"injectSteps": []any{
+		map[string]any{"systemMessage": map[string]string{"systemMessage": text}},
+	}})
+	return string(b)
 }
 
 // stopReason is the panel's line above a message handed over at Stop. The
@@ -96,38 +130,31 @@ func contextJSON(event, text string) string {
 // markTold records that the agent has heard of everything unread so far:
 // the brief counts it.
 func (s *Server) markTold(ctx context.Context, sessionID string) {
-	msgs, err := s.DB.UnreadAfter(ctx, sessionID, s.told(sessionID), 1000)
+	msgs, err := s.DB.Untold(ctx, sessionID, 1000)
 	if err != nil || len(msgs) == 0 {
 		return
 	}
-	s.setTold(sessionID, msgs[len(msgs)-1].Seq)
+	s.told(ctx, store.ToldBrief, msgs)
 }
 
-func (s *Server) told(sessionID string) int64 {
-	s.msg.mu.Lock()
-	defer s.msg.mu.Unlock()
-	return s.msg.told[sessionID]
-}
-
-func (s *Server) setTold(sessionID string, seq int64) {
-	s.msg.mu.Lock()
-	defer s.msg.mu.Unlock()
-	if s.msg.told == nil {
-		s.msg.told = map[string]int64{}
+// told records how the recipient heard of these, and tells the pages: the
+// conversation shows "told" from here on.
+func (s *Server) told(ctx context.Context, how string, msgs []store.Message) {
+	if err := s.DB.MarkTold(ctx, how, messageIDs(msgs)...); err != nil {
+		s.Log.Warn("messages: could not record a notice", "err", err)
+		return
 	}
-	if seq > s.msg.told[sessionID] {
-		s.msg.told[sessionID] = seq
-	}
+	s.messagesChanged()
 }
 
 // newMessagesNotice names what arrived since the agent was last told, and
 // marks it told: one notice per message, however many reports follow.
 func (s *Server) newMessagesNotice(ctx context.Context, sessionID string) string {
-	msgs, err := s.DB.UnreadAfter(ctx, sessionID, s.told(sessionID), 1000)
+	msgs, err := s.DB.Untold(ctx, sessionID, 1000)
 	if err != nil || len(msgs) == 0 {
 		return ""
 	}
-	s.setTold(sessionID, msgs[len(msgs)-1].Seq)
+	s.told(ctx, store.ToldNotice, msgs)
 	var b strings.Builder
 	fmt.Fprintf(&b, "vibepanel: %d new message(s) for you, from:", len(msgs))
 	for i, m := range msgs {
@@ -176,6 +203,7 @@ func (s *Server) handQueued(ctx context.Context, row store.Session) (store.Messa
 			return store.Message{}, false
 		}
 		m.Status = store.MsgRead
+		s.told(ctx, store.ToldStop, []store.Message{m})
 		s.msg.mu.Lock()
 		if s.msg.typedAt == nil {
 			s.msg.typedAt = map[string]time.Time{}

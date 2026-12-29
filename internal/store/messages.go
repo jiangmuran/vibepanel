@@ -82,17 +82,41 @@ type Message struct {
 	Status    string `json:"status"`
 	Why       string `json:"why"`
 	StatusAt  int64  `json:"statusAt"`
+	// ToldAt is when the recipient agent was told the message was there,
+	// zero while nobody has; ToldHow is which of the Told* ways it was.
+	ToldAt  int64  `json:"toldAt"`
+	ToldHow string `json:"toldHow"`
+	// IntroOf is, on one of an introduction's two messages, the session
+	// the recipient was introduced to; IntroNote the person's line with it.
+	IntroOf   string `json:"introOf"`
+	IntroNote string `json:"introNote"`
 }
+
+// How an agent was told (Message.ToldHow).
+const (
+	// ToldBrief: counted in the brief its SessionStart hook was answered with.
+	ToldBrief = "brief"
+	// ToldNotice: named in a hook answer while it worked.
+	ToldNotice = "notice"
+	// ToldStop: handed over as the reason not to stop.
+	ToldStop = "stop"
+	// ToldTyped: typed into its prompt.
+	ToldTyped = "typed"
+	// ToldNudge: the owner had a line typed into its prompt about it.
+	ToldNudge = "nudge"
+	// ToldRead: it read the message without having been told.
+	ToldRead = "read"
+)
 
 const messageColumns = `seq, id, created_at, from_kind, from_id, from_label, from_project,
 	to_kind, to_id, to_label, to_project, reply_to, mode, text, file_name, file_path, file_bytes,
-	status, why, status_at`
+	status, why, status_at, told_at, told_how, intro_of, intro_note`
 
 func scanMessage(r scanner) (Message, error) {
 	var m Message
 	err := r.Scan(&m.Seq, &m.ID, &m.CreatedAt, &m.FromKind, &m.FromID, &m.FromLabel, &m.FromProject,
 		&m.ToKind, &m.ToID, &m.ToLabel, &m.ToProject, &m.ReplyTo, &m.Mode, &m.Text, &m.FileName, &m.FilePath,
-		&m.FileBytes, &m.Status, &m.Why, &m.StatusAt)
+		&m.FileBytes, &m.Status, &m.Why, &m.StatusAt, &m.ToldAt, &m.ToldHow, &m.IntroOf, &m.IntroNote)
 	return m, err
 }
 
@@ -106,11 +130,11 @@ func (d *DB) AddMessage(ctx context.Context, m *Message) error {
 	res, err := d.sql.ExecContext(ctx, `
 		INSERT INTO messages (id, created_at, from_kind, from_id, from_label, from_project,
 			to_kind, to_id, to_label, to_project, reply_to, mode, text, file_name, file_path, file_bytes,
-			status, why, status_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			status, why, status_at, intro_of, intro_note)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.CreatedAt, m.FromKind, m.FromID, m.FromLabel, m.FromProject,
 		m.ToKind, m.ToID, m.ToLabel, m.ToProject, m.ReplyTo, m.Mode, m.Text, m.FileName, m.FilePath, m.FileBytes,
-		m.Status, m.Why, m.StatusAt)
+		m.Status, m.Why, m.StatusAt, m.IntroOf, m.IntroNote)
 	if err != nil {
 		return fmt.Errorf("store: add message: %w", err)
 	}
@@ -246,9 +270,12 @@ func (d *DB) ListMessages(ctx context.Context, f MessageFilter) ([]Message, erro
 // MarkMessagesRead marks what a party has been shown, up to and including
 // seq, as read.
 func (d *DB) MarkMessagesRead(ctx context.Context, toKind, toID string, upTo int64) (int64, error) {
-	res, err := d.sql.ExecContext(ctx, `UPDATE messages SET status = ?, status_at = ?
+	n := now()
+	res, err := d.sql.ExecContext(ctx, `UPDATE messages SET status = ?, status_at = ?,
+		told_how = CASE told_at WHEN 0 THEN ? ELSE told_how END,
+		told_at = CASE told_at WHEN 0 THEN ? ELSE told_at END
 		WHERE to_kind = ? AND to_id = ? AND seq <= ? AND status = ?`,
-		MsgRead, now(), toKind, toID, upTo, MsgDelivered)
+		MsgRead, n, ToldRead, n, toKind, toID, upTo, MsgDelivered)
 	if err != nil {
 		return 0, fmt.Errorf("store: mark messages read: %w", err)
 	}
@@ -294,7 +321,7 @@ func (d *DB) ExpiredQueuedContext(ctx context.Context, cutoff int64) ([]Message,
 // RefuseMessage turns a message that was waiting into a refusal, and forgets
 // its words, as a refusal at the door would never have kept them.
 func (d *DB) RefuseMessage(ctx context.Context, id, why string) error {
-	_, err := d.sql.ExecContext(ctx, `UPDATE messages SET status = ?, why = ?, text = '', status_at = ? WHERE id = ?`,
+	_, err := d.sql.ExecContext(ctx, `UPDATE messages SET status = ?, why = ?, text = '', intro_note = '', status_at = ? WHERE id = ?`,
 		MsgRefused, why, now(), id)
 	if err != nil {
 		return fmt.Errorf("store: refuse message: %w", err)
@@ -307,9 +334,12 @@ func (d *DB) RefuseMessage(ctx context.Context, id, why string) error {
 // than its seq says, so "up to a seq" would mark one nobody saw.
 func (d *DB) MarkMessagesReadIDs(ctx context.Context, toKind, toID string, ids []string) error {
 	for _, id := range ids {
-		if _, err := d.sql.ExecContext(ctx, `UPDATE messages SET status = ?, status_at = ?
+		n := now()
+		if _, err := d.sql.ExecContext(ctx, `UPDATE messages SET status = ?, status_at = ?,
+			told_how = CASE told_at WHEN 0 THEN ? ELSE told_how END,
+			told_at = CASE told_at WHEN 0 THEN ? ELSE told_at END
 			WHERE id = ? AND to_kind = ? AND to_id = ? AND status = ?`,
-			MsgRead, now(), id, toKind, toID, MsgDelivered); err != nil {
+			MsgRead, n, ToldRead, n, id, toKind, toID, MsgDelivered); err != nil {
 			return fmt.Errorf("store: mark messages read: %w", err)
 		}
 	}
@@ -406,6 +436,47 @@ func (d *DB) UnreadAfter(ctx context.Context, sessionID string, after int64, lim
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// Untold is what is in a session's inbox that its agent has not been told
+// of, oldest first.
+func (d *DB) Untold(ctx context.Context, sessionID string, limit int) ([]Message, error) {
+	rows, err := d.sql.QueryContext(ctx, `SELECT `+messageColumns+` FROM messages
+		WHERE to_kind = ? AND to_id = ? AND status = ? AND told_at = 0 ORDER BY seq LIMIT ?`,
+		PartySession, sessionID, MsgDelivered, limit)
+	if err != nil {
+		return nil, fmt.Errorf("store: untold: %w", err)
+	}
+	defer rows.Close()
+	var out []Message
+	for rows.Next() {
+		m, err := scanMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// MarkTold records that the recipient was told of these messages, how, and
+// now. A message already told keeps the first answer: that is when it heard.
+func (d *DB) MarkTold(ctx context.Context, how string, ids ...string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	tx, err := d.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: mark told: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	at := now()
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, `UPDATE messages SET told_at = ?, told_how = ? WHERE id = ? AND told_at = 0`, at, how, id); err != nil {
+			return fmt.Errorf("store: mark told: %w", err)
+		}
+	}
+	return tx.Commit()
 }
 
 // CountUnread is how many messages to a party have not been read.

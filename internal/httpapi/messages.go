@@ -121,14 +121,13 @@ type messageState struct {
 	// memory: after a restart nothing is typed until the next real report.
 	// changedAt is when the panel last changed its state, by any path: a
 	// hook report older than that is not about the turn on the screen.
-	hookDone map[string]time.Time
-	// told is, per session, the last message its agent was told of through
-	// a hook answer (hooktalk.go). In memory: after a restart an unread
-	// message is named once more, which is the cheaper mistake.
-	told      map[string]int64
+	hookDone  map[string]time.Time
 	changedAt map[string]time.Time
-	typedAt   map[string]time.Time
-	keyAt     map[string]time.Time
+	// heard is, per session, the talker of the last hook report whose
+	// answer reaches its model (hearing.go).
+	heard   map[string]string
+	typedAt map[string]time.Time
+	keyAt   map[string]time.Time
 
 	flushOnce sync.Once
 	flush     chan string
@@ -331,13 +330,26 @@ func (s *Server) msgHookReported(sessionID string, st session.State) {
 // msgStateChanged is told of every change of a session's state, from
 // setSessionState: the poller's goroutine among others, so a map write and
 // nothing else.
-func (s *Server) msgStateChanged(sessionID string) {
+func (s *Server) msgStateChanged(sessionID string, st session.State) {
 	s.msg.mu.Lock()
 	if s.msg.changedAt == nil {
 		s.msg.changedAt = map[string]time.Time{}
 	}
 	s.msg.changedAt[sessionID] = time.Now()
 	s.msg.mu.Unlock()
+	if st != session.StateDone {
+		return
+	}
+	// A turn read off the screen as over: the person's own context
+	// messages may go in now (ownerTypeReady), after it has been still for
+	// ownerSettle. Non-blocking, from the poller's goroutine.
+	go func() {
+		time.Sleep(ownerSettle + 200*time.Millisecond)
+		select {
+		case s.msgFlushChan() <- sessionID:
+		default:
+		}
+	}()
 }
 
 // msgNoteKey is a person typing into a session, from a viewer.
@@ -360,6 +372,9 @@ type sendRequest struct {
 	// file is filled from a multipart upload, never from JSON.
 	fileName string
 	fileData []byte
+	// introOf and introNote: one of an introduction's messages
+	// (handleMessageIntro), never from JSON either.
+	introOf, introNote string
 }
 
 // sendError is an answer the handler writes as it is.
@@ -560,14 +575,15 @@ func (s *Server) send(ctx context.Context, from party, req sendRequest, ip strin
 	m := store.Message{
 		ID: id.New(), FromKind: from.Kind, FromID: from.ID, FromLabel: from.Label, FromProject: from.Project,
 		ToKind: to.Kind, ToID: to.ID, ToLabel: to.Label, ToProject: to.Project,
-		ReplyTo: req.ReplyTo, Mode: mode,
+		ReplyTo: req.ReplyTo, Mode: mode, IntroOf: req.introOf, IntroNote: req.introNote,
 	}
 	why, err := s.reach(ctx, from, to)
 	if err != nil {
 		return store.Message{}, err
 	}
 	if why != "" {
-		m.Status, m.Why = store.MsgRefused, why
+		// A refusal keeps no words, and the introduction's line is words.
+		m.Status, m.Why, m.IntroNote = store.MsgRefused, why, ""
 		if req.fileData != nil {
 			m.FileName, m.FileBytes = req.fileName, int64(len(req.fileData))
 		}
@@ -681,6 +697,9 @@ func (s *Server) typeIn(ctx context.Context, row store.Session, m store.Message)
 		}
 		s.msg.typedAt[row.ID] = time.Now()
 		s.msg.mu.Unlock()
+		if terr := s.DB.MarkTold(ctx, store.ToldTyped, m.ID); terr == nil {
+			m.ToldAt, m.ToldHow = time.Now().Unix(), store.ToldTyped
+		}
 	}
 	if serr := s.DB.SetMessageStatus(ctx, m.ID, status, why, mode); serr == nil {
 		m.Status, m.Why = status, why
@@ -740,8 +759,16 @@ func (s *Server) stillReaches(ctx context.Context, m store.Message) string {
 func (s *Server) typeQueued(ctx context.Context, sessionID string) {
 	s.msg.typing.Lock()
 	defer s.msg.typing.Unlock()
-	row, ok := s.promptReady(ctx, sessionID)
-	if !ok {
+	// The person's own context messages, and a program's on their token,
+	// may be typed into a prompt at rest that no hook vouched for
+	// (ownerTypeReady): they could have typed it themselves. Another
+	// agent's waits for the hook, as before.
+	row, hookReady := s.promptReady(ctx, sessionID)
+	ownerReady := hookReady
+	if !hookReady {
+		row, ownerReady = s.ownerTypeReady(ctx, sessionID)
+	}
+	if !ownerReady {
 		return
 	}
 	// Refusals do not use the turn, so the next in line is tried; bounded,
@@ -749,6 +776,10 @@ func (s *Server) typeQueued(ctx context.Context, sessionID string) {
 	for range 20 {
 		m, ok, err := s.DB.OldestQueuedContext(ctx, sessionID)
 		if err != nil || !ok {
+			return
+		}
+		if m.FromKind == store.PartySession && !hookReady {
+			// Oldest first: what the person sent after it waits too.
 			return
 		}
 		if why := s.stillReaches(ctx, m); why != "" {
@@ -1087,6 +1118,7 @@ func (s *Server) registerMessageRoutes(r chi.Router) {
 	r.Post("/messages", s.handleOwnerSend)
 	r.Post("/messages/read", s.handleOwnerRead)
 	r.Post("/messages/{msgID}/reject", s.handleOwnerReject)
+	r.Post("/messages/{msgID}/nudge", s.handleMessageNudge)
 	r.Post("/messages/blocks", s.handleOwnerBlock)
 	r.Post("/messages/rules", s.handleMessageRule)
 	r.Post("/messages/links", s.handleMessageLink)
@@ -1111,6 +1143,10 @@ type graphSession struct {
 	StateSource string `json:"stateSource"`
 	Accept      string `json:"accept"`
 	Unread      int    `json:"unread"`
+	// Hears is whether its agent is told of a message (hearing.go), and
+	// Agent which agent the panel takes it to be.
+	Hears string `json:"hears"`
+	Agent string `json:"agent"`
 }
 
 type graphProject struct {
@@ -1151,6 +1187,7 @@ func (s *Server) handleMessageGraph(w http.ResponseWriter, r *http.Request) {
 	reach, _ := s.DB.MessageRules(ctx, store.RuleProjectReach)
 	accept, _ := s.DB.MessageRules(ctx, store.RuleSessionAccept)
 	g := messageGraph{Projects: []graphProject{}, Sessions: []graphSession{}, Since: since}
+	pids := s.panePIDs(ctx)
 	for _, p := range projects {
 		if p.ArchivedAt != nil {
 			continue
@@ -1170,8 +1207,10 @@ func (s *Server) handleMessageGraph(w http.ResponseWriter, r *http.Request) {
 			av = store.AcceptInbox
 		}
 		n, _ := s.DB.CountUnread(ctx, store.PartySession, row.ID)
+		hears, agent := s.hearingOf(row, pids[row.TmuxName])
 		g.Sessions = append(g.Sessions, graphSession{ID: row.ID, Title: row.Title, ProjectID: row.ProjectID,
-			State: string(row.State), StateSource: string(row.StateSource), Accept: av, Unread: n})
+			State: string(row.State), StateSource: string(row.StateSource), Accept: av, Unread: n,
+			Hears: hears, Agent: agent})
 	}
 	if g.Links, err = s.DB.ListMessageLinks(ctx); err != nil {
 		s.writeStoreErr(w, err)
@@ -1543,7 +1582,10 @@ func (s *Server) handleMessageIntro(w http.ResponseWriter, r *http.Request) {
 	}
 	from := s.ownerSender(r)
 	sent := []store.Message{}
-	for _, m := range []sendRequest{{To: b.ID, Text: toB, Mode: req.Mode}, {To: a.ID, Text: toA, Mode: req.Mode}} {
+	for _, m := range []sendRequest{
+		{To: b.ID, Text: toB, Mode: req.Mode, introOf: a.ID, introNote: note},
+		{To: a.ID, Text: toA, Mode: req.Mode, introOf: b.ID, introNote: note},
+	} {
 		msg, err := s.send(ctx, from, m, s.clientIP(r))
 		if err != nil {
 			s.writeSendError(w, err)

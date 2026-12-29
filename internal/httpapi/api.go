@@ -1042,7 +1042,15 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 	// a queued message at Stop. Every answer from here on goes through
 	// this, so a report the detector declines still gets it. A Stop turned
 	// back is the turn going on, and is recorded as that.
-	brief, goesOn := s.hookTalk(ctx, prev, req.Source, reading)
+	// An agy subagent is answered with nothing: what it is told would be
+	// told to the subagent, and a message handed over at its Stop would be
+	// read by a conversation that ends with it.
+	subagent := s.agySubagent(req.SessionID, reading)
+	var brief string
+	var goesOn bool
+	if !subagent {
+		brief, goesOn = s.hookTalk(ctx, prev, req.Source, reading)
+	}
 	if goesOn {
 		reading.State = string(session.StateWorking)
 	}
@@ -1061,7 +1069,6 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 	// and is dropped. Its document is not the session's either: its
 	// transcript path would point the title and usage readers at the
 	// subagent's conversation.
-	subagent := s.agySubagent(req.SessionID, reading)
 	if subagent {
 		if reading.State == string(session.StateDone) {
 			if st, ok := s.agentScreens.redate(req.SessionID, time.Now()); ok {

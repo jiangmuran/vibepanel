@@ -84,7 +84,7 @@ func (s *Server) setSessionState(ctx context.Context, prev store.Session,
 	s.noteTransition(prev, st, time.Now())
 	// A hook report older than this is not about the turn now on the
 	// screen (messages.go, promptReady).
-	s.msgStateChanged(prev.ID)
+	s.msgStateChanged(prev.ID, st)
 	// The chat bridge has the same contract as the event queue: a struct and
 	// a non-blocking send, never a wait on the far side.
 	if s.Chat != nil {

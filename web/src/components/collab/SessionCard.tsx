@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, Eye, Hand, Keyboard, Lock, ScreenShare, UserPlus, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Eye, Hand, Keyboard, Lock, MessagesSquare, ScreenShare, UserPlus, X } from 'lucide-react'
 
 import { t, useLang } from '../../i18n'
 import type { Session } from '../../protocol/wire'
+import { MESSAGES_PATH } from '../../routes'
 import { Presence } from '../Presence'
 import { Menu } from '../Menu'
 import { safeBody, safeText } from '../text'
@@ -328,6 +329,18 @@ function CardBody({
           ))}
         </ul>
       )}
+
+      {/* Its messages: who wrote to it and whether it hears, one page away.
+          A link and not a fetch, so the card costs nothing it did not cost. */}
+      <a
+        href={`${MESSAGES_PATH}?s=${session.id}`}
+        data-testid="session-messages"
+        className={`vp-press -mx-1 mt-2 flex items-center gap-1.5 rounded-md border-t border-hairline px-1 pt-2 text-vp-sm text-ink-2 hover:text-ink ${narrow ? 'min-h-10' : 'min-h-7'}`}
+      >
+        <MessagesSquare size={14} aria-hidden="true" className="shrink-0 text-ink-3" />
+        <span className="min-w-0 flex-1">{t('msg.sessionCard')}</span>
+        <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-ink-3" />
+      </a>
 
       {/* What the session is, folded: it is what you came to the panel for,
           not what you opened this card for. */}

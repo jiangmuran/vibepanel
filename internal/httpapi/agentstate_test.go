@@ -158,7 +158,8 @@ func TestAnAgySubagentsStopDoesNotEndTheTurn(t *testing.T) {
 			t.Fatal(err)
 		}
 		res.Body.Close()
-		if res.StatusCode != http.StatusNoContent {
+		// 200 is agy's SessionStart being told who it is (hooktalk.go).
+		if res.StatusCode != http.StatusNoContent && res.StatusCode != http.StatusOK {
 			t.Fatalf("%s %s: status %d", event, conv, res.StatusCode)
 		}
 	}

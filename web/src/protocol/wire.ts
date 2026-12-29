@@ -1142,9 +1142,27 @@ export interface Message {
   /** Why it was refused, or where it went instead of where it was sent. */
   why: string
   statusAt: number
+  /** When its recipient agent was told it was there; 0 while nobody has. */
+  toldAt: number
+  /** How: brief, notice, stop, typed, nudge, or read (unprompted). */
+  toldHow: MessageToldHow | ''
+  /** On one of an introduction's two messages: the session it introduces. */
+  introOf: string
+  /** The person's own line with the introduction. */
+  introNote: string
   /** The file's path on the server; for its recipient and the owner. */
   file?: string
 }
+
+export type MessageToldHow = 'brief' | 'notice' | 'stop' | 'typed' | 'nudge' | 'read'
+
+/**
+ * Whether a session's agent is told of a message (internal/httpapi/hearing.go):
+ * told, shared (a Codex on the shared daemon: its hooks speak as another
+ * session), silent (hooks that would be answered, never heard from), never
+ * (a program the panel cannot tell).
+ */
+export type MessageHears = 'told' | 'shared' | 'silent' | 'never'
 
 /** inbox | context (typed into its prompt after a turn) | closed */
 export type MessageAccept = 'inbox' | 'context' | 'closed'
@@ -1160,6 +1178,9 @@ export interface MessageGraph {
     stateSource: string
     accept: MessageAccept
     unread: number
+    hears: MessageHears
+    /** claude, codex, agy, pi, omp, opencode, or '' for anything else. */
+    agent: string
   }[]
   links: { a: string; b: string; createdAt: number }[]
   /** Two sessions the owner gave each other's contact: session ids. */

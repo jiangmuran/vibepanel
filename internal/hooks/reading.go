@@ -122,16 +122,20 @@ var agentWork = map[string]bool{
 type readingDocument struct {
 	Event string `json:"hook_event_name"`
 	// agy encodes its hook context as protojson, in camelCase.
-	EventCamel       string  `json:"hookEventName"`
-	ConversationID   string  `json:"conversationId"`
-	NotificationType *string `json:"notification_type"`
-	Source           string  `json:"source"`
-	AgentID          string  `json:"agent_id"`
-	IsInterrupt      bool    `json:"is_interrupt"`
-	StopHookActive   bool    `json:"stop_hook_active"`
-	Talker           string  `json:"vibepanel_talker"`
-	ToolName         string  `json:"tool_name"`
-	BackgroundTasks  []struct {
+	EventCamel     string `json:"hookEventName"`
+	ConversationID string `json:"conversationId"`
+	// agy's Stop: true after a Stop hook kept the agent going this turn,
+	// and why it stopped (NO_TOOL_CALL is a turn that ended by itself).
+	ContinuationActive bool    `json:"continuationActive"`
+	TerminationReason  string  `json:"terminationReason"`
+	NotificationType   *string `json:"notification_type"`
+	Source             string  `json:"source"`
+	AgentID            string  `json:"agent_id"`
+	IsInterrupt        bool    `json:"is_interrupt"`
+	StopHookActive     bool    `json:"stop_hook_active"`
+	Talker             string  `json:"vibepanel_talker"`
+	ToolName           string  `json:"tool_name"`
+	BackgroundTasks    []struct {
 		Type   string `json:"type"`
 		Status string `json:"status"`
 	} `json:"background_tasks"`
@@ -158,6 +162,13 @@ func Read(reported string, raw []byte) Reading {
 	// share Claude Code's names without sharing their meaning.
 	if doc.Event == "" && doc.EventCamel != "" {
 		r.Conversation = Clean(doc.ConversationID, 128)
+		// What hooktalk.go answers: agy reads injectSteps on SessionStart and
+		// PreInvocation and a "continue" on Stop, by its own documented
+		// contract, which is not Claude Code's shape.
+		r.Event = Clean(doc.EventCamel, 64)
+		r.Talker = "agy"
+		r.StopActive = doc.ContinuationActive ||
+			(doc.TerminationReason != "" && doc.TerminationReason != "NO_TOOL_CALL")
 		if doc.EventCamel == "SessionStart" {
 			// Installed as done by builds before this one; it fires on the
 			// first prompt of a conversation, so it is the turn starting.

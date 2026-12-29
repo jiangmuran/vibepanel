@@ -532,6 +532,7 @@ func TestEveryAuditEventIsAccountedFor(t *testing.T) {
 		// wrote to whom, and what was refused" is one GROUP BY. Byte counts,
 		// never the words.
 		"message.sent":     true,
+		"message.nudged":   true,
 		"message.refused":  true,
 		"message.rejected": true,
 		"message.block":    true,

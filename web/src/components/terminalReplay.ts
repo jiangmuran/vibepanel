@@ -9,6 +9,52 @@ interface Job {
   replay: boolean
   /** Which snapshot this belongs to. See restart. */
   generation: number
+  /** Bytes it stands for on the load bar, when that is not its length. */
+  counts?: number
+}
+
+const ESC = 0x1b
+const SYNC_ON = new TextEncoder().encode('\x1b[?2026h')
+const SYNC_OFF = new TextEncoder().encode('\x1b[?2026l')
+
+/**
+ * The gap as one synchronized update: every `ESC[?2026h` and `ESC[?2026l`
+ * inside it taken out, one pair put round the whole.
+ *
+ * tmux wraps each of its redraws in that pair, so a gap of a minute of agy is
+ * hundreds of them, and the first `l` inside would let xterm paint the rest
+ * one redraw at a time -- the flash this exists to stop. Taking them out
+ * changes nothing but when xterm paints: the mode decides rendering, never
+ * what lands in the buffer.
+ */
+export function asOneUpdate(chunks: Uint8Array[]): Uint8Array {
+  let total = 0
+  for (const c of chunks) total += c.byteLength
+  const all = new Uint8Array(total)
+  let at = 0
+  for (const c of chunks) {
+    all.set(c, at)
+    at += c.byteLength
+  }
+  const out = new Uint8Array(total + SYNC_ON.length + SYNC_OFF.length)
+  out.set(SYNC_ON, 0)
+  let w = SYNC_ON.length
+  const n = SYNC_ON.length // both sequences are eight bytes long
+  for (let i = 0; i < all.length; ) {
+    if (all[i] === ESC && i + n <= all.length && isSync(all, i)) {
+      i += n
+      continue
+    }
+    out[w++] = all[i++]
+  }
+  out.set(SYNC_OFF, w)
+  return out.subarray(0, w + SYNC_OFF.length)
+}
+
+function isSync(b: Uint8Array, i: number): boolean {
+  for (let k = 0; k < SYNC_ON.length - 1; k++) if (b[i + k] !== SYNC_ON[k]) return false
+  const last = b[i + SYNC_ON.length - 1]
+  return last === SYNC_ON[SYNC_ON.length - 1] || last === SYNC_OFF[SYNC_OFF.length - 1]
 }
 
 type Schedule = (callback: () => void) => number
@@ -82,6 +128,11 @@ export class TerminalReplay {
   private resetBeforeReplay = false
   private disposed = false
   private generation = 0
+  /**
+   * A resumed gap being collected, and what arrived live behind it, while
+   * the screen from before stays up. Null when not holding.
+   */
+  private held: { gap: Uint8Array[]; after: Job[] } | null = null
 
   constructor(
     private readonly term: ReplayTerminal,
@@ -107,11 +158,45 @@ export class TerminalReplay {
    * from minutes ago, and input sent then answers something that is not there.
    */
   get replaying(): boolean {
-    return this.activeReplay || this.queue.some((job) => job.replay)
+    return this.held !== null || this.activeReplay || this.queue.some((job) => job.replay)
   }
 
   enqueue(data: Uint8Array, replay: boolean): void {
+    if (this.held) {
+      if (replay) this.held.gap.push(data)
+      else this.held.after.push({ data, replay, generation: this.generation })
+      return
+    }
     this.queue.push({ data, replay, generation: this.generation })
+    this.drain()
+  }
+
+  /**
+   * Collect the resumed gap instead of parsing it as it comes.
+   *
+   * A terminal switched back to after a minute away is handed the minute it
+   * missed, and parsed chunk by chunk that minute is played back on the
+   * screen somebody is looking at: an agent like agy, which redraws its
+   * whole prompt area on every tick, scrolls from wherever it was to the
+   * bottom in a blur, and on a slow link the blur is seconds long. Held,
+   * the old screen stays still until the gap is all here and then changes
+   * once (release).
+   */
+  hold(): void {
+    if (!this.held) this.held = { gap: [], after: [] }
+  }
+
+  /** Parse what hold collected as one update, then what came after it. */
+  release(): void {
+    const held = this.held
+    if (!held) return
+    this.held = null
+    if (held.gap.length > 0) {
+      let counts = 0
+      for (const c of held.gap) counts += c.byteLength
+      this.queue.push({ data: asOneUpdate(held.gap), replay: true, generation: this.generation, counts })
+    }
+    this.queue.push(...held.after)
     this.drain()
   }
 
@@ -122,6 +207,7 @@ export class TerminalReplay {
     // not be counted toward the one that replaces it.
     this.generation++
     this.queue = []
+    this.held = null
     this.resetBeforeReplay = true
     // A yield still pending would hold the new snapshot back a frame, behind
     // bytes that were just thrown away.
@@ -153,7 +239,7 @@ export class TerminalReplay {
       if (this.disposed) return
       this.active = false
       this.activeReplay = false
-      if (job.replay && job.generation === this.generation) this.onReplayParsed?.(job.data.byteLength)
+      if (job.replay && job.generation === this.generation) this.onReplayParsed?.(job.counts ?? job.data.byteLength)
       if (job.replay && !this.queue.some((queued) => queued.replay)) {
         this.onReplayDone?.()
       }
