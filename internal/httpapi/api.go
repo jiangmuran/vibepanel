@@ -2860,13 +2860,20 @@ func (s *Server) pollOnce(ctx context.Context) error {
 		// on the poller, because finding the file walks /proc and reading it is
 		// disk I/O; the watcher reads only what was appended since the last
 		// tick.
+		rolled := false
 		if s.Detector != nil && readCodexLog(info.Command, s.Detector.LastHook(row.ID), now) {
 			if st, ok := s.codexLogs.State(row.ID, info.PID, now); ok {
 				s.Detector.ReportLog(row.ID, session.State(st.State), st.At)
+				rolled = true
 			}
 		}
 		if s.Detector != nil {
-			s.readAgentScreen(ctx, row, info, now)
+			// Codex's screen only for the gap before anything better spoke:
+			// its hooks, or its rollout, which a screen read every tick
+			// would otherwise overwrite (ReportLog keeps the last caller).
+			if info.Command != "codex" || (!rolled && s.Detector.LastHook(row.ID).IsZero()) {
+				s.readAgentScreen(ctx, row, info, now)
+			}
 			s.readInterrupt(ctx, row)
 			st, src := s.Detector.Evaluate(row.ID, session.Observation{
 				Dead: info.Dead,

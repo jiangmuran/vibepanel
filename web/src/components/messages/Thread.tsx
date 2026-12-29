@@ -224,7 +224,7 @@ export function Thread({
                       )}
                     </div>
                     {items.length > 0 && (
-                      <div className="shrink-0 opacity-100 transition-opacity duration-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100">
+                      <div className="shrink-0 text-ink-3">
                         <Menu items={items} label={t('msg.more')} testid="msg-item-menu" />
                       </div>
                     )}
@@ -328,12 +328,14 @@ function Composer({
   onSent: () => void
 }) {
   const [text, setText] = useState('')
-  const [mode, setMode] = useState<MessageMode>('inbox')
+  // The person writing to an agent is its user talking: typed in as a
+  // prompt by default, the way they would type it themselves.
+  const [mode, setMode] = useState<MessageMode>('context')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const box = useRef<HTMLTextAreaElement>(null)
   const touch = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
-  const deaf = hears !== undefined && hears !== 'told'
+  const deaf = hears === 'never'
   const how: MessageMode = canPrompt ? mode : 'inbox'
 
   // A different recipient is a different draft: what was half-typed to one
@@ -343,7 +345,7 @@ function Composer({
     setDraftFor(to.key)
     setText('')
     setError('')
-    setMode('inbox')
+    setMode('context')
   }
 
   useLayoutEffect(() => {
@@ -376,7 +378,7 @@ function Composer({
       <div className="mx-auto max-w-3xl">
         {canPrompt && (
           <div role="radiogroup" aria-label={t('msg.inputTitle')} className="mb-2 flex flex-wrap items-center gap-1.5">
-            {(['inbox', 'context'] as const).map((v) => {
+            {(['context', 'inbox'] as const).map((v) => {
               const Icon = v === 'inbox' ? Inbox : SquareTerminal
               return (
                 <button

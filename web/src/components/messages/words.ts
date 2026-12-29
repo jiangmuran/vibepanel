@@ -1,4 +1,4 @@
-import { CircleCheck, CircleDashed, TriangleAlert } from 'lucide-react'
+import { CircleCheck, CircleDashed, Clock, TriangleAlert } from 'lucide-react'
 
 import type { MessageHears } from '../../protocol/wire'
 import { tKey } from '../../i18n'
@@ -28,6 +28,7 @@ export const HEARS_ICON: Record<MessageHears, typeof CircleCheck> = {
   told: CircleCheck,
   shared: TriangleAlert,
   silent: TriangleAlert,
+  idle: Clock,
   never: CircleDashed,
 }
 
@@ -35,6 +36,7 @@ export const HEARS_TONE: Record<MessageHears, string> = {
   told: 'text-done-ink',
   shared: 'text-warn-ink',
   silent: 'text-warn-ink',
+  idle: 'text-ink-2',
   never: 'text-ink-3',
 }
 

@@ -107,12 +107,18 @@ export function stageOf(m: Message, replied: Set<string>): Stage {
  * nothing else is going to tell, or which has waited.
  */
 export function canNudge(m: Message, hears: MessageHears | undefined, now: number): boolean {
-  if (m.toKind !== 'session' || m.status !== 'delivered') return false
-  if (hears !== 'told') return true
-  return m.toldAt === 0 && now - m.createdAt > NUDGE_AFTER_S
+  if (m.toKind !== 'session' || m.status !== 'delivered' || m.toldAt !== 0) return false
+  // Nothing is typed into a shell, by the server's rule (ownerTypeReady): a
+  // button for it would only ever answer "busy".
+  if (hears === undefined || hears === 'never') return false
+  return now - m.createdAt > NUDGE_AFTER_S
 }
 
-/** A message to an agent that hears, untold for this long, may be pointed out. */
+/**
+ * How long a message waits untold before the page offers to point it out.
+ * An agent at rest is woken by itself in seconds (wakeUntold); one still
+ * untold after this was busy throughout, or past the hour's budget.
+ */
 export const NUDGE_AFTER_S = 120
 
 /** The sessions of one project, as the picker and the list show them. */

@@ -343,9 +343,11 @@ func meMsgSend(ctx context.Context, c *meClient, sub string, args []string) erro
 			return fmt.Errorf("no message %s to or from you", pos[0])
 		}
 		switch m := one[0]; {
-		case m.FromKind == "program":
-			return errors.New("that message came from a program, which cannot be written back to")
-		case m.FromKind == "owner":
+		case m.FromKind == "owner", m.FromKind == "program":
+			// A program writes on the person's own token, so its answer is
+			// the person's to read. Refusing it left every agent that was
+			// told "reply with this" holding an answer and nowhere to put it
+			// (measured: Claude Code and Codex both stopped there).
 			to = "you"
 		case m.FromID == c.session:
 			// A reply to one's own message continues the thread to its

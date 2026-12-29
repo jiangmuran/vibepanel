@@ -81,14 +81,15 @@ func TestPiReadsAnyIndicatorInTheBorderAsBusy(t *testing.T) {
 func TestScreenStateIsOnlyForTheAgentsItKnows(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join("testdata", "screens", "agy-permission.txt"))
 	for _, agent := range []string{"claude", "codex", "omp", "bash", ""} {
-		if ReadsScreen(agent) {
+		// Codex reads its own screen (TestCodexScreens), and agy's is not it.
+		if ReadsScreen(agent) && agent != "codex" {
 			t.Errorf("ReadsScreen(%q) = true", agent)
 		}
 		if _, ok := ScreenState(agent, string(b)); ok {
 			t.Errorf("%q read agy's screen", agent)
 		}
 	}
-	for _, agent := range []string{"agy", "pi"} {
+	for _, agent := range []string{"agy", "pi", "codex"} {
 		if !ReadsScreen(agent) {
 			t.Errorf("ReadsScreen(%q) = false", agent)
 		}
@@ -168,5 +169,72 @@ func TestAgyAnAnsweredDialogFarUpIsNotWaiting(t *testing.T) {
 	screen += "Select model\n> Gemini\n  Other\n  ↑/↓ Navigate · enter Select\n"
 	if st, ok := ScreenState("agy", screen); ok && st == StateWaiting {
 		t.Errorf("a heading twenty lines above a picker read as %q", st)
+	}
+}
+
+// Codex 0.178's screen, as drawn on a live pane: at rest before its first
+// prompt (the gap its hooks leave), working, an approval, the hook review,
+// and rest again after a turn. The approval's selected option wears the
+// composer's mark and is not a composer.
+func TestCodexScreens(t *testing.T) {
+	rest := `  >_ OpenAI Codex (v0.178.0)
+     /work/backend
+  Tip: Maximize usage with GPT-6.1 Sol.
+  Local  ^x b cycle
+                         ⢀              ⠁               ⡀ ⠂ ⠄
+› Ask Codex to do anything   ⠈                     ⠁⠐ ⠁
+        ⠐                 ⠄                    ⢀      ⠄
+  GPT-6.3-Astra low · /work/backend
+  ← for agents · ? for shortcuts                               ⚠ 1 warning · f2 to view`
+	working := `› run: sleep 6
+• I’ll send the requested pong.
+• Working (5s • esc to interrupt)
+› Ask Codex to do anything
+  GPT-6.3-Astra low · /work/backend · Run sleep command
+  ← for agents · ? for shortcuts`
+	approval := `• Running curl -sI https://example.com | head -1
+  Would you like to run the following command?
+  Environment: local
+  $ curl -sI https://example.com | head -1
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with ` + "`curl`" + ` (p)
+  3. No, and tell Codex what to do differently (esc)
+  Press enter to confirm or esc to cancel`
+	review := `  Hooks need review
+  7 hooks are new or changed.
+› 1. Review hooks
+  2. Trust all and continue
+  3. Continue without trusting (hooks won't run)
+  enter confirm · esc skip`
+	after := `› say only the word banana
+• banana
+  Worked for 2s • 10:27 AM
+› Ask Codex to do anything
+  GPT-6.3-Astra low · /work/backend · Run sleep command
+  ← for agents · ? for shortcuts`
+	// An option list with no confirm line under it, and the footer: not rest.
+	optionOnly := `› 1. Yes, proceed (y)
+  2. No
+  ← for agents · ? for shortcuts`
+	for _, c := range []struct {
+		name, screen string
+		want         State
+		ok           bool
+	}{
+		{"rest", rest, StateDone, true},
+		{"working", working, StateWorking, true},
+		{"approval", approval, StateWaiting, true},
+		{"hook review", review, StateWaiting, true},
+		{"after a turn", after, StateDone, true},
+		{"an option is not a composer", optionOnly, "", false},
+		{"nothing known", "hello\nworld", "", false},
+	} {
+		st, ok := ScreenState("codex", c.screen)
+		if st != c.want || ok != c.ok {
+			t.Errorf("%s: %q %v, want %q %v", c.name, st, ok, c.want, c.ok)
+		}
+	}
+	if !ReadsScreen("codex") {
+		t.Error("the poller would not capture a Codex pane")
 	}
 }

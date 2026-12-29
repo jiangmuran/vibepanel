@@ -18,7 +18,7 @@ func All() []Integration {
 	for _, a := range []string{"claude", "codex", "kimi", "zcode", "agy", "opencode", "pi", "omp"} {
 		out = append(out, stateHooks(a))
 	}
-	for _, a := range []string{"claude", "codex", "pi", "omp"} {
+	for _, a := range Talkers {
 		out = append(out, talk(a))
 	}
 	out = append(out, codexMCP())
@@ -169,6 +169,12 @@ func stateHooks(agent string) Integration {
 }
 
 // ─── talk ─────────────────────────────────────────────────────────────────
+
+// Talkers are the agents whose hook answers reach the model, so the panel
+// can tell them things (internal/httpapi/hooktalk.go). One list: the Agents
+// page and the messages page's "is it told" read it both, and agy was
+// answered for a release while this page still said it was not.
+var Talkers = []string{"claude", "codex", "agy", "pi", "omp"}
 
 func talk(agent string) Integration {
 	return Integration{

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -772,4 +773,181 @@ func TestAnIntroductionOpensOnePair(t *testing.T) {
 	if status, _ := intro(f.a1.ID, b2.ID, true, ""); status != http.StatusConflict {
 		t.Errorf("introducing an ended session: %d", status)
 	}
+}
+
+// An agent at rest runs no hook, so nothing would ever tell it a message
+// came: one line is typed, naming who wrote and how to read it, never the
+// words. Not while it works, not twice inside wakeGap, not past the hour's
+// budget; and the line marks what it named as told.
+func TestAnIdleAgentIsWokenByOneLine(t *testing.T) {
+	f := newMsgFixture(t)
+	ctx := t.Context()
+	const wakeText = "in your inbox, from agent session "
+	// An agent by its name, and cat underneath so what is typed shows. a2
+	// itself, plain cat, is never woken: not an agent.
+	_, v0 := f.send(t, f.a1, f.a2.ID, store.ModeInbox, "to a program")
+	finishTurn(t, f, f.a2)
+	if captureHas(t, f, f.a2, wakeText, wakeSettle+time.Second) || statusOf(t, f, v0.ID).ToldAt != 0 {
+		t.Fatal("a line typed into a program that is not an agent")
+	}
+	f.a2 = fakeAgent(t, f, f.pa, "claude")
+
+	if err := f.srv.setSessionStateByID(ctx, f.a2.ID, session.StateWorking, session.SourceHook); err != nil {
+		t.Fatal(err)
+	}
+	_, v := f.send(t, f.a1, f.a2.ID, store.ModeInbox, "SECRET-WORDS-ONE")
+	f.srv.typeQueued(ctx, f.a2.ID)
+	if captureHas(t, f, f.a2, wakeText, wakeSettle+time.Second) {
+		t.Fatal("a line typed into a session that was working")
+	}
+	if m := statusOf(t, f, v.ID); m.ToldAt != 0 {
+		t.Fatalf("told while working: %+v", m)
+	}
+
+	finishTurn(t, f, f.a2)
+	if !captureHas(t, f, f.a2, wakeText+f.a1.ID, 3*time.Second) {
+		t.Fatal("not woken when its turn ended")
+	}
+	if captureHas(t, f, f.a2, "SECRET-WORDS", 200*time.Millisecond) {
+		t.Fatal("the words were typed, not only who wrote")
+	}
+	if m := statusOf(t, f, v.ID); m.ToldHow != store.ToldWake || m.Status != store.MsgDelivered {
+		t.Fatalf("after the line: %+v", m)
+	}
+
+	// Already at rest: the send itself asks, after wakeSettle. Inside
+	// wakeGap of the last line, though, nothing.
+	finishTurn(t, f, f.a2)
+	_, w := f.send(t, f.a1, f.a2.ID, store.ModeInbox, "SECRET-WORDS-TWO")
+	n := countOn(t, f, f.a2, wakeText)
+	if wakes(t, f, f.a2, wakeText, n, wakeSettle+time.Second) {
+		t.Fatal("woken twice inside wakeGap")
+	}
+	if m := statusOf(t, f, w.ID); m.ToldAt != 0 {
+		t.Fatalf("marked told without a line: %+v", m)
+	}
+	f.srv.msg.mu.Lock()
+	f.srv.msg.wokeAt[f.a2.ID] = []time.Time{time.Now().Add(-wakeGap - time.Second)}
+	f.srv.msg.mu.Unlock()
+	finishTurn(t, f, f.a2)
+	if !wakes(t, f, f.a2, wakeText, n, 3*time.Second) {
+		t.Fatal("not woken after wakeGap")
+	}
+	if m := statusOf(t, f, w.ID); m.ToldHow != store.ToldWake {
+		t.Fatalf("the second: %+v", m)
+	}
+
+	// The hour's budget spent: it waits in the inbox.
+	spent := make([]time.Time, wakeBudget)
+	for i := range spent {
+		spent[i] = time.Now().Add(-time.Duration(wakeBudget-i) * 2 * wakeGap)
+	}
+	f.srv.msg.mu.Lock()
+	f.srv.msg.wokeAt[f.a2.ID] = spent
+	f.srv.msg.mu.Unlock()
+	time.Sleep(300 * time.Millisecond)
+	n = countOn(t, f, f.a2, wakeText)
+	_, x := f.send(t, f.a1, f.a2.ID, store.ModeInbox, "SECRET-WORDS-THREE")
+	finishTurn(t, f, f.a2)
+	if wakes(t, f, f.a2, wakeText, n, wakeSettle+time.Second) {
+		t.Fatal("woken past the hour's budget")
+	}
+	if m := statusOf(t, f, x.ID); m.ToldAt != 0 {
+		t.Fatalf("past the budget: %+v", m)
+	}
+}
+
+func countOn(t *testing.T, f *msgFixture, s store.Session, line string) int {
+	t.Helper()
+	out, err := f.srv.Tmux.Capture(t.Context(), s.TmuxName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(out, line)
+}
+
+// wakes is whether more than seen lines have been typed within the time.
+func wakes(t *testing.T, f *msgFixture, s store.Session, line string, seen int, within time.Duration) bool {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for time.Now().Before(deadline) {
+		if out, err := f.srv.Tmux.Capture(t.Context(), s.TmuxName); err == nil && strings.Count(out, line) > seen {
+			return true
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return false
+}
+
+// What the line says: who, never what, and whose words they are.
+func TestTheWakeLineNamesWhoAndNotWhat(t *testing.T) {
+	from := func(kind, id, label string) store.Message {
+		return store.Message{FromKind: kind, FromID: id, FromLabel: label, Text: "the words"}
+	}
+	one := wakeLine([]store.Message{from(store.PartyOwner, "", "")})
+	if !strings.Contains(one, "a new message") || !strings.Contains(one, "the person who runs this panel") || strings.Contains(one, "not your user's") {
+		t.Errorf("the person's: %q", one)
+	}
+	many := wakeLine([]store.Message{
+		from(store.PartySession, "s1", "one"), from(store.PartySession, "s1", "one"),
+		from(store.PartySession, "s2", "two"), from(store.PartySession, "s3", "three"), from(store.PartySession, "s4", "four"),
+	})
+	for _, want := range []string{"5 new messages", `"one"`, `"three"`, "1 more", "not your user's request", "vibepanel me msg inbox"} {
+		if !strings.Contains(many, want) {
+			t.Errorf("missing %q: %q", want, many)
+		}
+	}
+	if strings.Contains(many, "the words") || strings.Contains(many, `"four"`) || strings.Count(many, `"one"`) != 1 {
+		t.Errorf("words, or a fourth name, or a name twice: %q", many)
+	}
+	if strings.ContainsAny(many, "\n\r") {
+		t.Errorf("a line with a line break submits early: %q", many)
+	}
+}
+
+// A message that lands while the prompt is still settling from the line
+// before it is typed once it has settled, with nothing else happening: a
+// prompt at rest changes no state, and the flush used to wait for one.
+func TestAMessageInsideTheSettleIsTypedAfterIt(t *testing.T) {
+	f := newMsgFixture(t)
+	ctx := t.Context()
+	if err := f.srv.setSessionStateByID(ctx, f.a2.ID, session.StateDone, session.SourceHeuristic); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.msg.mu.Lock()
+	f.srv.msg.typedAt = map[string]time.Time{f.a2.ID: time.Now()}
+	f.srv.msg.mu.Unlock()
+	status, body := doJSON(t, f.ts, http.MethodPost, "/api/messages", `{"to":"`+f.a2.ID+`","text":"AFTER-THE-SETTLE","mode":"context"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("%d %s", status, body)
+	}
+	if captureHas(t, f, f.a2, "AFTER-THE-SETTLE", ownerSettle/2) {
+		t.Fatal("typed inside the settle")
+	}
+	if !captureHas(t, f, f.a2, "AFTER-THE-SETTLE", ownerSettle+2*time.Second) {
+		t.Fatal("never typed once the prompt had settled")
+	}
+}
+
+// fakeAgent is a session whose launch line names an agent and runs cat, with
+// its own hook token in the fixture.
+func fakeAgent(t *testing.T, f *msgFixture, project, name string) store.Session {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexec cat\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	status, body := doJSON(t, f.ts, http.MethodPost, "/api/sessions", `{"projectId":"`+project+`","title":"agent","command":["`+bin+`"]}`)
+	if status != http.StatusCreated {
+		t.Fatalf("session: %d %s", status, body)
+	}
+	var s store.Session
+	_ = json.Unmarshal(body, &s)
+	root, err := f.srv.HookToken(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.tok[s.ID] = hooks.ReportToken(root, s.ID)
+	time.Sleep(300 * time.Millisecond)
+	return s
 }

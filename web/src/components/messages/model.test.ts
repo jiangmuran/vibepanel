@@ -102,18 +102,22 @@ describe('stageOf', () => {
 })
 
 describe('canNudge', () => {
-  it('offers it at once for an agent nothing tells, and later for one that hears', () => {
+  it('offers it for an agent left untold past the wait, whatever tells it', () => {
     const m = msg({ createdAt: 1000 })
-    expect(canNudge(m, 'never', 1001)).toBe(true)
-    expect(canNudge(m, 'shared', 1001)).toBe(true)
-    expect(canNudge(m, 'told', 1001)).toBe(false)
-    expect(canNudge(m, 'told', 1000 + NUDGE_AFTER_S + 1)).toBe(true)
+    for (const h of ['told', 'shared', 'silent', 'idle'] as const) {
+      expect(canNudge(m, h, 1001)).toBe(false)
+      expect(canNudge(m, h, 1000 + NUDGE_AFTER_S + 1)).toBe(true)
+    }
   })
 
-  it('never for a message already read, refused, or to you', () => {
-    expect(canNudge(msg({ status: 'read' }), 'never', 9999)).toBe(false)
-    expect(canNudge(msg({ status: 'refused' }), 'never', 9999)).toBe(false)
-    expect(canNudge(msg({ toKind: 'owner' }), 'never', 9999)).toBe(false)
+  it('never into a shell, for a message told, read, refused, or to you', () => {
+    const late = 1000 + NUDGE_AFTER_S + 1
+    expect(canNudge(msg({ createdAt: 1000 }), 'never', late)).toBe(false)
+    expect(canNudge(msg({ createdAt: 1000 }), undefined, late)).toBe(false)
+    expect(canNudge(msg({ createdAt: 1000, toldAt: 1001, toldHow: 'wake' }), 'told', late)).toBe(false)
+    expect(canNudge(msg({ status: 'read' }), 'told', 9999)).toBe(false)
+    expect(canNudge(msg({ status: 'refused' }), 'told', 9999)).toBe(false)
+    expect(canNudge(msg({ toKind: 'owner' }), 'told', 9999)).toBe(false)
   })
 })
 

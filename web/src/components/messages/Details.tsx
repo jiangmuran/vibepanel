@@ -1,9 +1,9 @@
-import { useState } from 'react'
-import { Ban, FolderOpen, Inbox, Link2, Lock, SquareTerminal, User, UserPlus, Users } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Ban, FolderOpen, Inbox, Keyboard, Link2, Lock, SquareTerminal, User, UserPlus, Users } from 'lucide-react'
 
 import { t } from '../../i18n'
 import { api, errorText } from '../../protocol/api'
-import type { MessageAccept, MessageGraph, MessageReach, SessionState } from '../../protocol/wire'
+import type { InputGrant, MessageAccept, MessageGraph, MessageReach, SessionState } from '../../protocol/wire'
 import { StateDot } from '../StateDot'
 import { safeText } from '../text'
 import { showToast } from '../toasts'
@@ -188,6 +188,8 @@ export function SessionDetails({ graph, s, onChanged }: { graph: MessageGraph; s
       <Block title={t('msg.blockedHere')} testid="msg-blocks">
         <BlockList graph={graph} holder={s.id} blocks={blocks} onChanged={onChanged} />
       </Block>
+
+      <TypingGrants graph={graph} session={s.id} />
 
       <Block title={t('msg.howAgents')}>
         <HowAgents />
@@ -399,5 +401,58 @@ function HowAgents() {
       </dl>
       <p className="text-vp-xs text-ink-3">{t('msg.howAgentsBody', { agents: 'Claude Code, Codex, agy, pi, omp' })}</p>
     </div>
+  )
+}
+
+/**
+ * The sessions this one may type into without asking, because the person
+ * said yes for thirty minutes on a request's card. Listed so a yes is never
+ * invisible, and taken back here.
+ */
+function TypingGrants({ graph, session }: { graph: MessageGraph; session: string }) {
+  const [grants, setGrants] = useState<InputGrant[]>([])
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    let live = true
+    api
+      .listInputRequests()
+      .then((l) => live && setGrants(l.grants.filter((g) => g.from === session)))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [graph, session, tick])
+  if (grants.length === 0) return null
+  return (
+    <Block title={t('inp.grants')} testid="input-grants">
+      <ul className="flex flex-col">
+        {grants.map((g) => (
+          <Row
+            key={g.to}
+            icon={Keyboard}
+            action={
+              <button
+                type="button"
+                data-testid="input-grant-revoke"
+                className={small}
+                onClick={() =>
+                  void api
+                    .revokeInputGrant(g.from, g.to)
+                    .then(() => setTick((n) => n + 1))
+                    .catch(failed)
+                }
+              >
+                {t('inp.revoke')}
+              </button>
+            }
+          >
+            {t('inp.grantUntil', {
+              to: safeText(g.toTitle) || t('msg.untitled'),
+              time: new Date(g.until * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            })}
+          </Row>
+        ))}
+      </ul>
+    </Block>
   )
 }

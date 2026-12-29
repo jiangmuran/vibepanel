@@ -127,6 +127,11 @@ type messageState struct {
 	// answer reaches its model (hearing.go).
 	heard   map[string]string
 	typedAt map[string]time.Time
+	// wokeAt is when a line was typed to wake each session, newest last,
+	// within the hour: the budget wakeUntold keeps.
+	wokeAt map[string][]time.Time
+	// flushAt is the one pending re-ask of typeQueued per session.
+	flushAt map[string]time.Time
 	keyAt   map[string]time.Time
 
 	flushOnce sync.Once
@@ -627,6 +632,11 @@ func (s *Server) send(ctx context.Context, from party, req sendRequest, ip strin
 		if now, err := s.DB.GetMessage(ctx, m.ID); err == nil {
 			m = now
 		}
+	} else if to.Kind == store.PartySession && m.Status == store.MsgDelivered {
+		// To a session already at rest: no turn will end to tell it, so
+		// the flush is asked now. After wakeSettle, so a burst of messages
+		// is one line and the sender's own reply-wait is in place first.
+		s.wakeSoon(to.ID)
 	}
 	s.audit(ctx, "message.sent", from.key(), ip, fmt.Sprintf("%s to %s, %s, %d bytes", from.key(), to.key(), m.Mode, len(m.Text)+int(m.FileBytes)))
 	s.wakeReader(to.key())
@@ -759,6 +769,13 @@ func (s *Server) stillReaches(ctx context.Context, m store.Message) string {
 func (s *Server) typeQueued(ctx context.Context, sessionID string) {
 	s.msg.typing.Lock()
 	defer s.msg.typing.Unlock()
+	// Nothing to type and nobody to wake: no readiness to ask about, and so
+	// no re-ask scheduled (flushAfter) for a session somebody is typing in.
+	if _, queued, err := s.DB.OldestQueuedContext(ctx, sessionID); err != nil || !queued {
+		if untold, err := s.DB.Untold(ctx, sessionID, 1); err != nil || len(untold) == 0 {
+			return
+		}
+	}
 	// The person's own context messages, and a program's on their token,
 	// may be typed into a prompt at rest that no hook vouched for
 	// (ownerTypeReady): they could have typed it themselves. Another
@@ -775,7 +792,13 @@ func (s *Server) typeQueued(ctx context.Context, sessionID string) {
 	// so a queue of them cannot hold the lock.
 	for range 20 {
 		m, ok, err := s.DB.OldestQueuedContext(ctx, sessionID)
-		if err != nil || !ok {
+		if err != nil {
+			return
+		}
+		if !ok {
+			// Nothing to type in whole: what is left is what sits in the
+			// inbox untold, and a prompt at rest hears of it only by a line.
+			s.wakeUntold(ctx, row)
 			return
 		}
 		if m.FromKind == store.PartySession && !hookReady {

@@ -533,6 +533,7 @@ func TestEveryAuditEventIsAccountedFor(t *testing.T) {
 		// never the words.
 		"message.sent":     true,
 		"message.nudged":   true,
+		"message.woke":     true,
 		"message.refused":  true,
 		"message.rejected": true,
 		"message.block":    true,

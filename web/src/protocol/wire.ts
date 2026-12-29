@@ -1154,7 +1154,7 @@ export interface Message {
   file?: string
 }
 
-export type MessageToldHow = 'brief' | 'notice' | 'stop' | 'typed' | 'nudge' | 'read'
+export type MessageToldHow = 'brief' | 'notice' | 'stop' | 'typed' | 'nudge' | 'wake' | 'read'
 
 /**
  * Whether a session's agent is told of a message (internal/httpapi/hearing.go):
@@ -1162,7 +1162,7 @@ export type MessageToldHow = 'brief' | 'notice' | 'stop' | 'typed' | 'nudge' | '
  * session), silent (hooks that would be answered, never heard from), never
  * (a program the panel cannot tell).
  */
-export type MessageHears = 'told' | 'shared' | 'silent' | 'never'
+export type MessageHears = 'told' | 'shared' | 'silent' | 'idle' | 'never'
 
 /** inbox | context (typed into its prompt after a turn) | closed */
 export type MessageAccept = 'inbox' | 'context' | 'closed'

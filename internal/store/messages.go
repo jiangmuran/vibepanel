@@ -104,6 +104,9 @@ const (
 	ToldTyped = "typed"
 	// ToldNudge: the owner had a line typed into its prompt about it.
 	ToldNudge = "nudge"
+	// ToldWake: it was at rest, and the panel typed one line into its
+	// prompt naming who wrote; the words stayed in the inbox.
+	ToldWake = "wake"
 	// ToldRead: it read the message without having been told.
 	ToldRead = "read"
 )
