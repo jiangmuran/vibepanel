@@ -1177,6 +1177,10 @@ func (s *Server) HandleKey(sessionID string) {
 	s.msgNoteKey(sessionID)
 }
 
+// HandleTouch records anything a person sent a session, arrows and pastes
+// included. Wired to session.Manager.OnTouch.
+func (s *Server) HandleTouch(sessionID string) { s.msgNoteKey(sessionID) }
+
 // outputTouchEvery is how often a printing session's last_output_at is
 // written. It was once a second, which on the running panel was five commits
 // a second for five busy sessions -- the busiest writer in the database, for

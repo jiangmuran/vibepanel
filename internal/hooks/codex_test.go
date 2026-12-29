@@ -93,10 +93,14 @@ func TestInstallCodexWritesAHookForEveryTransition(t *testing.T) {
 	}
 	// A timeout, because Codex's default is ten minutes per call and a panel
 	// that is down would cost that on every tool call.
+	// Interrupt's within Codex's cap for it, which it otherwise announces in
+	// a dialog at every start.
 	doc := readJSON(t, codexHooksFile(t))
-	entry := doc["hooks"].(map[string]any)["Stop"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
-	if entry["timeout"] != float64(codexHookTimeout) {
-		t.Errorf("timeout = %v, want %d", entry["timeout"], codexHookTimeout)
+	for event, want := range map[string]int{"Stop": 5, "Interrupt": 3} {
+		entry := doc["hooks"].(map[string]any)[event].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
+		if entry["timeout"] != float64(want) {
+			t.Errorf("%s timeout = %v, want %d", event, entry["timeout"], want)
+		}
 	}
 	if st.CodexTrust != CodexUntrusted {
 		t.Errorf("trust right after installing = %q, want untrusted: Codex has not seen them yet", st.CodexTrust)

@@ -266,6 +266,16 @@ describe('a resumed gap held until it has all arrived', () => {
     expect(parsed).toEqual([5])
   })
 
+  it('starts the update where what it wrote before was cut off', () => {
+    const { term, queue } = setup()
+    queue.enqueue(enc('x\x1b[3'), false)
+    term.finish()
+    queue.hold()
+    queue.enqueue(enc('8;5;1mB'), true)
+    queue.release()
+    expect(dec(term.writes[1])).toBe('8;5;1m\x1b[?2026hB\x1b[?2026l')
+  })
+
   it('drops what it held on a reconnect', () => {
     const { term, queue } = setup()
     queue.hold()
@@ -291,7 +301,35 @@ describe('asOneUpdate', () => {
   })
 
   it('leaves every other sequence alone', () => {
-    const body = '\x1b[?2004h\x1b[?25l\x1b[2J\x1b[?2026x\x1b['
+    const body = '\x1b[?2004h\x1b[?25l\x1b[2J\x1b[?2026x'
     expect(dec(asOneUpdate([enc(body)]))).toBe('\x1b[?2026h' + body + '\x1b[?2026l')
+  })
+
+  // The gap begins and ends where a read of the pane did. A pair of ours
+  // inside a sequence aborts it, and its other half prints as text.
+  it('ends the update before a sequence the gap leaves unfinished', () => {
+    const got = dec(asOneUpdate([enc('A\x1b[3')]))
+    expect(got).toBe('\x1b[?2026hA\x1b[?2026l\x1b[3')
+  })
+
+  it('starts it after the bytes that finish what came before the gap', () => {
+    const got = dec(asOneUpdate([enc('8;5;1mB')], enc('x\x1b[3')))
+    expect(got).toBe('8;5;1m\x1b[?2026hB\x1b[?2026l')
+  })
+
+  it('does not split a character in two', () => {
+    const bytes = new TextEncoder().encode('天地')
+    const got = asOneUpdate([bytes.subarray(0, 4)], bytes.subarray(0, 0))
+    // 天 whole, then the first byte of 地 outside the update, for the next
+    // chunk to finish.
+    expect(Array.from(got.subarray(got.length - 9))).toEqual([...new TextEncoder().encode('\x1b[?2026l'), bytes[3]])
+    const head = asOneUpdate([bytes.subarray(2)], bytes.subarray(0, 2))
+    expect(Array.from(head.subarray(0, 1))).toEqual([bytes[2]])
+  })
+
+  it('waits for a title to end, not for ever', () => {
+    expect(dec(asOneUpdate([enc('name\x07C')], enc('\x1b]0;my ')))).toBe('name\x07\x1b[?2026hC\x1b[?2026l')
+    const long = 'x'.repeat(5000)
+    expect(dec(asOneUpdate([enc(long)], enc('\x1b]0;')))).toBe('\x1b[?2026h' + long + '\x1b[?2026l')
   })
 })

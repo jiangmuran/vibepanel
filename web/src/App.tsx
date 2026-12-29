@@ -95,6 +95,7 @@ import { notifyOnArchivedWaiting, notifyOnCollab, notifyOnDevice, notifyOnNotice
 import { readSkipped, shouldNotice, writeSkipped } from './components/updateView'
 import { t, useLang } from './i18n'
 import { useScreenKeeper } from './wakeLock'
+import { MessagesBadge } from './components/messages/MessagesBadge'
 import { PluginHeaderItems, usePlugins } from './components/plugins/slots'
 import { extTabs as pluginTabs } from './components/plugins/host'
 import { onOpen as onPluginOpen } from './components/plugins/open'
@@ -1943,6 +1944,7 @@ export function App({ auth, onSignOut }: { auth: AuthState; onSignOut: () => voi
                 onFiles={(files) => void uploadInto(files)}
               />
             )}
+            <MessagesBadge socket={socket} />
             <PluginHeaderItems />
             <span data-host-slot="header.item" className="contents" />
             <button

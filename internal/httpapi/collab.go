@@ -625,6 +625,7 @@ func (s *Server) typeLine(ctx context.Context, sess store.Session, prof chat.Too
 	if err := s.Tmux.Paste(ctx, sess.TmuxName, text); err != nil {
 		return false, err
 	}
+	s.msgNoteKey(sess.ID)
 	return true, s.Tmux.Keys(ctx, sess.TmuxName, prof.Submit...)
 }
 

@@ -85,7 +85,7 @@ function Row({ icon: Icon, children, action }: { icon: typeof Inbox; children: R
   return (
     <li className="flex min-h-9 items-center gap-2.5 text-vp-base text-ink-2">
       <Icon size={14} aria-hidden="true" className="shrink-0 text-ink-3" />
-      <span className="min-w-0 flex-1 truncate">{children}</span>
+      <span className="min-w-0 flex-1 py-1 break-words">{children}</span>
       {action}
     </li>
   )
@@ -134,7 +134,7 @@ export function SessionDetails({ graph, s, onChanged }: { graph: MessageGraph; s
           value={s.accept}
           onChange={(v) => run(() => api.setSessionAccept(s.id, v))}
           options={[
-            { value: 'inbox', icon: Inbox, label: t('msg.accept.inbox'), help: t('msg.accept.inboxHelp') },
+            { value: 'inbox', icon: Inbox, label: t('msg.accept.inbox'), help: t(s.hears === 'never' ? 'msg.accept.inboxHelpDeaf' : 'msg.accept.inboxHelp') },
             { value: 'context', icon: SquareTerminal, label: t('msg.accept.context'), help: t('msg.accept.contextHelp'), warn: true },
             { value: 'closed', icon: Lock, label: t('msg.accept.closed'), help: t('msg.accept.closedHelp') },
           ]}
@@ -150,7 +150,7 @@ export function SessionDetails({ graph, s, onChanged }: { graph: MessageGraph; s
           ) : (
             <>
               <Row icon={Users}>
-                {reach.sameProject.length > 0 ? t('msg.who.sameProject', { n: reach.sameProject.length }) : t('msg.who.sameProjectNone')}
+                {reach.sameProject.length === 1 ? t('msg.who.sameProjectOne') : reach.sameProject.length > 0 ? t('msg.who.sameProject', { n: reach.sameProject.length }) : t('msg.who.sameProjectNone')}
               </Row>
               {reach.linkedProjects.map((p) => (
                 <Row key={p.id} icon={Link2}>
@@ -176,6 +176,12 @@ export function SessionDetails({ graph, s, onChanged }: { graph: MessageGraph; s
             >
               <span data-testid="msg-introduced">{nameOf(o.id)}</span>
               <span className="text-ink-3"> · {safeText(graph.projects.find((p) => p.id === o.projectId)?.name ?? '')}</span>
+              {graph.blocks.some((b) => (b.holder === s.id && b.blocked === o.id) || (b.holder === o.id && b.blocked === s.id)) && (
+                <span data-testid="msg-intro-blocked" className="block text-vp-xs text-danger-ink">
+                  <Ban size={11} aria-hidden="true" className="mr-1 inline" />
+                  {t('msg.introBlocked')}
+                </span>
+              )}
             </Row>
           ))}
         </ul>
@@ -206,8 +212,9 @@ export function SessionDetails({ graph, s, onChanged }: { graph: MessageGraph; s
         confirm={t('msg.introduceGo')}
         onClose={() => setPicking(false)}
         onPick={async (o, note) => {
+          // No toast: the introduction appears in the list above, where a
+          // toast on a phone would cover its Take back.
           await api.introduceSessions(s.id, o.id, true, note)
-          showToast({ kind: 'success', key: 'msg.introduced', params: { name: safeText(o.title) || t('msg.untitled') } })
           onChanged()
         }}
       />
@@ -354,8 +361,8 @@ export function ProjectOverview({ graph, projectId, onOpen }: { graph: MessageGr
   return (
     <div data-testid="msg-project-overview" className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
       <div className="mx-auto max-w-3xl">
-        <h2 className="mb-1 text-vp-md font-semibold text-ink">{safeText(p?.name ?? '')}</h2>
-        <p className="mb-4 text-vp-sm text-ink-3">{t('msg.projectSessions', { n: sessions.length })}</p>
+        <h2 className="mb-1 hidden text-vp-md font-semibold text-ink @6xl:block">{safeText(p?.name ?? '')}</h2>
+        <p className="mb-4 text-vp-sm text-ink-3">{sessions.length === 1 ? t('msg.projectSessionsOne') : t('msg.projectSessions', { n: sessions.length })}</p>
         {sessions.length === 0 ? (
           <p className="text-vp-sm text-ink-3">{t('msg.noSessions')}</p>
         ) : (

@@ -50,6 +50,37 @@ func TestALiveCallsOnKeyForKeysAndNotEscapeSequences(t *testing.T) {
 	}
 }
 
+// onTouch hears a person: arrows through a menu included, the reports a
+// terminal sends on its own left out.
+func TestOnTouchIsAPersonAndNotTheTerminal(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close() //nolint:errcheck
+	defer w.Close() //nolint:errcheck
+	go func() { _, _ = io.Copy(io.Discard, r) }()
+	n := 0
+	l := &Live{ID: "s", ptmx: w, onTouch: func(string) { n++ }}
+	for _, p := range []string{"1", "\x1b[B", "\x1b[200~text\x1b[201~", "\r"} {
+		if _, err := l.Write("viewer", []byte(p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n != 4 {
+		t.Errorf("a person's input: %d touches, want 4", n)
+	}
+	n = 0
+	for _, p := range []string{"\x1b[I", "\x1b[O", "\x1b[M !!", "\x1b[<0;3;4M"} {
+		if _, err := l.Write("viewer", []byte(p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n != 0 {
+		t.Errorf("the terminal's own reports: %d touches, want none", n)
+	}
+}
+
 // Codex's legacy `notify` fires when a turn ends and never when the next one
 // starts. Before this rule a Codex session that had reported "waiting" once
 // reported it forever: 「现在几乎不可用」.

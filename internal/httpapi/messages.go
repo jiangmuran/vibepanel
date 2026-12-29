@@ -102,6 +102,7 @@ const (
 	whyTimedOut     = "timed-out"     // waited an hour; in its inbox
 	whyPasteFailed  = "paste-failed"  // the pane did not take it; in its inbox
 	whyNotPromptNow = "accept-closed" // the recipient closed while it waited
+	whyAtShell      = "at-shell"      // the person's own, to a pane at a shell: nothing is typed there
 )
 
 type messageState struct {
@@ -459,7 +460,8 @@ func (s *Server) resolveTo(ctx context.Context, to string) (party, error) {
 	}
 	row, err := s.DB.GetSession(ctx, to)
 	if errors.Is(err, store.ErrNotFound) {
-		return party{}, badSend(http.StatusNotFound, "no such session")
+		// An agent often tries the title first.
+		return party{}, badSend(http.StatusNotFound, "no such session: write to a session by its id, which `vibepanel me msg peers` lists")
 	}
 	if err != nil {
 		return party{}, err
@@ -616,6 +618,11 @@ func (s *Server) send(ctx context.Context, from party, req sendRequest, ip strin
 	case store.ModeContext:
 		if !from.privileged() && s.sessionAccept(ctx, to.ID) != store.AcceptContext {
 			m.Mode, m.Why = store.ModeInbox, whyNoPrompt
+		} else if from.privileged() && s.sessionAtAShell(ctx, to.ID) {
+			// Nothing is typed into a shell (ownerTypeReady), so queued it
+			// would wait the hour for a turn a shell does not have. Said
+			// now, in the answer the person is looking at.
+			m.Mode, m.Why = store.ModeInbox, whyAtShell
 		} else {
 			// Queued, and then offered to the same path a finished turn
 			// takes: one lock, the oldest first, so this one may wait behind
@@ -628,7 +635,9 @@ func (s *Server) send(ctx context.Context, from party, req sendRequest, ip strin
 		return store.Message{}, err
 	}
 	if m.Mode == store.ModeContext && m.Status == store.MsgQueued {
-		s.typeQueued(ctx, to.ID)
+		// Not the request's context: a sender that hangs up after the paste
+		// must not leave the row queued, to be typed in a second time.
+		s.typeQueued(context.WithoutCancel(ctx), to.ID)
 		if now, err := s.DB.GetMessage(ctx, m.ID); err == nil {
 			m = now
 		}
@@ -802,7 +811,9 @@ func (s *Server) typeQueued(ctx context.Context, sessionID string) {
 			return
 		}
 		if m.FromKind == store.PartySession && !hookReady {
-			// Oldest first: what the person sent after it waits too.
+			// Oldest first: what the person sent after it waits too. What
+			// is in the inbox does not: it is heard of by a line.
+			s.wakeUntold(ctx, row)
 			return
 		}
 		if why := s.stillReaches(ctx, m); why != "" {
@@ -838,6 +849,7 @@ func (s *Server) msgHousekeep(ctx context.Context) {
 			} else {
 				_ = s.DB.SetMessageStatus(ctx, m.ID, store.MsgDelivered, whyTimedOut, store.ModeInbox)
 				s.wakeReader("s:" + m.ToID)
+				s.wakeSoon(m.ToID)
 			}
 		}
 		if len(expired) > 0 {

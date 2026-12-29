@@ -99,6 +99,10 @@ render-check: build   ## Drive the real binary with a real browser
 statusline-check: build ## A passive viewer keeps a full-screen footer across session switches
 	cd web && npm run check:statusline
 
+.PHONY: resume-check
+resume-check: build   ## Back to a session that printed while you were away: one step, not a scroll, local and slow
+	cd web && npm run check:resume
+
 .PHONY: pages-check
 pages-check: build    ## Share pages: the sandbox from inside a page, the editing loop, every template
 	cd web && npm run check:pages

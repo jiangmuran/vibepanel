@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ChevronLeft, LogOut, Settings2 } from 'lucide-react'
+import { ArrowLeft, Check, ChevronLeft, LogOut, Settings2 } from 'lucide-react'
 
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { t, useLang } from '../i18n'
@@ -53,6 +53,14 @@ function initialSelection(): Selection {
 export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: () => void }) {
   useLang()
   const narrow = useMediaQuery('(max-width: 639px)')
+  // The thread column is on screen beside the list from 48rem (@3xl).
+  const twoColumns = useMediaQuery('(min-width: 768px)')
+  const [pageVisible, setPageVisible] = useState(() => document.visibilityState === 'visible')
+  useEffect(() => {
+    const on = () => setPageVisible(document.visibilityState === 'visible')
+    document.addEventListener('visibilitychange', on)
+    return () => document.removeEventListener('visibilitychange', on)
+  }, [])
   const [theme, setThemeState] = useState<ThemeChoice>(loadTheme)
   const setTheme = useCallback((next: ThemeChoice) => {
     applyTheme(next)
@@ -82,14 +90,20 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
   useEffect(() => {
     selRef.current = selected
   }, [selected])
+  // Two loads in flight for one selection land in the order they were
+  // asked, not the order they answer.
+  const loadSeq = useRef(0)
   const loadMessages = useCallback(async () => {
     const s = selRef.current
     if (s.kind !== 'party') return
+    const seq = ++loadSeq.current
     try {
       const list = await api.listMessages(apiParty(s.key))
-      if (selRef.current === s) setMessages(list)
+      if (selRef.current === s && seq === loadSeq.current) setMessages(list)
     } catch (e) {
       setError(errorText(e))
+      // An empty thread with the error above it, not a spinner forever.
+      if (selRef.current === s && seq === loadSeq.current) setMessages((m) => m ?? [])
     }
   }, [])
 
@@ -111,7 +125,7 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
     // The address says what is open, so a reload or a copied link lands
     // on the same session.
     const url = selected.kind === 'party' && selected.key.startsWith('s:') ? `${MESSAGES_PATH}?s=${selected.key.slice(2)}` : MESSAGES_PATH
-    if (location.pathname + location.search !== url) history.replaceState(null, '', url)
+    if (location.pathname + location.search !== url) history.replaceState(history.state, '', url)
     return () => window.clearTimeout(first)
   }, [selected, loadMessages])
 
@@ -121,13 +135,33 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
     const socket = new PanelSocket()
     const offInputs = socket.onInputRequest(refreshInputs)
     let timer = 0
-    const off = socket.onMessage(() => {
+    const soon = (ms: number) => {
       window.clearTimeout(timer)
-      timer = window.setTimeout(reload, 250)
+      timer = window.setTimeout(reload, ms)
+    }
+    const off = socket.onMessage(() => soon(250))
+    // Sessions start, end, are renamed and change state; whether an agent
+    // hears is learnt from its hooks. All of it is in the graph, which the
+    // panel's state snapshots say has moved. Coalesced: a busy panel sends
+    // several a second.
+    let lastGraph = 0
+    const offState = socket.onState(() => {
+      const now = Date.now()
+      if (now - lastGraph < 2000) return
+      lastGraph = now
+      soon(400)
+    })
+    // What happened while the socket was down was not pushed to anybody.
+    let wasOpen = false
+    const offStatus = socket.onStatus((st) => {
+      if (st === 'open' && wasOpen) soon(0)
+      if (st === 'open') wasOpen = true
     })
     socket.connect()
     return () => {
       off()
+      offState()
+      offStatus()
       offInputs()
       window.clearTimeout(timer)
       socket.close()
@@ -147,15 +181,16 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
   }, [graph, selected])
 
   // What was written to you is read once it is on your screen.
+  const threadOnScreen = pageVisible && (view === 'thread' || twoColumns)
   useEffect(() => {
-    if (selected.kind !== 'party' || selected.key !== 'owner' || !messages) return
+    if (!threadOnScreen || selected.kind !== 'party' || selected.key !== 'owner' || !messages) return
     const ids = messages.filter((m) => m.toKind === 'owner' && m.status === 'delivered').map((m) => m.id)
     if (ids.length === 0) return
     const id = window.setTimeout(() => {
       api.readOwnerMessages(ids).then(reload).catch(() => {})
     }, 1200)
     return () => window.clearTimeout(id)
-  }, [selected, messages, reload])
+  }, [threadOnScreen, selected, messages, reload])
 
   const labels = useMemo(() => {
     const out = new Map<PartyKey, string>()
@@ -176,9 +211,28 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
   )
   const hearsOf = useCallback((key: PartyKey) => graph?.sessions.find((x) => `s:${x.id}` === key)?.hears, [graph])
 
+  // On a phone each view is a step forward, so the system's Back goes
+  // back a view rather than out of the page.
+  const go = useCallback(
+    (v: View) => {
+      setView(v)
+      if (!twoColumns && v !== 'list') history.pushState({ ...(history.state ?? {}), vpMsgView: v }, '')
+    },
+    [twoColumns],
+  )
+  useEffect(() => {
+    const onPop = (e: PopStateEvent) => setView(((e.state as { vpMsgView?: View } | null)?.vpMsgView) ?? 'list')
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+  const back = (to: View) => {
+    if (!twoColumns && (history.state as { vpMsgView?: View } | null)?.vpMsgView) history.back()
+    else setView(to)
+  }
+
   const select = (s: Selection) => {
     setSelected(s)
-    setView(s.kind === 'project' ? 'details' : 'thread')
+    go('thread')
   }
 
   const onBlock = (sender: PartyKey, holder: PartyKey) => {
@@ -199,7 +253,10 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
   const shown = messages && peer ? (threads.find((th) => th.peer === peer)?.messages ?? []) : messages
   // You write to the session that is open, or to the one a conversation of
   // yours is with.
-  const writeKey: PartyKey | null = session ? `s:${session.id}` : self === 'owner' && peer?.startsWith('s:') && hearsOf(peer) ? peer : null
+  // With one conversation it is that one; with several, the chip picked.
+  const replyPeer = peer ?? (threads.length === 1 ? threads[0].peer : null)
+  const writeKey: PartyKey | null = session ? `s:${session.id}` : self === 'owner' && replyPeer?.startsWith('s:') && hearsOf(replyPeer) ? replyPeer : null
+  const pickToReply = self === 'owner' && !writeKey && threads.length > 1 && peer === null
 
   const listCls = view === 'list' ? 'flex' : 'hidden @3xl:flex'
   const threadCls = view === 'thread' ? 'flex' : view === 'list' ? 'hidden @3xl:flex' : 'hidden @6xl:flex'
@@ -208,16 +265,20 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
   return (
     <div data-testid="messages-page" className="flex h-full w-full flex-col bg-bg text-ink">
       <header className="vp-blur vp-safe-pad-top z-10 shrink-0 border-b border-hairline">
-        <div className="flex flex-wrap items-center gap-2 px-4 py-2 sm:px-6">
+        <div className="flex items-center gap-2 px-4 py-2 sm:px-6">
           <a href={PANEL_PATH} data-testid="messages-back" title={t('sharing.back')} className="vp-control vp-press gap-1.5 pr-2">
             <ArrowLeft size={15} />
             <Mark small />
           </a>
           <span className="flex min-w-0 items-center gap-1.5 text-vp-md">
-            <span className="font-semibold tracking-tight text-ink">vibepanel</span>
-            <span className="text-ink-3" aria-hidden="true">
-              /
-            </span>
+            {!narrow && (
+              <>
+                <span className="font-semibold tracking-tight text-ink">vibepanel</span>
+                <span className="text-ink-3" aria-hidden="true">
+                  /
+                </span>
+              </>
+            )}
             <span className="truncate text-ink-2">{t('grp.messages')}</span>
           </span>
           <div className="ml-auto flex items-center gap-1.5">
@@ -256,7 +317,7 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
                 <>
                   <header className="flex shrink-0 flex-col gap-2 border-b border-hairline px-4 py-2.5">
                     <div className="flex min-w-0 items-center gap-2">
-                      <button type="button" onClick={() => setView('list')} aria-label={t('msg.back')} className="vp-control -ml-1.5 @3xl:hidden">
+                      <button type="button" data-testid="msg-back" onClick={() => back('list')} aria-label={t('msg.back')} className="vp-control -ml-1.5 @3xl:hidden">
                         <ChevronLeft size={16} />
                       </button>
                       <div className="min-w-0 flex-1">
@@ -273,7 +334,7 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
                         <button
                           type="button"
                           data-testid="msg-open-details"
-                          onClick={() => setView('details')}
+                          onClick={() => go('details')}
                           aria-label={t('msg.details')}
                           title={t('msg.details')}
                           className="vp-control @6xl:hidden"
@@ -292,6 +353,7 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
                     )}
                   </header>
                   <Thread
+                    key={`${self}|${peer ?? ''}`}
                     messages={shown}
                     nameOf={nameOf}
                     hearsOf={hearsOf}
@@ -301,9 +363,32 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
                     onChanged={reload}
                     onBlock={onBlock}
                   />
+                  {pickToReply && (
+                    <p data-testid="msg-pick-to-reply" className="shrink-0 border-t border-hairline bg-surface px-4 py-3 text-center text-vp-sm text-ink-3">
+                      {t('msg.pickToReply')}
+                    </p>
+                  )}
                 </>
               ) : project ? (
-                <ProjectOverview graph={graph} projectId={project.id} onOpen={(id) => select({ kind: 'party', key: `s:${id}` })} />
+                <>
+                  <header className="flex shrink-0 items-center gap-2 border-b border-hairline px-4 py-2.5 @6xl:hidden">
+                    <button type="button" data-testid="msg-back" onClick={() => back('list')} aria-label={t('msg.back')} className="vp-control -ml-1.5 @3xl:hidden">
+                      <ChevronLeft size={16} />
+                    </button>
+                    <h2 className="min-w-0 flex-1 truncate text-vp-md font-semibold text-ink">{safeText(project.name)}</h2>
+                    <button
+                      type="button"
+                      data-testid="msg-open-details"
+                      onClick={() => go('details')}
+                      aria-label={t('msg.details')}
+                      title={t('msg.details')}
+                      className="vp-control"
+                    >
+                      <Settings2 size={15} />
+                    </button>
+                  </header>
+                  <ProjectOverview graph={graph} projectId={project.id} onOpen={(id) => select({ kind: 'party', key: `s:${id}` })} />
+                </>
               ) : (
                 <p className="m-auto px-6 text-center text-vp-base text-ink-3">{t('msg.pickOne')}</p>
               )}
@@ -314,11 +399,11 @@ export function MessagesPage({ auth, onSignOut }: { auth: AuthState; onSignOut: 
                 <button
                   type="button"
                   data-testid="msg-details-back"
-                  onClick={() => setView(selected.kind === 'project' ? 'list' : 'thread')}
+                  onClick={() => back('thread')}
                   className="vp-control gap-1 px-1.5 text-vp-sm"
                 >
                   <ChevronLeft size={16} />
-                  {selected.kind === 'project' ? t('msg.back') : t('msg.conversation')}
+                  {selected.kind === 'project' ? t('msg.projectBack') : t('msg.conversation')}
                 </button>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto">
@@ -362,6 +447,7 @@ function PeerChip({ on, onClick, label, n, quiet, testid }: { on: boolean; onCli
         on ? 'border-accent bg-accent/10 text-ink' : 'border-hairline text-ink-2 hover:text-ink'
       }`}
     >
+      {on && <Check size={12} aria-hidden="true" className="-ml-0.5 shrink-0" />}
       <span className="truncate">{label}</span>
       <Count n={n} quiet={quiet} />
     </button>

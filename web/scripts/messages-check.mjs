@@ -217,12 +217,18 @@ try {
   check(await until(async () => (await screen(a2)).includes('run the web tests'), 8000), 'prompt input', 'typed into the recipient’s terminal')
   check((await screen(a2)).includes('vibepanel me msg reply'), 'prompt input', 'with the line that says how to reply')
 
-  // A shell that never reported by hook is never typed into.
+  // A shell is never typed into, and the person is told so at once rather
+  // than left with a message waiting for a turn a shell does not have.
   await api('POST', '/api/messages/rules', { kind: 'session', id: b1.id, value: 'context' })
   await api('POST', '/api/messages', { to: b1.id, text: 'echo SHOULD-NOT-RUN', mode: 'context' })
   await sleep(1500)
   const b1Queued = (await conversation(b1.id)).at(-1)
-  check(b1Queued?.status === 'queued' && !(await screen(b1)).includes('SHOULD-NOT-RUN'), 'prompt input', 'a shell without a hook is not typed into', JSON.stringify(b1Queued))
+  check(
+    b1Queued?.status === 'delivered' && b1Queued?.mode === 'inbox' && b1Queued?.why === 'at-shell' && !(await screen(b1)).includes('SHOULD-NOT-RUN'),
+    'prompt input',
+    'a shell is not typed into, and the message is its inbox with the reason',
+    JSON.stringify(b1Queued),
+  )
   await api('POST', `/api/messages/${b1Queued.id}/reject`, {})
   await api('POST', '/api/messages/rules', { kind: 'session', id: b1.id, value: 'inbox' })
 
@@ -233,7 +239,7 @@ try {
   await page.getByTestId('msg-compose-text').press('Enter')
   check(await until(async () => (await screen(a2)).includes('FROM-THE-PAGE'), 8000), 'compose', 'what the person wrote reached the terminal',
     JSON.stringify({ last: (await conversation(a2.id)).slice(-3).map((m) => [m.fromKind, m.mode, m.status, m.why, m.toldHow, m.text.slice(0, 30)]), s: (await graph()).sessions.find((x) => x.id === a2.id) }))
-  check(await until(() => page.locator('[data-testid="msg-item"][data-stage="read"]', { hasText: 'FROM-THE-PAGE' }).count().then((n) => n > 0)), 'compose', 'and the page says it was typed in')
+  check(await until(() => page.locator('[data-testid="msg-item"][data-stage="typed"]', { hasText: 'FROM-THE-PAGE' }).count().then((n) => n > 0)), 'compose', 'and the page says it was typed in')
 
   // Block a1 from the message's menu, then a1's next message is refused.
   await open(a2)

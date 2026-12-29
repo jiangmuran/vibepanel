@@ -87,6 +87,7 @@ export type Stage =
   | 'told' // its agent was told it is there
   | 'unread' // to you, not read yet
   | 'read'
+  | 'typed' // a prompt message the panel typed in: typed, which is not read
   | 'answered'
   | 'refused'
   | 'rejected'
@@ -96,7 +97,7 @@ export function stageOf(m: Message, replied: Set<string>): Stage {
   if (m.status === 'rejected') return 'rejected'
   if (m.status === 'queued') return 'queued'
   if (replied.has(m.id)) return 'answered'
-  if (m.status === 'read') return 'read'
+  if (m.status === 'read') return m.toldHow === 'typed' ? 'typed' : 'read'
   if (m.toKind !== 'session') return 'unread'
   return m.toldAt > 0 ? 'told' : 'inbox'
 }
@@ -159,13 +160,14 @@ export function groupSessions(graph: MessageGraph, query: string, first?: string
  * Introducing two that can already write to each other would make an
  * introduction that changes nothing and says it did something.
  */
-export type IntroBlock = 'self' | 'same-project' | 'linked' | 'introduced' | 'closed'
+export type IntroBlock = 'self' | 'same-project' | 'linked' | 'introduced' | 'closed' | 'closed-project' | 'blocked'
 
 export function introBlock(graph: MessageGraph, a: GraphSession, b: GraphSession): IntroBlock | null {
   if (a.id === b.id) return 'self'
-  const closed = (s: GraphSession) =>
-    s.accept === 'closed' || graph.projects.find((p) => p.id === s.projectId)?.reach === 'closed'
-  if (closed(a) || closed(b)) return 'closed'
+  const projectClosed = (s: GraphSession) => graph.projects.find((p) => p.id === s.projectId)?.reach === 'closed'
+  if (projectClosed(a) || projectClosed(b)) return 'closed-project'
+  if (a.accept === 'closed' || b.accept === 'closed') return 'closed'
+  if (graph.blocks.some((x) => (x.holder === a.id && x.blocked === b.id) || (x.holder === b.id && x.blocked === a.id))) return 'blocked'
   if (graph.intros.some((i) => (i.a === a.id && i.b === b.id) || (i.a === b.id && i.b === a.id))) return 'introduced'
   if (a.projectId === b.projectId) return 'same-project'
   if (graph.links.some((l) => (l.a === a.projectId && l.b === b.projectId) || (l.a === b.projectId && l.b === a.projectId)))
@@ -187,7 +189,8 @@ export function reachOf(graph: MessageGraph, s: GraphSession): Reach {
   const introIds = new Set(graph.intros.flatMap((i) => (i.a === s.id ? [i.b] : i.b === s.id ? [i.a] : [])))
   return {
     sameProject: graph.sessions.filter((o) => o.projectId === s.projectId && o.id !== s.id),
-    linkedProjects: graph.projects.filter((p) => linkedIds.has(p.id)),
+    // A link to a project that has closed opens nothing while it is closed.
+    linkedProjects: graph.projects.filter((p) => linkedIds.has(p.id) && p.reach !== 'closed'),
     introduced: graph.sessions.filter((o) => introIds.has(o.id)),
   }
 }

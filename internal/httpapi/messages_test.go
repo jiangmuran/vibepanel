@@ -306,6 +306,13 @@ func TestContextIsTypedOnlyIntoAFinishedTurn(t *testing.T) {
 			t.Fatalf("after %s by %s: %+v", step.st, step.src, m)
 		}
 	}
+	// Still, and still nobody's hook: a prompt the person could type into
+	// is not one another agent's words may be typed into.
+	time.Sleep(ownerSettle + 300*time.Millisecond)
+	f.srv.typeQueued(ctx, f.a2.ID)
+	if captureHas(t, f, f.a2, "run the tests", 400*time.Millisecond) {
+		t.Fatal("another agent's words typed into a prompt no hook vouched for")
+	}
 	finishTurn(t, f, f.a2)
 	if !captureHas(t, f, f.a2, "run the tests please", 3*time.Second) {
 		t.Fatal("not typed after a finished turn")
@@ -737,6 +744,20 @@ func TestAnIntroductionOpensOnePair(t *testing.T) {
 	if _, inbox := f.me(t, f.a1, http.MethodGet, "/api/me/v1/msg?box=in", ""); !strings.Contains(string(inbox), f.b1.ID) {
 		t.Errorf("the other side was not told who has its contact: %s", inbox)
 	}
+	// Both messages say what they are, so the page draws them as the
+	// introduction and not as a message from the person.
+	var both []store.Message
+	_, all := doJSON(t, f.ts, http.MethodGet, "/api/messages?party="+f.b1.ID, "")
+	_ = json.Unmarshal(all, &both)
+	marked := 0
+	for _, m := range both {
+		if m.FromKind == store.PartyOwner && m.IntroOf != "" && m.IntroNote == "the port question" {
+			marked++
+		}
+	}
+	if marked != 1 {
+		t.Errorf("introduction messages marked as one: %d in %s", marked, all)
+	}
 	wantDelivered(t, f, f.b1, f.a1.ID)
 	wantDelivered(t, f, f.a1, f.b1.ID)
 	// One pair: neither project's other sessions.
@@ -892,13 +913,14 @@ func TestTheWakeLineNamesWhoAndNotWhat(t *testing.T) {
 		from(store.PartySession, "s1", "one"), from(store.PartySession, "s1", "one"),
 		from(store.PartySession, "s2", "two"), from(store.PartySession, "s3", "three"), from(store.PartySession, "s4", "four"),
 	})
-	for _, want := range []string{"5 new messages", `"one"`, `"three"`, "1 more", "not your user's request", "vibepanel me msg inbox"} {
+	for _, want := range []string{"5 new messages", "agent session s1", "agent session s3", "1 more", "not your user's request", "vibepanel me msg inbox"} {
 		if !strings.Contains(many, want) {
 			t.Errorf("missing %q: %q", want, many)
 		}
 	}
-	if strings.Contains(many, "the words") || strings.Contains(many, `"four"`) || strings.Count(many, `"one"`) != 1 {
-		t.Errorf("words, or a fourth name, or a name twice: %q", many)
+	// No title: a session names itself, so its title is its agent's words.
+	if strings.Contains(many, "the words") || strings.Contains(many, "s4") || strings.Count(many, "s1") != 1 || strings.Contains(many, `"one"`) {
+		t.Errorf("words, a title, a fourth sender, or one twice: %q", many)
 	}
 	if strings.ContainsAny(many, "\n\r") {
 		t.Errorf("a line with a line break submits early: %q", many)
@@ -914,6 +936,9 @@ func TestAMessageInsideTheSettleIsTypedAfterIt(t *testing.T) {
 	if err := f.srv.setSessionStateByID(ctx, f.a2.ID, session.StateDone, session.SourceHeuristic); err != nil {
 		t.Fatal(err)
 	}
+	// The ask a done state schedules has come and gone with nothing queued;
+	// what follows is a line typed a moment ago, and then the message.
+	time.Sleep(ownerSettle + 500*time.Millisecond)
 	f.srv.msg.mu.Lock()
 	f.srv.msg.typedAt = map[string]time.Time{f.a2.ID: time.Now()}
 	f.srv.msg.mu.Unlock()
@@ -921,11 +946,13 @@ func TestAMessageInsideTheSettleIsTypedAfterIt(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("%d %s", status, body)
 	}
+	sent := time.Now()
 	if captureHas(t, f, f.a2, "AFTER-THE-SETTLE", ownerSettle/2) {
 		t.Fatal("typed inside the settle")
 	}
-	if !captureHas(t, f, f.a2, "AFTER-THE-SETTLE", ownerSettle+2*time.Second) {
-		t.Fatal("never typed once the prompt had settled")
+	// Well before anything else would ask again (wakeSettle, a state).
+	if !captureHas(t, f, f.a2, "AFTER-THE-SETTLE", ownerSettle+600*time.Millisecond-time.Since(sent)) {
+		t.Fatal("not typed once the prompt had settled")
 	}
 }
 
@@ -933,8 +960,34 @@ func TestAMessageInsideTheSettleIsTypedAfterIt(t *testing.T) {
 // its own hook token in the fixture.
 func fakeAgent(t *testing.T, f *msgFixture, project, name string) store.Session {
 	t.Helper()
+	return fakeAgentShowing(t, f, project, name, name)
+}
+
+// fakeAgentShowing is fakeAgent whose pane shows another program in front:
+// what is left after the agent exits and something else was started.
+func fakeAgentShowing(t *testing.T, f *msgFixture, project, name, pane string) store.Session {
+	t.Helper()
+	return fakeAgentDrawing(t, f, project, name, pane, "")
+}
+
+// fakeAgentDrawing is fakeAgentShowing that draws a screen first.
+func fakeAgentDrawing(t *testing.T, f *msgFixture, project, name, pane, screen string) store.Session {
+	t.Helper()
 	bin := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexec cat\n"), 0o755); err != nil {
+	// The pane has to show the agent's name, as a real agent's does
+	// (paneRunsAgent): perl renames itself, where a script shows "sh" and
+	// this machine's cat is a multicall binary that will not answer to
+	// another name.
+	draw := ""
+	if screen != "" {
+		file := filepath.Join(t.TempDir(), "screen")
+		if err := os.WriteFile(file, []byte(screen), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		draw = "cat '" + file + "'\n"
+	}
+	script := "#!/bin/sh\n" + draw + "exec perl -e '$0=\"" + pane + "\"; $|=1; while(<STDIN>){print}'\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	status, body := doJSON(t, f.ts, http.MethodPost, "/api/sessions", `{"projectId":"`+project+`","title":"agent","command":["`+bin+`"]}`)
@@ -950,4 +1003,259 @@ func fakeAgent(t *testing.T, f *msgFixture, project, name string) store.Session 
 	f.tok[s.ID] = hooks.ReportToken(root, s.ID)
 	time.Sleep(300 * time.Millisecond)
 	return s
+}
+
+// Pointing a message out is the person's, for an unread message to an
+// agent at rest: refused while it works (the line would land in its turn),
+// refused for a message it has read, and once typed it marks the message
+// told by a nudge.
+func TestANudgeIsForAnUnreadMessageToAnAgentAtRest(t *testing.T) {
+	f := newMsgFixture(t)
+	ctx := t.Context()
+	agent := fakeAgent(t, f, f.pa, "claude")
+	if err := f.srv.setSessionStateByID(ctx, agent.ID, session.StateWorking, session.SourceHook); err != nil {
+		t.Fatal(err)
+	}
+	_, v := f.send(t, f.a1, agent.ID, store.ModeInbox, "point me out")
+	nudge := func(id string) (int, []byte) {
+		return doJSON(t, f.ts, http.MethodPost, "/api/messages/"+id+"/nudge", `{}`)
+	}
+	if status, body := nudge(v.ID); status != http.StatusConflict || !strings.Contains(string(body), CodeBusy) {
+		t.Fatalf("while working: %d %s", status, body)
+	}
+	if captureHas(t, f, agent, "wrote to you (message", 300*time.Millisecond) {
+		t.Fatal("typed while it worked")
+	}
+	finishTurn(t, f, agent)
+	// The wake may get there first; either way, one line and told.
+	time.Sleep(200 * time.Millisecond)
+	if m := statusOf(t, f, v.ID); m.ToldAt == 0 {
+		if status, body := nudge(v.ID); status != http.StatusOK {
+			t.Fatalf("at rest: %d %s", status, body)
+		}
+		if !captureHas(t, f, agent, "wrote to you (message "+v.ID, 2*time.Second) {
+			t.Fatal("the line is not on its screen")
+		}
+		if m := statusOf(t, f, v.ID); m.ToldHow != store.ToldNudge {
+			t.Fatalf("after the nudge: %+v", m)
+		}
+	}
+	if err := f.srv.DB.MarkMessagesReadIDs(ctx, store.PartySession, agent.ID, []string{v.ID}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(ownerSettle + 300*time.Millisecond)
+	if status, body := nudge(v.ID); status != http.StatusConflict || strings.Contains(string(body), CodeBusy) {
+		t.Fatalf("a read message: %d %s", status, body)
+	}
+}
+
+// What the page says of each session: told once a reporter whose answers
+// reach the model has spoken, silent for such an agent before it has, idle
+// for an agent whose hooks are not answered, never for a shell; and the
+// name is the agent's, omp's included though its extension calls itself pi.
+func TestHearingIsSaidOfEachSession(t *testing.T) {
+	f := newMsgFixture(t)
+	s := f.srv
+	for _, c := range []struct {
+		launch    []string
+		talker    string
+		wantHears string
+		wantAgent string
+	}{
+		{[]string{"claude"}, "claude", hearsTold, "claude"},
+		{[]string{"claude"}, "", hearsSilent, "claude"},
+		{[]string{"agy", "--dangerously-skip-permissions"}, "agy", hearsTold, "agy"},
+		{[]string{"agy"}, "", hearsSilent, "agy"},
+		{[]string{"/opt/bin/pi"}, "", hearsSilent, "pi"},
+		{[]string{"omp", "--auto-approve"}, "pi", hearsTold, "omp"},
+		{[]string{"opencode"}, "", hearsIdle, "opencode"},
+		{[]string{"bash", "--norc", "-i"}, "", hearsNever, ""},
+		{[]string{"cat"}, "", hearsNever, ""},
+	} {
+		row := store.Session{ID: "h-" + strings.Join(c.launch, "-") + c.talker, LaunchCommand: c.launch}
+		if c.talker != "" {
+			s.noteHeard(row.ID, c.talker)
+		}
+		hears, agent := s.hearingOf(row, 0)
+		if hears != c.wantHears || agent != c.wantAgent {
+			t.Errorf("%v heard by %q: %s %q, want %s %q", c.launch, c.talker, hears, agent, c.wantHears, c.wantAgent)
+		}
+	}
+}
+
+// A message to an agent already at rest is a line by itself: nothing else
+// happens to a prompt at rest, so the send has to ask.
+func TestASendToAnAgentAtRestWakesIt(t *testing.T) {
+	f := newMsgFixture(t)
+	agent := fakeAgent(t, f, f.pa, "claude")
+	finishTurn(t, f, agent)
+	time.Sleep(ownerSettle + 300*time.Millisecond)
+	_, v := f.send(t, f.a1, agent.ID, store.ModeInbox, "while you rest")
+	if !captureHas(t, f, agent, "in your inbox, from agent session "+f.a1.ID, wakeSettle+2*time.Second) {
+		t.Fatal("not woken by a message sent while it rested")
+	}
+	if m := statusOf(t, f, v.ID); m.ToldHow != store.ToldWake {
+		t.Fatalf("after: %+v", m)
+	}
+}
+
+// Nothing of the panel's is typed on top of somebody's: a key since the
+// turn ended is a draft or an open menu, and the line would land on it and
+// Enter submit both. The next finished turn is the next chance.
+func TestNothingIsTypedOverAPersonAtThePrompt(t *testing.T) {
+	f := newMsgFixture(t)
+	agent := fakeAgent(t, f, f.pa, "claude")
+	const wakeText = "in your inbox, from agent session "
+	finishTurn(t, f, agent)
+	time.Sleep(300 * time.Millisecond)
+	f.srv.HandleTouch(agent.ID)
+	time.Sleep(ownerSettle + 300*time.Millisecond)
+	_, v := f.send(t, f.a1, agent.ID, store.ModeInbox, "while you draft")
+	if captureHas(t, f, agent, wakeText, wakeSettle+time.Second) {
+		t.Fatal("a line typed onto a prompt somebody had typed at since the turn ended")
+	}
+	finishTurn(t, f, agent)
+	if !captureHas(t, f, agent, wakeText, ownerSettle+2*time.Second) || statusOf(t, f, v.ID).ToldHow != store.ToldWake {
+		t.Fatal("not woken at the next finished turn")
+	}
+
+	// A state the person set by hand says nothing of the screen.
+	other := fakeAgent(t, f, f.pa, "claude")
+	if err := f.srv.setSessionStateByID(t.Context(), other.ID, session.StateDone, session.SourceManual); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(ownerSettle + 300*time.Millisecond)
+	_, w := f.send(t, f.a1, other.ID, store.ModeInbox, "marked done by hand")
+	if captureHas(t, f, other, wakeText, wakeSettle+time.Second) || statusOf(t, f, w.ID).ToldAt != 0 {
+		t.Fatal("a line typed into a session the person marked done by hand")
+	}
+}
+
+// The pane runs the agent now, or nothing is typed: after the agent exits
+// the session's launch line still names it, and what is in front may be an
+// ssh, which would run the line.
+func TestTheWakeIsOnlyForAnAgentInFront(t *testing.T) {
+	f := newMsgFixture(t)
+	gone := fakeAgentShowing(t, f, f.pa, "claude", "ssh")
+	finishTurn(t, f, gone)
+	time.Sleep(ownerSettle + 300*time.Millisecond)
+	_, v := f.send(t, f.a1, gone.ID, store.ModeInbox, "to whoever is there")
+	if captureHas(t, f, gone, "in your inbox", wakeSettle+time.Second) || statusOf(t, f, v.ID).ToldAt != 0 {
+		t.Fatal("a line typed into a pane that is not running an agent")
+	}
+}
+
+// A block or an unlink after delivery: the recipient is not told of it,
+// neither by the line at rest nor by a hook mid-turn.
+func TestABlockAfterDeliveryIsNotToldOf(t *testing.T) {
+	f := newMsgFixture(t)
+	ctx := t.Context()
+	agent := fakeAgent(t, f, f.pa, "claude")
+	if err := f.srv.setSessionStateByID(ctx, agent.ID, session.StateWorking, session.SourceHook); err != nil {
+		t.Fatal(err)
+	}
+	_, v := f.send(t, f.a1, agent.ID, store.ModeInbox, "before the block")
+	f.owner(t, "/api/messages/blocks", `{"holder":"`+agent.ID+`","who":"`+f.a1.ID+`","on":true}`)
+	if n := f.srv.newMessagesNotice(ctx, agent.ID); n != "" {
+		t.Fatalf("a hook told of a blocked sender's message: %q", n)
+	}
+	finishTurn(t, f, agent)
+	if captureHas(t, f, agent, "in your inbox", ownerSettle+wakeSettle+time.Second) || statusOf(t, f, v.ID).ToldAt != 0 {
+		t.Fatal("woken for a blocked sender's message")
+	}
+}
+
+// A Claude Code subagent's hook is not the conversation: telling it marks
+// the message told for a main thread that never saw it.
+func TestASubagentIsNotToldTheMainThreadsMessages(t *testing.T) {
+	f := newMsgFixture(t)
+	ctx := t.Context()
+	agent := fakeAgent(t, f, f.pa, "claude")
+	_, v := f.send(t, f.a1, agent.ID, store.ModeInbox, "for the main thread")
+	row, err := f.srv.DB.GetSession(ctx, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.srv.hookTalk(ctx, row, "", hooks.Reading{Event: "PostToolUse", State: "working", Agent: "sub-1"}); got != "" {
+		t.Fatalf("a subagent was told: %q", got)
+	}
+	if statusOf(t, f, v.ID).ToldAt != 0 {
+		t.Fatal("marked told by a subagent's hook")
+	}
+	if got, _ := f.srv.hookTalk(ctx, row, "", hooks.Reading{Event: "PostToolUse", State: "working"}); !strings.Contains(got, "agent session "+f.a1.ID) {
+		t.Fatalf("the main thread was not told: %q", got)
+	}
+}
+
+// The person's prompt message to a pane at a shell: nothing is typed into a
+// shell, so it is in the inbox now, with the reason, not queued for a turn a
+// shell does not have.
+func TestThePersonsPromptMessageToAShellIsItsInbox(t *testing.T) {
+	f := newMsgFixture(t)
+	shell := func() store.Session {
+		status, body := doJSON(t, f.ts, http.MethodPost, "/api/sessions", `{"projectId":"`+f.pa+`","title":"sh","command":["bash","--norc","-i"]}`)
+		if status != http.StatusCreated {
+			t.Fatalf("session: %d %s", status, body)
+		}
+		var s store.Session
+		_ = json.Unmarshal(body, &s)
+		time.Sleep(500 * time.Millisecond)
+		return s
+	}()
+	status, body := doJSON(t, f.ts, http.MethodPost, "/api/messages", `{"to":"`+shell.ID+`","text":"echo hi","mode":"context"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("%d %s", status, body)
+	}
+	var m store.Message
+	_ = json.Unmarshal(body, &m)
+	if m.Status != store.MsgDelivered || m.Mode != store.ModeInbox || m.Why != whyAtShell {
+		t.Fatalf("to a shell: %+v", m)
+	}
+}
+
+// Spent for now is not spent for good: the line comes once the gap is over,
+// with nothing else happening to a prompt at rest.
+func TestAWakeInsideTheGapComesAfterIt(t *testing.T) {
+	f := newMsgFixture(t)
+	agent := fakeAgent(t, f, f.pa, "claude")
+	finishTurn(t, f, agent)
+	time.Sleep(ownerSettle + 300*time.Millisecond)
+	f.srv.msg.mu.Lock()
+	if f.srv.msg.wokeAt == nil {
+		f.srv.msg.wokeAt = map[string][]time.Time{}
+	}
+	f.srv.msg.wokeAt[agent.ID] = []time.Time{time.Now().Add(-wakeGap + wakeSettle + 2*time.Second)}
+	f.srv.msg.mu.Unlock()
+	_, v := f.send(t, f.a1, agent.ID, store.ModeInbox, "inside the gap")
+	if captureHas(t, f, agent, "in your inbox", wakeSettle+time.Second) {
+		t.Fatal("woken inside the gap")
+	}
+	if !captureHas(t, f, agent, "in your inbox", 4*time.Second) || statusOf(t, f, v.ID).ToldHow != store.ToldWake {
+		t.Fatal("never woken once the gap was over")
+	}
+}
+
+// A done read off the screen is read again before anything is typed, and a
+// screen that does not say done itself (a dialog it does not know) gets
+// nothing: Enter would pick the dialog's first option.
+func TestAScreenIsReadAgainBeforeTypingIntoIt(t *testing.T) {
+	f := newMsgFixture(t)
+	ctx := t.Context()
+	rest := "\n› Ask Codex to do anything\n\n  ← for agents · ? for shortcuts\n"
+	dialog := "  Update available: 0.179\n› 1. Update now\n  2. Skip\n"
+	for _, c := range []struct {
+		screen string
+		typed  bool
+	}{{dialog, false}, {rest, true}} {
+		agent := fakeAgentDrawing(t, f, f.pa, "codex", "codex", c.screen)
+		if err := f.srv.setSessionStateByID(ctx, agent.ID, session.StateDone, session.SourceHeuristic); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(ownerSettle + 300*time.Millisecond)
+		_, v := f.send(t, f.a1, agent.ID, store.ModeInbox, "to codex")
+		got := captureHas(t, f, agent, "in your inbox", wakeSettle+2*time.Second)
+		if got != c.typed || (statusOf(t, f, v.ID).ToldAt != 0) != c.typed {
+			t.Errorf("screen %q: typed %v, want %v", c.screen, got, c.typed)
+		}
+	}
 }

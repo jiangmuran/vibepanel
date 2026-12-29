@@ -279,7 +279,14 @@ func printMsg(m msgView, outgoing bool) {
 	when := time.Unix(m.CreatedAt, 0).Format("01-02 15:04")
 	head := fmt.Sprintf("%s  %s  from %q", m.ID, when, m.FromLabel)
 	if outgoing {
-		head = fmt.Sprintf("%s  %s  to %q  %s", m.ID, when, m.ToLabel, m.Status)
+		// A refusal at another project's door carries no name (the panel
+		// does not say who is behind it), and the id is the one this
+		// session wrote to.
+		to := fmt.Sprintf("%q", m.ToLabel)
+		if m.ToLabel == "" {
+			to = m.ToID
+		}
+		head = fmt.Sprintf("%s  %s  to %s  %s", m.ID, when, to, m.Status)
 		if m.Why != "" {
 			head += " (" + m.Why + ")"
 		}

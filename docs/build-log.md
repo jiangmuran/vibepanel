@@ -32206,3 +32206,105 @@ Two faults, and either alone leaves the page stuck:
 Seven guards removed one at a time, each red against a green baseline (the
 two "unwatched" mutations first failed to build, from an unused variable, and
 were rewritten until they compiled and failed on the assertion).
+
+## 2026-12-29 — Messages, redone; and a terminal that scrolled through its gap
+
+Two complaints in one sentence from the person this is for. Switching to a
+non-full-screen agent like agy ran its whole history past at speed, top to
+bottom, and on a slow link froze. And the messages page was judged
+unusable: every session in one flat graph, an introduction that was a
+dialog over it, and messages that never reached the agent they were for.
+All of it was true when measured.
+
+**The scroll.** A terminal the page keeps cached, coming back to the front
+after its session printed, is sent the gap it missed, and the gap was
+parsed chunk by chunk as it arrived, so xterm drew every screen in between.
+With agy's own bytes replayed, the top row changed 6 times in the first
+second on a local link and 11 times through 1.5 Mbit/s, where each chunk's
+parse and paint also ran on the frame the next chunk needed. The gap is now
+held (`terminalReplay.ts`, `hold`/`release`) and written as one
+synchronized update, DEC 2026, so xterm paints once when it ends: one top
+row after, on both links. `make resume-check` is the check, an inline
+program that prints 3000 lines while the page is elsewhere; with `hold`
+removed it reads five top lines on each link.
+
+**The page** is now directory, thread and details, grouped by project the
+way the sidebar is (`docs/messages.md`, "The page"). Every message says
+what became of it, and the stage the old one hid -- in its inbox, not
+told -- is the one a person acts on. An introduction is a row in the
+thread, not a dialog.
+
+**Delivery** was the real fault, and five agents in a lab panel showed it:
+- An agent at its prompt runs no hook, so nothing told it. It is woken now
+  by one line naming who wrote and how to read them, never the words,
+  only into an agent, 20 s apart and 12 an hour.
+- agy had never been told anything: the hook contract it speaks
+  (`injectSteps`, `decision: continue`) was not answered. It is now, and
+  not on PostToolUse, which agy shows to the person rather than the model.
+- Codex sessions shared one app-server daemon, so a second session's hooks
+  ran as the first's: told, answered, and as somebody else. Sessions start
+  with `--no-daemon`; one started before keeps the daemon until restarted.
+  And before its first prompt Codex fires no hook, which the heuristic
+  read as working, so the person's first message waited the hour; its
+  screen is read for that gap.
+- A reply to a program's message was refused, so the agent held an answer
+  it could not give. It goes to the person, whose token wrote it.
+- The person's message, landing within two seconds of the line before it,
+  waited for a state change that a prompt at rest never makes. It is asked
+  again once the prompt has settled.
+
+After: a shell writing to each of the five at rest, three of them across a
+link, woke all five and each answered; a person asking Claude to ask pi,
+and Codex to ask agy, had both answers back through the asker.
+
+Two of my own mistakes along the way, recorded so they are not repeated.
+The redone page first dropped the typing grants, which the last release
+had and nobody would have noticed until a grant could not be taken back.
+And the lab panel symlinked pi's install directories into its throwaway
+HOME, so pi's lock files touched the real `~/.pi/agent` (directory times
+changed; every file's content compared unchanged). Copy them next time.
+
+### Then audited, four ways and as a user
+
+Four reading audits (delivery, security, the frontend, the terminal fix)
+and one agent made to use the page as the person would, against a built
+binary in a throwaway HOME. They found real things, and every one is fixed
+or written down here:
+
+- The wake line was typed two seconds after the last key, onto whatever
+  was half typed, and Enter submitted both; the same rule pressed Enter in
+  an open `/model` picker. Both audits reproduced it. The rule is now no
+  key since the turn ended (`docs/messages.md`, "Woken at rest", has the
+  five ways and their tests). Pastes did not count as keys at all -- the
+  page's, the CLI's, a phone's, a plugin's -- and arrows were left out on
+  purpose for the detector; a separate `OnTouch` counts all of them.
+- A session's title reached another agent's prompt in that line. Ids only.
+- The page told a person to type into a shell's prompt, which the server
+  never does, and the message waited the hour. Now the answer says so at
+  once (`at-shell`). "Waiting for its turn to end" was printed twice; a
+  typed-in message said *read*; a linked project that had closed was still
+  listed as a way in; an introduction to a session that was later blocked
+  still read as open; the owner could not reply in their own inbox with
+  one correspondent; a phone's Back left the page; the unread count was
+  marked read off screen; drafts were lost on switching. All fixed.
+- The terminal fix put its synchronized-update pair between the halves of
+  an escape sequence or a UTF-8 character when the gap began or ended
+  inside one, and the tail printed as text ("8;5;1m"). The pair now goes at
+  the nearest sequence boundary on each side; resume-check prints colour
+  and CJK and fails on a stray fragment.
+
+One audit suggestion was tried and taken out again. The held gap is parsed
+in one write, which on a phone holds the main thread for the parse; slices
+a frame apart would yield. Measured, they break the fix: xterm holds its
+paint inside the update, but between two writes the viewport's scroll
+handler redraws rows, and resume-check read three top lines on the way back
+where one write reads one. The one write costs, measured in Chromium on
+1.8 MB of coloured, wide-character output with a 5000-line scrollback,
+62 ms, and 213 ms at a 4x CPU throttle. That is the price, and it is lower
+than the scroll it replaces.
+
+Codex 0.178 also caps an Interrupt hook at 3 s and says so in a warning
+dialog at every start; the panel wrote 5. Only Interrupt's is changed,
+because Codex trusts hooks by a hash of their definition and changing the
+others' would have every installed hook asking for review again. An
+existing install keeps its 5 until it is installed again.

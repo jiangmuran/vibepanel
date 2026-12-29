@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 
 import { copyText } from '../../clipboard'
-import { t } from '../../i18n'
+import { t, type Key } from '../../i18n'
 import { api, CodedError, errorText } from '../../protocol/api'
 import type { Message, MessageHears, MessageMode } from '../../protocol/wire'
 import { isEnter } from '../enter'
@@ -34,6 +34,7 @@ const STAGE_ICON: Record<Stage, typeof Check> = {
   told: Check,
   unread: Inbox,
   read: CheckCheck,
+  typed: SquareTerminal,
   answered: CornerDownLeft,
   refused: Ban,
   rejected: X,
@@ -45,9 +46,22 @@ const STAGE_TONE: Record<Stage, string> = {
   told: 'text-ink-2',
   unread: 'text-ink-2',
   read: 'text-done-ink',
+  typed: 'text-done-ink',
   answered: 'text-done-ink',
   refused: 'text-danger-ink',
   rejected: 'text-danger-ink',
+}
+
+/** Half-written messages, per recipient, for as long as the page is open. */
+const drafts = new Map<PartyKey, string>()
+
+/** What putting it in the inbox does, by whether the recipient hears. */
+const INBOX_HELP: Record<MessageHears, Key> = {
+  told: 'msg.how.inboxHelp',
+  shared: 'msg.how.inboxHelpUnheard',
+  silent: 'msg.how.inboxHelpUnheard',
+  idle: 'msg.how.inboxHelpIdle',
+  never: 'msg.how.inboxHelpDeaf',
 }
 
 export interface ThreadParty {
@@ -106,6 +120,7 @@ export function Thread({
   }, [messages])
 
   const replied = messages ? answered(messages) : new Set<string>()
+  const introsShown = new Set<string>()
   // One "point it out" per recipient, on its newest unread message: the
   // line typed names how to read the inbox, which reads all of them, so a
   // button under every message would be the same button many times.
@@ -160,12 +175,16 @@ export function Thread({
               // The name once per run of messages from the same sender.
               const head = showRoute || !prev || fromKey(prev) !== from || toKey(prev) !== to
               const stage = stageOf(m, replied)
+              const withdrawn = mine && m.status === 'rejected'
               const items: MenuItem[] = []
               // The words as they were sent: a copy is for pasting, not for reading here.
               const copy = () => void copyText(m.text)
               if (m.text) items.push({ label: t('msg.copy'), onSelect: copy })
               if ((m.status === 'delivered' || m.status === 'queued') && !mine)
                 items.push({ label: t('msg.reject'), icon: Undo2, testid: 'msg-reject', onSelect: () => void act(() => api.rejectMessage(m.id)) })
+              // Yours, not yet typed in: taken back before it is.
+              if (m.status === 'queued' && mine)
+                items.push({ label: t('msg.withdraw'), icon: Undo2, testid: 'msg-withdraw', onSelect: () => void act(() => api.rejectMessage(m.id)) })
               if (from.startsWith('s:'))
                 items.push({
                   label: t('msg.blockSender', { name: nameOf(from) }),
@@ -175,7 +194,14 @@ export function Thread({
                   onSelect: () => onBlock(from, to),
                 })
               const nudge = nudgeOn.has(m.id)
-              if (m.introOf) return <IntroRow key={m.id} m={m} stage={stage} to={nameOf(to)} other={nameOf(`s:${m.introOf}`)} now={now} />
+              if (m.introOf) {
+                // An introduction is two messages, one to each side; where
+                // both are in view (yours) it is said once.
+                const pair = [m.toId, m.introOf].sort().join('|')
+                if (introsShown.has(pair)) return null
+                introsShown.add(pair)
+                return <IntroRow key={m.id} m={m} stage={stage} to={nameOf(to)} other={nameOf(`s:${m.introOf}`)} now={now} />
+              }
               return (
                 <li
                   key={m.id}
@@ -236,7 +262,14 @@ export function Thread({
                     <span className="tabular text-ink-3" title={exactTime(m.createdAt)}>
                       {shortAgo(m.createdAt, now)}
                     </span>
-                    <StageLine m={m} stage={stage} />
+                    {withdrawn ? (
+                      <span className="inline-flex items-center gap-1 text-ink-3">
+                        <Undo2 size={12} aria-hidden="true" />
+                        {t('msg.stage.withdrawn')}
+                      </span>
+                    ) : (
+                      <StageLine m={m} stage={stage} />
+                    )}
                     {nudge && (
                       <button
                         type="button"
@@ -256,7 +289,20 @@ export function Thread({
           </ol>
         )}
       </div>
-      {writeTo && <Composer to={writeTo} note={composeNote} canPrompt={canPrompt} hears={hearsOf(writeTo.key)} onSent={onChanged} />}
+      {writeTo && (
+        <Composer
+          key={writeTo.key}
+          to={writeTo}
+          note={composeNote}
+          canPrompt={canPrompt}
+          hears={hearsOf(writeTo.key)}
+          onSent={() => {
+            // What you just sent is what you want to see.
+            stuck.current = true
+            onChanged()
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -299,7 +345,8 @@ function StageLine({ m, stage }: { m: Message; stage: Stage }) {
   const Icon = STAGE_ICON[stage]
   let words = t(`msg.stage.${stage}`)
   if (stage === 'told' && m.toldHow) words += ` · ${t(`msg.told.${m.toldHow}`)}`
-  if ((stage === 'refused' || stage === 'queued') && m.why && m.text) words += ` · ${whyWord(m.why)}`
+  // "Waiting for its turn to end" is the queued stage's own words.
+  if ((stage === 'refused' || stage === 'queued') && m.why && m.text && m.why !== 'until-done') words += ` · ${whyWord(m.why)}`
   if (stage === 'inbox' && m.why) words += ` · ${whyWord(m.why)}`
   return (
     <span className={`inline-flex min-w-0 items-center gap-1 ${STAGE_TONE[stage]}`}>
@@ -327,26 +374,22 @@ function Composer({
   hears: MessageHears | undefined
   onSent: () => void
 }) {
-  const [text, setText] = useState('')
+  const [text, setTextState] = useState(() => drafts.get(to.key) ?? '')
+  const setText = (v: string) => {
+    setTextState(v)
+    if (v) drafts.set(to.key, v)
+    else drafts.delete(to.key)
+  }
   // The person writing to an agent is its user talking: typed in as a
-  // prompt by default, the way they would type it themselves.
+  // prompt by default, the way they would type it themselves. A pane at a
+  // shell takes nothing typed, and the server answers that at once, with
+  // the reason, rather than queueing it (whyAtShell).
   const [mode, setMode] = useState<MessageMode>('context')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const box = useRef<HTMLTextAreaElement>(null)
   const touch = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
-  const deaf = hears === 'never'
   const how: MessageMode = canPrompt ? mode : 'inbox'
-
-  // A different recipient is a different draft: what was half-typed to one
-  // session is not sent to the next one clicked.
-  const [draftFor, setDraftFor] = useState(to.key)
-  if (draftFor !== to.key) {
-    setDraftFor(to.key)
-    setText('')
-    setError('')
-    setMode('context')
-  }
 
   useLayoutEffect(() => {
     const el = box.current
@@ -355,19 +398,34 @@ function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`
   }, [text])
 
+  // The component is keyed by recipient, so an answer that comes back
+  // after the person moved on lands nowhere but the draft it was for.
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
   const send = () => {
     const body = text.trim()
     if (!body || busy || !to.key.startsWith('s:')) return
+    const key = to.key
     setBusy(true)
     setError('')
     api
-      .sendMessage(to.key.slice(2), body, how)
+      .sendMessage(key.slice(2), body, how)
       .then(() => {
+        if (drafts.get(key)?.trim() === body) drafts.delete(key)
+        if (!alive.current) return
         setText('')
         onSent()
       })
-      .catch((e: unknown) => setError(errorText(e)))
+      .catch((e: unknown) => {
+        if (alive.current) setError(errorText(e))
+      })
       .finally(() => {
+        if (!alive.current) return
         setBusy(false)
         box.current?.focus()
       })
@@ -392,7 +450,7 @@ function Composer({
                     how === v ? 'border-accent bg-accent/10 text-ink' : 'border-hairline text-ink-2 hover:text-ink'
                   }`}
                 >
-                  <Icon size={13} aria-hidden="true" />
+                  {how === v ? <Check size={13} aria-hidden="true" /> : <Icon size={13} aria-hidden="true" />}
                   {t(v === 'inbox' ? 'msg.how.inbox' : 'msg.how.prompt')}
                 </button>
               )
@@ -430,8 +488,8 @@ function Composer({
           </button>
         </div>
         <p data-testid="msg-compose-help" className="mt-1.5 px-0.5 text-vp-xs leading-relaxed text-ink-3">
-          {how === 'context' ? t('msg.how.promptHelp') : deaf ? t('msg.how.inboxHelpDeaf') : t('msg.how.inboxHelp')}{' '}
-          {touch ? t('msg.composeHintTouch') : t('msg.composeHint')}
+          {how === 'context' ? t('msg.how.promptHelp') : t(INBOX_HELP[hears ?? 'never'])}
+          <span className="block">{touch ? t('msg.composeHintTouch') : t('msg.composeHint')}</span>
         </p>
         {note}
         {error && (

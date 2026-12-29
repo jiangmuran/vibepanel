@@ -778,6 +778,10 @@ export function TerminalView({
           } else {
             // Cut off during its first load: the gap continues that load.
             replayTotalRef.current = replayReceivedRef.current + replayBytes
+            // Or during a catch-up that had been released and was still
+            // being parsed: this gap is held like the first one, or it
+            // plays back chunk by chunk behind it.
+            if (resuming && replayBytes > 0) replayQueue.hold()
           }
           timer.markSubscribed()
           replayDoneRef.current =

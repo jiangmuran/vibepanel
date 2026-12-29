@@ -65,6 +65,17 @@ func (s *Server) hookTalk(ctx context.Context, row store.Session, source string,
 		s.noteHeard(row.ID, "claude")
 	}
 	agy := reading.Talker == "agy"
+	// A Claude Code subagent's hooks carry its agent_id. What it is told is
+	// told to the subagent, and marks the message told for a main
+	// conversation that never saw it.
+	if reading.Agent != "" && !agy {
+		return "", false
+	}
+	// A Codex TUI on the shared daemon: its hooks are another session's, so
+	// whatever is said here reaches that one (hearing.go, hearsShared).
+	if source == "codex" && s.codexSessionShared(ctx, row) {
+		return "", false
+	}
 	switch reading.Event {
 	case "SessionStart":
 		s.markTold(ctx, row.ID)
@@ -151,7 +162,10 @@ func (s *Server) told(ctx context.Context, how string, msgs []store.Message) {
 // marks it told: one notice per message, however many reports follow.
 func (s *Server) newMessagesNotice(ctx context.Context, sessionID string) string {
 	msgs, err := s.DB.Untold(ctx, sessionID, 1000)
-	if err != nil || len(msgs) == 0 {
+	if err != nil {
+		return ""
+	}
+	if msgs = s.stillReachable(ctx, msgs); len(msgs) == 0 {
 		return ""
 	}
 	s.told(ctx, store.ToldNotice, msgs)
@@ -177,7 +191,11 @@ func senderLine(m store.Message) string {
 	case store.PartyProgram:
 		return fmt.Sprintf("program %q", collab.CleanLabel(m.FromLabel))
 	}
-	return fmt.Sprintf("agent session %s %q", m.FromID, collab.CleanLabel(m.FromLabel))
+	// The id and not the title: a session names itself, so its title is
+	// words its agent chose, and this line is typed into or put in front of
+	// another agent that never agreed to take them. The title is read with
+	// the message, inside the frame that says whose words it is.
+	return "agent session " + m.FromID
 }
 
 // handQueued takes the oldest context message the session may be given now
