@@ -101,6 +101,13 @@ type LoadPhase = 'connecting' | 'replay' | 'ready' | 'error'
  */
 const RESUME_BAR_BYTES = 256 << 10
 
+/**
+ * How long a resumed gap may take to arrive before the bar says so. The
+ * screen from before stays up until it has all arrived, so on a slow link a
+ * terminal that was switched back to would look stuck without one.
+ */
+const RESUME_BAR_AFTER_MS = 300
+
 const loadCopyKey = {
   connecting: 'term.loadingConnecting',
   replay: 'term.loadingReplay',
@@ -415,6 +422,7 @@ export function TerminalView({
     // A resumed gap is appended below a screen that is already right, so it
     // is the one replay the cover stays down for.
     let resuming = false
+    let resumeBarTimer: ReturnType<typeof setTimeout> | null = null
     const timer = new LoadTimer()
     timer.begin(false)
     const showCounts = () =>
@@ -756,10 +764,24 @@ export function TerminalView({
             replayParsedRef.current = 0
             replayTotalRef.current = replayBytes
             timer.begin(true, true)
+            if (replayBytes > 0) {
+              replayQueue.hold()
+              // The old screen stays up while the gap arrives, which on a
+              // slow link is long enough to look frozen: past this, say so.
+              if (resumeBarTimer) clearTimeout(resumeBarTimer)
+              resumeBarTimer = setTimeout(() => {
+                resumeBarTimer = null
+                if (!disposed && resuming && !finishedRef.current) setLoadPhase('replay')
+              }, RESUME_BAR_AFTER_MS)
+            }
             if (replayBytes > RESUME_BAR_BYTES) setLoadPhase('replay')
           } else {
             // Cut off during its first load: the gap continues that load.
             replayTotalRef.current = replayReceivedRef.current + replayBytes
+            // Or during a catch-up that had been released and was still
+            // being parsed: this gap is held like the first one, or it
+            // plays back chunk by chunk behind it.
+            if (resuming && replayBytes > 0) replayQueue.hold()
           }
           timer.markSubscribed()
           replayDoneRef.current =
@@ -800,6 +822,8 @@ export function TerminalView({
         // After the count, never before: the chunk's parse callback is what
         // decides the snapshot is finished, and it compares against it.
         replayQueue.enqueue(bytes, replay)
+        // The whole gap is here: put it on screen in one go.
+        if (replay && resuming && replayReceivedRef.current >= replayTotalRef.current) replayQueue.release()
       },
       onSize: (cols, rows, isControlling) => {
         controllingRef.current = isControlling
@@ -957,6 +981,7 @@ export function TerminalView({
 
     return () => {
       disposed = true
+      if (resumeBarTimer) clearTimeout(resumeBarTimer)
       // The next terminal starts uncovered and connecting, not in whatever
       // state this one was left. See the reset at the top.
       setCovering(false)

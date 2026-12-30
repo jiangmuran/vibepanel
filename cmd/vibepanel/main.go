@@ -374,6 +374,7 @@ func cmdServe(args []string) error {
 	mgr.OnSignals = srv.HandleSignals
 	mgr.OnInput = srv.HandleInput
 	mgr.OnKey = srv.HandleKey
+	mgr.OnTouch = srv.HandleTouch
 	// Before Reconcile, which re-derives every session from what is running
 	// right now. A bell that rang before the restart is not on the wire any
 	// more, and nothing else will say a session was asking for a human.

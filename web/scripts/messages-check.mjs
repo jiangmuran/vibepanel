@@ -4,7 +4,7 @@
 // side through the /messages page in a browser.
 //
 // What it covers: a message within a project delivered and one to another
-// project refused, with the refusal drawn on the graph; a message to the
+// project refused, with the refusal said in the thread; a message to the
 // person as a toast on the open panel; prompt input switched on from the page
 // and a context message typed into the recipient's terminal; a sender blocked
 // from the page and its next message refused; two projects linked from the
@@ -184,51 +184,91 @@ try {
   await page.goto(`${BASE}/messages`, { waitUntil: 'networkidle' })
   await page.evaluate(() => localStorage.setItem('vibepanel.lang', 'en'))
   await page.reload({ waitUntil: 'networkidle' })
-  check(await until(() => page.getByTestId('msg-graph').count().then((n) => n > 0)), 'page', 'the graph is drawn')
-  check((await page.getByTestId('msg-box').count()) === 2, 'page', 'one box per project')
-  const edge = (from, to) => page.locator(`[data-testid="msg-edge"][data-from="s:${from.id}"][data-to="${to}"]`)
-  check((await edge(a1, `s:${a2.id}`).count()) === 1, 'graph', 'the delivered arrow')
-  check(Number(await edge(a1, `s:${b1.id}`).getAttribute('data-refused')) >= 1, 'graph', 'the refused arrow is marked refused')
-  check((await edge(a1, 'owner').count()) === 1, 'graph', 'the arrow to you')
-  check((await page.getByTestId('msg-row').count()) >= 1, 'page', 'your inbox is the first thing shown')
+  const party = (s) => page.locator(`[data-testid="msg-party"][data-session="${s.id}"]`)
+  const open = async (s) => {
+    await party(s).click()
+    await until(() => page.locator(`[data-testid="msg-details"][data-session="${s.id}"]`).count().then((n) => n > 0), 4000)
+  }
+  const graph = async () => (await api('GET', '/api/messages/graph')).body
+  check(await until(() => page.getByTestId('msg-directory').count().then((n) => n > 0)), 'page', 'the directory is drawn')
+  check((await page.getByTestId('msg-project').count()) === 2, 'page', 'one section per project')
+  check((await page.locator(`[data-testid="msg-project"][data-project="${alpha.id}"] [data-testid="msg-party"]`).count()) === 2, 'page', 'each session under its own project')
+  check(await until(async () => (await page.getByTestId('msg-thread').innerText()).includes('ready for review')), 'page', 'your inbox is the first thing shown')
+  await page.getByTestId('msg-search').fill('other')
+  check(await until(async () => (await page.getByTestId('msg-party').count()) === 1 && (await party(b1).count()) === 1), 'search', 'narrows to the session')
+  await page.getByTestId('msg-search').fill('alpha')
+  check(await until(async () => (await page.getByTestId('msg-party').count()) === 2), 'search', 'a project name keeps its sessions')
+  await page.getByTestId('msg-search').fill('')
+
+  // a1's conversation: what it sent, and what became of it, in words.
+  await open(a1)
+  const items = page.locator('[data-testid="msg-thread"] [data-testid="msg-item"]')
+  check(await until(async () => (await items.count()) >= 2), 'thread', 'the conversation is listed')
+  const refusedItem = page.locator(`[data-testid="msg-item"][data-id="${m2.id}"]`)
+  check((await refusedItem.getAttribute('data-stage')) === 'refused', 'thread', 'the refusal is a stage of its own')
+  check((await refusedItem.innerText()).includes('Another project'), 'thread', 'the refusal says why', await refusedItem.innerText())
+  check((await page.getByTestId('msg-hears').first().getAttribute('data-hears')) === 'never', 'hears', 'a shell says it is not told')
 
   // Prompt input, switched on from the page, and a message typed in.
-  await page.locator(`[data-testid="msg-node"][data-key="s:${a2.id}"]`).click()
+  await open(a2)
   await page.getByTestId('msg-accept-context').click()
-  check(await until(() => page.locator(`[data-testid="msg-node"][data-key="s:${a2.id}"][data-accept="context"]`).count().then((n) => n > 0)), 'prompt input', 'switched on from the page')
+  check(await until(async () => (await graph()).sessions.find((x) => x.id === a2.id)?.accept === 'context'), 'prompt input', 'switched on from the page')
   await type(a1, `vibepanel me msg send ${a2.id} --mode context "run the web tests"`)
   check(await until(async () => (await screen(a2)).includes('run the web tests'), 8000), 'prompt input', 'typed into the recipient’s terminal')
   check((await screen(a2)).includes('vibepanel me msg reply'), 'prompt input', 'with the line that says how to reply')
 
-  // A shell that never reported by hook is never typed into.
+  // A shell is never typed into, and the person is told so at once rather
+  // than left with a message waiting for a turn a shell does not have.
   await api('POST', '/api/messages/rules', { kind: 'session', id: b1.id, value: 'context' })
   await api('POST', '/api/messages', { to: b1.id, text: 'echo SHOULD-NOT-RUN', mode: 'context' })
   await sleep(1500)
   const b1Queued = (await conversation(b1.id)).at(-1)
-  check(b1Queued?.status === 'queued' && !(await screen(b1)).includes('SHOULD-NOT-RUN'), 'prompt input', 'a shell without a hook is not typed into', JSON.stringify(b1Queued))
+  check(
+    b1Queued?.status === 'delivered' && b1Queued?.mode === 'inbox' && b1Queued?.why === 'at-shell' && !(await screen(b1)).includes('SHOULD-NOT-RUN'),
+    'prompt input',
+    'a shell is not typed into, and the message is its inbox with the reason',
+    JSON.stringify(b1Queued),
+  )
   await api('POST', `/api/messages/${b1Queued.id}/reject`, {})
   await api('POST', '/api/messages/rules', { kind: 'session', id: b1.id, value: 'inbox' })
 
-  // Block from the page, then a1's next message is refused.
-  await page.locator(`[data-testid="msg-node"][data-key="s:${a2.id}"]`).click()
-  await until(() => page.getByTestId('msg-block').count().then((n) => n > 0))
-  await page.getByTestId('msg-block').first().click()
-  check(await until(() => page.getByTestId('msg-blocks').count().then((n) => n > 0)), 'block', 'listed under the session')
+  // The person writes from the page: typed in by default.
+  await open(a2)
+  check((await page.getByTestId('msg-how-context').getAttribute('aria-checked')) === 'true', 'compose', 'typed into its prompt by default')
+  await page.getByTestId('msg-compose-text').fill('FROM-THE-PAGE')
+  await page.getByTestId('msg-compose-text').press('Enter')
+  check(await until(async () => (await screen(a2)).includes('FROM-THE-PAGE'), 8000), 'compose', 'what the person wrote reached the terminal',
+    JSON.stringify({ last: (await conversation(a2.id)).slice(-3).map((m) => [m.fromKind, m.mode, m.status, m.why, m.toldHow, m.text.slice(0, 30)]), s: (await graph()).sessions.find((x) => x.id === a2.id) }))
+  check(await until(() => page.locator('[data-testid="msg-item"][data-stage="typed"]', { hasText: 'FROM-THE-PAGE' }).count().then((n) => n > 0)), 'compose', 'and the page says it was typed in')
+
+  // Block a1 from the message's menu, then a1's next message is refused.
+  await open(a2)
+  const fromA1 = page.locator('[data-testid="msg-item"]', { hasText: 'schema merged' })
+  await fromA1.getByTestId('msg-item-menu').click()
+  await page.getByTestId('msg-block').click()
+  check(await until(() => page.locator('[data-testid="msg-blocks"] [data-testid="msg-unblock"]').count().then((n) => n > 0)), 'block', 'listed under the session')
   await type(a1, `vibepanel me msg send ${a2.id} "are you there"`)
   await until(async () => (await lastFrom(a1))?.text === '' && (await lastFrom(a1))?.why === 'blocked', 8000)
   check((await lastFrom(a1))?.why === 'blocked', 'block', 'the next message is refused')
   await page.getByTestId('msg-unblock').first().click()
-  await until(() => page.getByTestId('msg-blocks').count().then((n) => n === 0))
+  await until(() => page.getByTestId('msg-unblock').count().then((n) => n === 0))
 
   // Introduce a2 to b1 from the page: one pair across the two projects.
-  await page.locator(`[data-testid="msg-node"][data-key="s:${a2.id}"]`).click()
-  await page.getByTestId('msg-intro-to').selectOption(b1.id)
-  await page.getByTestId('msg-intro-note').fill('ask it about the schema')
-  await page.getByTestId('msg-intro-send').click()
-  check(await until(() => page.getByTestId('msg-intros').count().then((n) => n > 0)), 'introduce', 'listed under the session')
-  await until(async () => (await page.getByTestId('msg-detail').innerText()).includes('ask it about the schema'))
-  const detailText = await page.getByTestId('msg-detail').innerText()
-  check(detailText.includes('ask it about the schema') && !detailText.includes('\uFFFD'), 'introduce', 'a message of several lines reads as lines, no replacement marks', detailText.slice(0, 300))
+  await open(a2)
+  await page.getByTestId('msg-introduce').click()
+  const picker = page.getByTestId('msg-picker')
+  check(await until(() => picker.count().then((n) => n > 0)), 'introduce', 'the picker opens')
+  check((await picker.locator(`[data-testid="msg-picker-row"][data-session="${a1.id}"]`).getAttribute('data-blocked')) !== null, 'introduce', 'a session of the same project is offered with why not')
+  check((await picker.getByTestId('msg-picker-project').count()) === 2, 'introduce', 'the picker is grouped by project')
+  await page.getByTestId('msg-picker-search').fill('other')
+  await picker.locator(`[data-testid="msg-picker-row"][data-session="${b1.id}"]`).click()
+  await page.getByTestId('msg-picker-note').fill('ask it about\nthe schema')
+  await page.getByTestId('msg-picker-go').click()
+  check(await until(() => page.getByTestId('msg-introduced').count().then((n) => n > 0)), 'introduce', 'listed under the session')
+  const introRow = page.locator('[data-testid="msg-item"][data-intro]').first()
+  check(await until(() => introRow.count().then((n) => n > 0)), 'introduce', 'the thread says what happened in words')
+  const introText = await introRow.innerText()
+  check(introText.includes('the schema') && !introText.includes('\uFFFD') && !introText.includes('I am giving you'), 'introduce', 'with the person’s line and not the agent’s sentence', introText.slice(0, 300))
   await type(b1, 'vibepanel me msg inbox')
   check(await until(async () => (await screen(b1)).includes(`vibepanel me msg send ${a2.id}`), 8000), 'introduce', 'the other session reads who and how', (await screen(b1)).slice(-400))
   await type(b1, `vibepanel me msg send ${a2.id} "introduced"`)
@@ -238,7 +278,7 @@ try {
   await until(async () => (await lastFrom(a1))?.why === 'other-project', 8000)
   check((await lastFrom(a1))?.why === 'other-project', 'introduce', 'a third session may not')
   await page.getByTestId('msg-intro-remove').first().click()
-  check(await until(() => page.getByTestId('msg-intros').count().then((n) => n === 0)), 'introduce', 'taken back')
+  check(await until(() => page.getByTestId('msg-introduced').count().then((n) => n === 0)), 'introduce', 'taken back')
   await page.screenshot({ path: join(SHOTS, 'introduce.png'), fullPage: true })
 
   // A session asks to type into another; the owner answers on a card.
@@ -269,27 +309,45 @@ try {
   await sleep(1600)
   await type(a1, `vibepanel me type ${a2.id} "KEYS-FREE"`)
   check(await until(async () => (await screen(a2)).includes('KEYS-FREE'), 8000) && (await card.count()) === 0, 'typing', 'a yes for the pair types without a card')
-  await page.locator(`[data-testid="msg-node"][data-key="s:${a1.id}"]`).click()
+  await open(a1)
   check(await until(() => page.getByTestId('input-grants').count().then((n) => n > 0), 5000), 'typing', 'the yes is listed under the asker')
   await page.getByTestId('input-grant-revoke').first().click()
   check(await until(() => page.getByTestId('input-grants').count().then((n) => n === 0), 5000), 'typing', 'and taken back')
 
-  // Link the two projects from the page.
-  await page.locator(`[data-testid="msg-box"][data-project="${alpha.id}"] [data-testid="msg-box-head"]`).click()
+  // Link the two projects from alpha's settings.
+  await page.locator(`[data-testid="msg-project"][data-project="${alpha.id}"] [data-testid="msg-project-head"]`).click()
+  check(await until(() => page.getByTestId('msg-project-overview').count().then((n) => n > 0)), 'project', 'its sessions in the middle')
   await page.locator(`[data-testid="msg-link-toggle"][data-project="${beta.id}"]`).click()
-  check(await until(() => page.getByTestId('msg-link').count().then((n) => n === 1)), 'link', 'drawn between the boxes')
+  check(await until(async () => (await graph()).links.length === 1), 'link', 'made from the page')
   await type(a1, `vibepanel me msg send ${b1.id} "now linked"`)
   await until(async () => (await lastFrom(a1))?.text === 'now linked', 8000)
   check((await lastFrom(a1))?.status === 'delivered', 'link', 'delivered across the link')
 
   // Close beta from the page.
-  await page.locator(`[data-testid="msg-box"][data-project="${beta.id}"] [data-testid="msg-box-head"]`).click()
+  await page.locator(`[data-testid="msg-project"][data-project="${beta.id}"] [data-testid="msg-project-head"]`).click()
   await page.getByTestId('msg-reach-closed').click()
-  check(await until(() => page.locator(`[data-testid="msg-box"][data-project="${beta.id}"][data-closed]`).count().then((n) => n > 0)), 'close', 'the box is drawn closed')
+  check(await until(async () => (await graph()).projects.find((x) => x.id === beta.id)?.reach === 'closed'), 'close', 'closed from the page')
+  check(await until(() => page.locator(`[data-testid="msg-project"][data-project="${beta.id}"] [data-testid="msg-project-head"] svg.lucide-lock`).count().then((n) => n > 0)), 'close', 'the project is marked closed by a lock, not a colour')
   await type(a1, `vibepanel me msg send ${b1.id} "after closing"`)
   await until(async () => (await lastFrom(a1))?.why === 'project-closed', 8000)
   check((await lastFrom(a1))?.why === 'project-closed', 'close', 'refused')
   await api('POST', '/api/messages/rules', { kind: 'project', id: beta.id, value: 'project' })
+
+  // The session's title card leads here.
+  await panel.locator('[data-testid="session-row"]', { hasText: 'web half' }).first().click()
+  const titleBtn = panel.getByTestId('session-title')
+  if (await until(async () => (await titleBtn.count()) > 0 && (await titleBtn.first().innerText()).includes('web half'), 8000)) {
+    await titleBtn.first().click()
+    const link = panel.getByTestId('session-messages')
+    check(await until(() => link.count().then((n) => n > 0), 4000), 'session card', 'a messages row')
+    check((await link.getAttribute('href')) === `/messages?s=${a2.id}`, 'session card', 'pointing at this session')
+  } else {
+    note('FAIL', 'session card', 'no session title to open the card from')
+  }
+
+  // A deep link opens that session.
+  await page.goto(`${BASE}/messages?s=${b1.id}`, { waitUntil: 'networkidle' })
+  check(await until(() => page.locator(`[data-testid="msg-details"][data-session="${b1.id}"]`).count().then((n) => n > 0)), 'deep link', 'opens the session it names')
 
   // A stream: one shell follows, another pipes.
   const out = join(work, 'stream.jsonl')
@@ -324,9 +382,8 @@ try {
           localStorage.setItem('vibepanel.lang', l)
           localStorage.setItem('vibepanel.theme', th)
         }, [lang, theme])
-        await tab.goto(`${BASE}/messages`, { waitUntil: 'networkidle' })
-        await until(() => tab.getByTestId('msg-graph').count().then((n) => n > 0))
-        await tab.locator(`[data-testid="msg-node"][data-key="s:${a2.id}"]`).click()
+        await tab.goto(`${BASE}/messages?s=${a2.id}`, { waitUntil: 'networkidle' })
+        await until(() => tab.getByTestId(w < 768 ? 'msg-thread' : 'msg-directory').count().then((n) => n > 0))
         await sleep(400)
         await tab.screenshot({ path: join(SHOTS, `messages-${lang}-${theme}-${w}.png`), fullPage: true })
         const pageWide = await tab.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)

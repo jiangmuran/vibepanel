@@ -868,6 +868,9 @@ export const api = {
   /** Exactly these: a message delivered late is not taken with them. */
   readOwnerMessages: (ids: string[]) =>
     request<void>('/api/messages/read', { method: 'POST', body: JSON.stringify({ ids }) }),
+  /** Types a line about an unread message into its recipient's prompt. 409 busy while it works. */
+  nudgeMessage: (id: string) =>
+    request<Message>(`/api/messages/${encodeURIComponent(id)}/nudge`, { method: 'POST', body: '{}' }),
   rejectMessage: (id: string) =>
     request<void>(`/api/messages/${encodeURIComponent(id)}/reject`, { method: 'POST', body: '{}' }),
   /** holder: a session id or 'owner'; who: a session id or 'project:<id>'. */

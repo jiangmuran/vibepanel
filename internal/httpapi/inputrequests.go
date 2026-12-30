@@ -355,6 +355,7 @@ func (s *Server) typeRequest(ctx context.Context, q *inputRequest, by string) {
 			if err := s.Tmux.Paste(ctx, row.TmuxName, q.Text); err != nil {
 				status, why = inputFailed, "the pane did not take the text"
 			}
+			s.msgNoteKey(row.ID)
 		}
 		if status == inputTyped && q.Enter {
 			if err := s.Tmux.Keys(ctx, row.TmuxName, "Enter"); err != nil {

@@ -1,42 +1,42 @@
-import type { Message, MessageMode, MessageStatus } from '../../protocol/wire'
-import { t, tKey } from '../../i18n'
+import { CircleCheck, CircleDashed, Clock, TriangleAlert } from 'lucide-react'
+
+import type { MessageHears } from '../../protocol/wire'
+import { tKey } from '../../i18n'
 import { safeText } from '../text'
-
-/**
- * What a message's status and its why are called. The server's words are
- * codes (internal/httpapi/messages.go); an unknown one is shown as itself
- * rather than as nothing, so a panel newer than its page still says
- * something true.
- */
-export function statusWord(s: MessageStatus): string {
-  return tKey(`msg.status.${s}`) ?? s
-}
-
-/** A glyph per status, so the list reads without colour (red line 4). */
-export const STATUS_GLYPH: Record<MessageStatus, string> = {
-  queued: '◷',
-  delivered: '✓',
-  read: '✓✓',
-  refused: '⊘',
-  rejected: '✕',
-}
 
 export function whyWord(why: string): string {
   if (!why) return ''
   return tKey(`msg.why.${why}`) ?? safeText(why)
 }
 
-export function modeWord(m: MessageMode): string {
-  return tKey(`msg.mode.${m}`) ?? m
+/** What an agent is called on the page. */
+export function agentName(agent: string): string {
+  switch (agent) {
+    case 'claude':
+      return 'Claude Code'
+    case 'codex':
+      return 'Codex'
+    case '':
+      return ''
+    default:
+      return agent
+  }
 }
 
-export function partyName(kind: string, label: string): string {
-  if (kind === 'owner') return t('msg.you')
-  return safeText(label) || t('msg.untitled')
+/** A glyph per answer, so it reads without its colour (red line 4). */
+export const HEARS_ICON: Record<MessageHears, typeof CircleCheck> = {
+  told: CircleCheck,
+  shared: TriangleAlert,
+  silent: TriangleAlert,
+  idle: Clock,
+  never: CircleDashed,
 }
 
-/** The message's sender, as a block key: a session or the owner. */
-export function senderKey(m: Message): string | null {
-  if (m.fromKind === 'session') return `s:${m.fromId}`
-  return null
+export const HEARS_TONE: Record<MessageHears, string> = {
+  told: 'text-done-ink',
+  shared: 'text-warn-ink',
+  silent: 'text-warn-ink',
+  idle: 'text-ink-2',
+  never: 'text-ink-3',
 }
+

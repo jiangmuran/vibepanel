@@ -44,6 +44,21 @@ var codexEvents = map[string]string{
 // gives curl two seconds and exits.
 const codexHookTimeout = 5
 
+// codexInterruptTimeout is Interrupt's: Codex 0.178 caps that event at 3s and
+// says so in a warning dialog at every start ("clamping Interrupt hook timeout
+// to 3s"), in front of the person and of the screen reader deciding whether the
+// session is at rest. Only this event's: Codex trusts a hook by a hash of its
+// definition, so changing the others' would have every installed hook asking
+// to be reviewed again on the next install, for nothing.
+const codexInterruptTimeout = 3
+
+func codexTimeout(event string) int {
+	if event == "Interrupt" {
+		return codexInterruptTimeout
+	}
+	return codexHookTimeout
+}
+
 // codexSource is the argument that marks a report as coming from Codex's hooks.
 const codexSource = "codex"
 
@@ -90,7 +105,7 @@ func CodexHooks(script string) string {
 	doc := map[string]any{"hooks": map[string]any{}}
 	hooks := doc["hooks"].(map[string]any)
 	for event, state := range codexEvents {
-		hooks[event] = mergeCodexEvent(nil, script, state)
+		hooks[event] = mergeCodexEvent(nil, script, state, codexTimeout(event))
 	}
 	return string(encode(doc))
 }
@@ -123,7 +138,7 @@ func InstallCodex(scriptPath string) (Status, error) {
 		hooks = map[string]any{}
 	}
 	for event, state := range codexEvents {
-		hooks[event] = mergeCodexEvent(hooks[event], scriptPath, state)
+		hooks[event] = mergeCodexEvent(hooks[event], scriptPath, state, codexTimeout(event))
 	}
 	doc["hooks"] = hooks
 	if !unchanged(before, doc) {
@@ -187,7 +202,7 @@ func UninstallCodex(scriptPath string) (Status, error) {
 
 // mergeCodexEvent is mergeEvent for Codex: the same entry, with the source
 // argument that tells the server which agent's hook this is, and a timeout.
-func mergeCodexEvent(existing any, scriptPath, state string) any {
+func mergeCodexEvent(existing any, scriptPath, state string, timeout int) any {
 	list, _ := existing.([]any)
 	out := make([]any, 0, len(list)+1)
 	for _, item := range list {
@@ -200,7 +215,7 @@ func mergeCodexEvent(existing any, scriptPath, state string) any {
 			map[string]any{
 				"type":    "command",
 				"command": command(scriptPath, state) + " " + codexSource,
-				"timeout": codexHookTimeout,
+				"timeout": timeout,
 				"_source": marker,
 			},
 		},

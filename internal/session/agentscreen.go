@@ -44,13 +44,15 @@ func ScreenState(agent, screen string) (st State, ok bool) {
 		return agyScreen(lines)
 	case "pi":
 		return piScreen(lines)
+	case "codex":
+		return codexScreen(lines)
 	}
 	return "", false
 }
 
 // ReadsScreen reports whether ScreenState knows agent's screen, so the poller
 // captures a pane only when something will read it.
-func ReadsScreen(agent string) bool { return agent == "agy" || agent == "pi" }
+func ReadsScreen(agent string) bool { return agent == "agy" || agent == "pi" || agent == "codex" }
 
 // tailLines returns up to n non-blank lines from the bottom of screen, with
 // trailing spaces removed, oldest first.
@@ -161,6 +163,60 @@ func piScreen(lines []string) (State, bool) {
 	}
 	return "", false
 }
+
+// Codex 0.178, inline (--no-alt-screen). Its hooks say everything once its
+// first prompt has been sent, and nothing before: from launch to that prompt
+// the heuristic read "working", always, so a message the person typed in
+// waited behind a turn that was never going to end. The screen is read for
+// that gap (the poller stops asking once a hook or the rollout speaks).
+//
+// The footer "? for shortcuts" is drawn at rest and while a turn runs, so it
+// alone says nothing. What differs: a turn draws "• Working (3s • esc to
+// interrupt)" above the composer, and every dialog ends in its own confirm
+// line and hides the composer -- an approval "Press enter to confirm or esc
+// to cancel", the hook review "enter confirm · esc skip" -- where its first
+// option is drawn "› 1. Yes, proceed", the same mark as the composer's
+// prompt. So a dialog is read first, and rest is the footer under a composer
+// with nothing running.
+var codexDialogFeet = []string{
+	"Press enter to confirm or esc to cancel",
+	"enter confirm · esc skip",
+}
+
+func codexScreen(lines []string) (State, bool) {
+	tail := lastN(lines, 8)
+	for _, l := range tail {
+		for _, f := range codexDialogFeet {
+			if strings.Contains(l, f) {
+				return StateWaiting, true
+			}
+		}
+	}
+	for _, l := range tail {
+		if strings.Contains(l, "esc to interrupt") {
+			return StateWorking, true
+		}
+	}
+	footer, composer := false, false
+	for _, l := range lastN(lines, 2) {
+		if strings.Contains(l, "? for shortcuts") {
+			footer = true
+		}
+	}
+	for _, l := range lastN(lines, 4) {
+		t := strings.TrimLeft(l, " ")
+		if strings.HasPrefix(t, "› ") && !codexOption.MatchString(t) {
+			composer = true
+		}
+	}
+	if footer && composer {
+		return StateDone, true
+	}
+	return "", false
+}
+
+// codexOption is a dialog's selected option, "› 1. Yes, proceed (y)".
+var codexOption = regexp.MustCompile(`^› \d+\. `)
 
 // startsWithSpinner reports whether s begins with a braille spinner frame and a
 // space: pi's Loader and every TUI library it borrows from.

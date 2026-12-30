@@ -156,6 +156,7 @@ type Live struct {
 	// likewise.
 	onInput func(sessionID string)
 	onKey   func(sessionID string)
+	onTouch func(sessionID string)
 
 	mu   sync.RWMutex
 	ptmx *os.File
@@ -410,6 +411,15 @@ type Manager struct {
 	// and the focus reports a terminal sends on its own, answer nothing.
 	OnKey func(sessionID string)
 
+	// OnTouch, if set, is called for anything a person sends a session,
+	// escape sequences included, and for a paste: everything but the reports a
+	// terminal sends on its own (focus, mouse). Arrow keys moving through a
+	// menu answer nothing for the detector, which is why OnKey leaves them
+	// out, and are exactly the sign that somebody is at the prompt, which is
+	// what this is for: the messages code types into a prompt only when
+	// nobody is (internal/httpapi, ownerTypeReady).
+	OnTouch func(sessionID string)
+
 	// Log, if set, receives non-fatal problems.
 	Log *slog.Logger
 
@@ -613,6 +623,7 @@ func (m *Manager) Attach(ctx context.Context, sessionID, tmuxName string, cols, 
 		now:            time.Now,
 		onInput:        m.OnInput,
 		onKey:          m.OnKey,
+		onTouch:        m.OnTouch,
 		// Before the pump starts, because the pump is what answers tmux's
 		// colour queries and it answers them on the first chunk. See lastDark.
 		dark: m.lastDark.Load(),
@@ -936,7 +947,28 @@ func (m *Manager) Paste(ctx context.Context, sessionID, text string) error {
 	if !ok {
 		return ErrNotAttached
 	}
-	return m.tmux.Paste(ctx, l.TmuxName, text)
+	if err := m.tmux.Paste(ctx, l.TmuxName, text); err != nil {
+		return err
+	}
+	if m.OnTouch != nil {
+		m.OnTouch(sessionID)
+	}
+	return nil
+}
+
+// terminalReport is input the terminal sent by itself rather than a person:
+// a focus change (CSI I, CSI O) or a mouse report (CSI M, CSI <), which
+// arrive whenever the program has asked for them.
+func terminalReport(p []byte) bool {
+	switch {
+	case len(p) == 0:
+		return true
+	case bytes.Equal(p, []byte("\x1b[I")), bytes.Equal(p, []byte("\x1b[O")):
+		return true
+	case bytes.HasPrefix(p, []byte("\x1b[M")), bytes.HasPrefix(p, []byte("\x1b[<")):
+		return true
+	}
+	return false
 }
 
 // Detach ends the attachment without touching the tmux session.
@@ -1675,6 +1707,9 @@ func (l *Live) Write(clientID string, p []byte) (int, error) {
 	}
 	if l.onKey != nil && len(p) > 0 && p[0] != 0x1b {
 		l.onKey(l.ID)
+	}
+	if l.onTouch != nil && !terminalReport(p) {
+		l.onTouch(l.ID)
 	}
 	if _, err := ptmx.Write(p); err != nil {
 		return 0, err

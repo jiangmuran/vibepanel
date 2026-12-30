@@ -1515,6 +1515,9 @@ func (s *Server) handlePluginSessionInput(w http.ResponseWriter, r *http.Request
 			writeErr(w, http.StatusConflict, "the pane did not take the input: "+err.Error())
 			return
 		}
+		// Somebody's text at that prompt: nothing of the panel's is typed
+		// on top of it (ownerTypeReady).
+		s.msgNoteKey(sess.ID)
 	}
 	if req.Submit {
 		if err := s.Tmux.Keys(ctx, sess.TmuxName, "Enter"); err != nil {

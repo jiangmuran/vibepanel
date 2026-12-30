@@ -2079,9 +2079,9 @@ func TestAnUnreadableLineIsSkippedAndSaidOnce(t *testing.T) {
 func TestCodexLaunchesWithoutTheAlternateScreen(t *testing.T) {
 	// This table is about where the flag goes in an argv, so the codex it is
 	// for is one that takes it. Whether a real one does is the tests below.
-	prev := codexAcceptsNoAltScreen
-	codexAcceptsNoAltScreen = func(string) bool { return true }
-	t.Cleanup(func() { codexAcceptsNoAltScreen = prev })
+	prev := codexAccepts
+	codexAccepts = func(_, flag string) bool { return flag == "--no-alt-screen" }
+	t.Cleanup(func() { codexAccepts = prev })
 
 	cases := []struct {
 		name string
@@ -2185,6 +2185,38 @@ func TestACodexThatDoesNotKnowTheFlagIsLaunchedWithoutIt(t *testing.T) {
 	}
 }
 
+// The shared Codex daemon runs every TUI's hooks and MCP servers with the
+// environment of whichever session started it, so without --no-daemon a
+// second Codex session reports, and is answered, as the first. A codex that
+// does not list the flag gets neither it nor a dead session.
+func TestCodexLaunchesWithoutTheSharedDaemon(t *testing.T) {
+	both := fakeCodex(t, "Options:\n      --no-alt-screen\n          Disable alternate screen mode\n      --no-daemon\n          Run without the shared background server")
+	cases := []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{"bare", []string{both}, []string{both, "--no-alt-screen", "--no-daemon"}},
+		{"resume", []string{both, "resume", "--last"}, []string{both, "--no-alt-screen", "--no-daemon", "resume", "--last"}},
+		{"daemon asked for", []string{both, "--daemon"}, []string{both, "--no-alt-screen", "--daemon"}},
+		{"already set", []string{both, "--no-daemon"}, []string{both, "--no-alt-screen", "--no-daemon"}},
+		{"alt screen chosen, daemon still off", []string{both, "--alt-screen"}, []string{both, "--no-daemon", "--alt-screen"}},
+		{"exec is not a TUI", []string{both, "exec", "x"}, []string{both, "exec", "x"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := LaunchArgv(tc.in)
+			if strings.Join(got, " ") != strings.Join(tc.want, " ") {
+				t.Fatalf("LaunchArgv(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+	altOnly := fakeCodex(t, "Options:\n      --no-alt-screen\n          Disable alternate screen mode\n      --no-daemonize-later\n          not the flag")
+	if got := LaunchArgv([]string{altOnly}); strings.Join(got, " ") != altOnly+" --no-alt-screen" {
+		t.Fatalf("a codex without --no-daemon (only a longer flag that starts with it) got %q", got)
+	}
+}
+
 // An old codex prints the flag's name in the error it gives for it. Reading
 // that as "it knows the flag" is the mistake that kills the session.
 func TestTheFlagNamedOnlyInAnErrorIsNotSupport(t *testing.T) {
@@ -2193,10 +2225,10 @@ func TestTheFlagNamedOnlyInAnErrorIsNotSupport(t *testing.T) {
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if probeCodexNoAltScreen(bin) {
+	if probeCodexFlag(bin, "--no-alt-screen") {
 		t.Fatal("a codex that only names --no-alt-screen on stderr was taken to accept it")
 	}
-	if probeCodexNoAltScreen(filepath.Join(t.TempDir(), "codex")) {
+	if probeCodexFlag(filepath.Join(t.TempDir(), "codex"), "--no-alt-screen") {
 		t.Fatal("a codex that does not exist was taken to accept the flag")
 	}
 }

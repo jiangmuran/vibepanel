@@ -10,6 +10,7 @@
     "test": "vitest run",
     "check:render": "node scripts/render-check.mjs",
     "check:statusline": "node scripts/statusline-check.mjs",
+    "check:resume": "node scripts/resume-check.mjs",
     "check:stress": "node scripts/stress-check.mjs",
     "check:preview": "node scripts/preview-check.mjs",
     "check:restart": "node scripts/restart-check.mjs",

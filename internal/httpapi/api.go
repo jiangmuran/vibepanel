@@ -1042,7 +1042,15 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 	// a queued message at Stop. Every answer from here on goes through
 	// this, so a report the detector declines still gets it. A Stop turned
 	// back is the turn going on, and is recorded as that.
-	brief, goesOn := s.hookTalk(ctx, prev, req.Source, reading)
+	// An agy subagent is answered with nothing: what it is told would be
+	// told to the subagent, and a message handed over at its Stop would be
+	// read by a conversation that ends with it.
+	subagent := s.agySubagent(req.SessionID, reading)
+	var brief string
+	var goesOn bool
+	if !subagent {
+		brief, goesOn = s.hookTalk(ctx, prev, req.Source, reading)
+	}
 	if goesOn {
 		reading.State = string(session.StateWorking)
 	}
@@ -1061,7 +1069,6 @@ func (s *Server) handleHookState(w http.ResponseWriter, r *http.Request) {
 	// and is dropped. Its document is not the session's either: its
 	// transcript path would point the title and usage readers at the
 	// subagent's conversation.
-	subagent := s.agySubagent(req.SessionID, reading)
 	if subagent {
 		if reading.State == string(session.StateDone) {
 			if st, ok := s.agentScreens.redate(req.SessionID, time.Now()); ok {
@@ -1169,6 +1176,10 @@ func (s *Server) HandleKey(sessionID string) {
 	}
 	s.msgNoteKey(sessionID)
 }
+
+// HandleTouch records anything a person sent a session, arrows and pastes
+// included. Wired to session.Manager.OnTouch.
+func (s *Server) HandleTouch(sessionID string) { s.msgNoteKey(sessionID) }
 
 // outputTouchEvery is how often a printing session's last_output_at is
 // written. It was once a second, which on the running panel was five commits
@@ -2853,13 +2864,20 @@ func (s *Server) pollOnce(ctx context.Context) error {
 		// on the poller, because finding the file walks /proc and reading it is
 		// disk I/O; the watcher reads only what was appended since the last
 		// tick.
+		rolled := false
 		if s.Detector != nil && readCodexLog(info.Command, s.Detector.LastHook(row.ID), now) {
 			if st, ok := s.codexLogs.State(row.ID, info.PID, now); ok {
 				s.Detector.ReportLog(row.ID, session.State(st.State), st.At)
+				rolled = true
 			}
 		}
 		if s.Detector != nil {
-			s.readAgentScreen(ctx, row, info, now)
+			// Codex's screen only for the gap before anything better spoke:
+			// its hooks, or its rollout, which a screen read every tick
+			// would otherwise overwrite (ReportLog keeps the last caller).
+			if info.Command != "codex" || (!rolled && s.Detector.LastHook(row.ID).IsZero()) {
+				s.readAgentScreen(ctx, row, info, now)
+			}
 			s.readInterrupt(ctx, row)
 			st, src := s.Detector.Evaluate(row.ID, session.Observation{
 				Dead: info.Dead,

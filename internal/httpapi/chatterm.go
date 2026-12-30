@@ -14,6 +14,8 @@ type tmuxTerminal struct {
 	c *tmux.Client
 	// sent, if set, hears the name of every pane keys were sent to. See Keys.
 	sent func(tmuxName string)
+	// pasted, if set, hears the name of every pane text was pasted into.
+	pasted func(tmuxName string)
 }
 
 // ChatTerminal wraps the panel's tmux client for the bridge.
@@ -22,7 +24,20 @@ func ChatTerminal(c *tmux.Client) chat.Terminal { return tmuxTerminal{c: c} }
 // chatTerminal is ChatTerminal with the keys it sends reported to the
 // detector as input.
 func (s *Server) chatTerminal() chat.Terminal {
-	return tmuxTerminal{c: s.Tmux, sent: s.handleInputByName}
+	return tmuxTerminal{c: s.Tmux, sent: s.handleInputByName, pasted: s.handleTouchByName}
+}
+
+// handleTouchByName is HandleTouch for a caller that holds a tmux name.
+func (s *Server) handleTouchByName(name string) {
+	if s.Manager == nil {
+		return
+	}
+	for _, id := range s.Manager.LiveIDs() {
+		if l, ok := s.Manager.Get(id); ok && l.TmuxName == name {
+			s.HandleTouch(id)
+			return
+		}
+	}
 }
 
 // handleInputByName is HandleInput for a caller that holds a tmux name.
@@ -38,8 +53,14 @@ func (s *Server) handleInputByName(name string) {
 	}
 }
 
+// Paste counts as a key too: text left at a prompt from a phone is somebody's
+// draft, and nothing of the panel's is typed on top of it.
 func (t tmuxTerminal) Paste(ctx context.Context, name, text string) error {
-	return t.c.Paste(ctx, name, text)
+	err := t.c.Paste(ctx, name, text)
+	if err == nil && t.pasted != nil {
+		t.pasted(name)
+	}
+	return err
 }
 
 // Keys is every way a phone answers a session: allow, deny, submit, stop. Each

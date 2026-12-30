@@ -1527,6 +1527,28 @@ var migrations = []migration{
 		}
 		return nil
 	}},
+	// When, and how, the recipient agent was told a message was there
+	// (docs/messages.md, "Delivered is not told"). Delivered meant "in the
+	// inbox", and an inbox nobody is told about is a message lost: the page
+	// said delivered for every message to a session whose agent never heard
+	// of it. Kept here rather than in the process, which forgot on every
+	// restart and announced the same messages again.
+	{"043-message-told", func(tx *sql.Tx) error {
+		for _, stmt := range []string{
+			`ALTER TABLE messages ADD COLUMN told_at INTEGER NOT NULL DEFAULT 0`,
+			`ALTER TABLE messages ADD COLUMN told_how TEXT NOT NULL DEFAULT ''`,
+			// An introduction's two messages name the other session and
+			// carry the person's own line apart from the sentence the agent
+			// is given, so the page can say what happened in its words.
+			`ALTER TABLE messages ADD COLUMN intro_of TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE messages ADD COLUMN intro_note TEXT NOT NULL DEFAULT ''`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil {
+				return fmt.Errorf("%s: %w", stmt, err)
+			}
+		}
+		return nil
+	}},
 }
 
 // scanner is *sql.Row and *sql.Rows both, so one scan function serves a

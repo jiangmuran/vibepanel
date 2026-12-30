@@ -717,16 +717,28 @@ var codexNonTUISubcommands = map[string]bool{
 	"cloud": true, "exec-server": true, "features": true, "help": true,
 }
 
-// codexInlineArgv adds `--no-alt-screen` to interactive Codex launches that did
-// not ask for an alternate-screen mode of their own.
+// codexInlineArgv adds the two flags an interactive Codex launch needs inside
+// the panel and did not ask otherwise about: `--no-alt-screen` and
+// `--no-daemon`.
 //
-// Codex 0.163+ defaults to `fullscreen_transcript` (`ESC[?1049h`), and when it
-// sees `$TMUX_PANE` it queries `#{mouse}` on the tmux server and disables SGR
-// mouse capture whenever `mouse` is off -- which vibepanel.conf sets so
-// xterm.js owns drag-select. That leaves zero lines in tmux's scrollback while
-// wheel events become Up/Down arrows in Codex's prompt composer. Running in
-// inline mode (`--no-alt-screen`) keeps the transcript on the primary screen so
-// tmux and xterm.js hold the scrollback.
+// `--no-alt-screen`: Codex 0.163+ defaults to `fullscreen_transcript`
+// (`ESC[?1049h`), and when it sees `$TMUX_PANE` it queries `#{mouse}` on the
+// tmux server and disables SGR mouse capture whenever `mouse` is off -- which
+// vibepanel.conf sets so xterm.js owns drag-select. That leaves zero lines in
+// tmux's scrollback while wheel events become Up/Down arrows in Codex's prompt
+// composer. Running in inline mode keeps the transcript on the primary screen
+// so tmux and xterm.js hold the scrollback.
+//
+// `--no-daemon`: Codex 0.17x attaches every TUI to one shared `codex
+// app-server` process, started by whichever TUI ran first, and the hooks and
+// MCP servers run inside that process with *its* environment. So every Codex
+// session after the first reported its state, and answered `vibepanel me`, as
+// the session that happened to start the daemon -- in another project, days
+// earlier. Measured on this machine: three Codex sessions, one hook reporter,
+// a message to the second one read by the first. That is one session speaking
+// as another across a project boundary, which docs/messages.md promises does
+// not happen. With the flag the TUI runs its own server, its children carry
+// its VIBEPANEL_* variables, and the hooks fire for the session they are in.
 //
 // Applied here and not in store.builtinProfiles, for two reasons. Editing the
 // Codex built-in in Settings -- to set OPENAI_API_KEY or add `--yolo` -- saves
@@ -734,18 +746,24 @@ var codexNonTUISubcommands = map[string]bool{
 // session re-runs its recorded LaunchCommand through LaunchArgv, so the
 // profile would cover neither. And a flag written into the profile is passed
 // to whatever codex is installed, with nothing asking whether it takes it; see
-// codexAcceptsNoAltScreen.
+// codexAccepts.
 func codexInlineArgv(command []string) []string {
 	if len(command) == 0 || filepath.Base(command[0]) != "codex" {
 		return command
 	}
 	sub := ""
 	skipNext := false
+	altChosen, daemonChosen := false, false
 	for _, arg := range command[1:] {
-		if arg == "--no-alt-screen" || arg == "--alt-screen" ||
-			arg == "-h" || arg == "--help" || arg == "-V" || arg == "--version" ||
-			strings.Contains(arg, "alternate_screen") || strings.Contains(arg, "fullscreen_transcript") {
+		if arg == "-h" || arg == "--help" || arg == "-V" || arg == "--version" {
 			return command
+		}
+		if arg == "--no-alt-screen" || arg == "--alt-screen" ||
+			strings.Contains(arg, "alternate_screen") || strings.Contains(arg, "fullscreen_transcript") {
+			altChosen = true
+		}
+		if arg == "--no-daemon" || arg == "--daemon" {
+			daemonChosen = true
 		}
 		if skipNext {
 			skipNext = false
@@ -767,28 +785,35 @@ func codexInlineArgv(command []string) []string {
 	if codexNonTUISubcommands[sub] {
 		return command
 	}
-	if !codexAcceptsNoAltScreen(command[0]) {
+	var add []string
+	if !altChosen && codexAccepts(command[0], "--no-alt-screen") {
+		add = append(add, "--no-alt-screen")
+	}
+	if !daemonChosen && codexAccepts(command[0], "--no-daemon") {
+		add = append(add, "--no-daemon")
+	}
+	if len(add) == 0 {
 		return command
 	}
-	out := make([]string, 0, len(command)+1)
-	out = append(out, command[0], "--no-alt-screen")
+	out := make([]string, 0, len(command)+len(add))
+	out = append(out, command[0])
+	out = append(out, add...)
 	out = append(out, command[1:]...)
 	return out
 }
 
-// codexAcceptsNoAltScreen reports whether this codex takes `--no-alt-screen`,
-// by asking it.
+// codexAccepts reports whether this codex takes a flag, by asking it.
 //
-// The flag is added to a command the person did not type it into, on every
-// launch and every restore, so being wrong has to cost nothing. A codex that
-// does not know the flag exits at once with "unexpected argument", and the
-// session is dead before anybody has seen it; a codex left without the flag
-// runs exactly as it did before this existed. So the flag goes on only when
-// the binary's own help lists it, and any doubt -- not found, timed out, a
-// wrapper script that prints something else -- means no flag.
+// The flags are added to a command the person did not type them into, on
+// every launch and every restore, so being wrong has to cost nothing. A codex
+// that does not know a flag exits at once with "unexpected argument", and the
+// session is dead before anybody has seen it; a codex left without it runs
+// exactly as it did before this existed. So a flag goes on only when the
+// binary's own help lists it, and any doubt -- not found, timed out, a wrapper
+// script that prints something else -- means no flag.
 //
 // A variable so a test can answer for a codex that is not installed.
-var codexAcceptsNoAltScreen = probeCodexNoAltScreen
+var codexAccepts = probeCodexFlag
 
 // codexProbeTTL is how long an answer is kept. Long enough that a restore of
 // two dozen codex sessions asks once, short enough that an upgrade is noticed
@@ -796,8 +821,8 @@ var codexAcceptsNoAltScreen = probeCodexNoAltScreen
 const codexProbeTTL = 10 * time.Minute
 
 type codexProbeResult struct {
-	ok bool
-	at time.Time
+	help []byte
+	at   time.Time
 }
 
 var (
@@ -805,20 +830,32 @@ var (
 	codexProbeCache = map[string]codexProbeResult{}
 )
 
-func probeCodexNoAltScreen(bin string) bool {
+func probeCodexFlag(bin, flag string) bool {
 	codexProbeMu.Lock()
 	defer codexProbeMu.Unlock()
-	if r, ok := codexProbeCache[bin]; ok && time.Since(r.at) < codexProbeTTL {
-		return r.ok
+	r, ok := codexProbeCache[bin]
+	if !ok || time.Since(r.at) >= codexProbeTTL {
+		r = codexProbeResult{help: codexHelp(bin), at: time.Now()}
+		codexProbeCache[bin] = r
 	}
+	// The flag as a whole word: `--no-daemon` must not be found inside a
+	// longer one a later codex might add.
+	for _, f := range bytes.Fields(r.help) {
+		if string(bytes.TrimRight(f, ",")) == flag {
+			return true
+		}
+	}
+	return false
+}
+
+func codexHelp(bin string) []byte {
 	// Through the same resolution a launch gets: a codex that only a login
 	// shell can find is launched through one, so it is asked through one.
 	argv := []string{bin, "--help"}
 	if _, err := exec.LookPath(bin); err != nil {
 		sh := loginShell()
 		if sh == "" {
-			codexProbeCache[bin] = codexProbeResult{at: time.Now()}
-			return false
+			return nil
 		}
 		argv = []string{sh, "-l", "-c", "exec " + shellJoin(argv)}
 	}
@@ -827,9 +864,7 @@ func probeCodexNoAltScreen(bin string) bool {
 	// Output and not CombinedOutput: an old codex names the flag in the error
 	// it prints for it, and that is not the same as accepting it.
 	out, _ := exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
-	ok := bytes.Contains(out, []byte("--no-alt-screen"))
-	codexProbeCache[bin] = codexProbeResult{ok: ok, at: time.Now()}
-	return ok
+	return out
 }
 
 // startServerWithProfile starts the server through a login shell.

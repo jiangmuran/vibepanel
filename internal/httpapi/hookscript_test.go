@@ -281,12 +281,76 @@ func TestOnlyAgentsThatReadTheirHooksAreAnswered(t *testing.T) {
 	for name, out := range map[string]string{
 		"another agent's start":    run(other.ID, token, "done", start),
 		"another agent's tool":     run(other.ID, token, "working", tool),
-		"agy's start":              run(claude.ID, token, "done", `{"hookEventName":"SessionStart","conversationId":"c1"}`),
 		"a bad token":              run(claude.ID, "not-the-token", "done", start),
 		"a session the panel lost": run("0000000000000000", token, "done", start),
 	} {
 		if out != "" {
 			t.Errorf("%s printed %q; only Claude Code and Codex are answered", name, out)
 		}
+	}
+
+	// agy, by its own contract: injectSteps with a systemMessage object on
+	// SessionStart and PreInvocation, nothing on PostToolUse (whose answer
+	// replaces the tool's result), "continue" on Stop, nothing at all for a
+	// subagent's conversation.
+	agyBin := t.TempDir() + "/agy"
+	if err := os.Symlink("/bin/sleep", agyBin); err != nil {
+		t.Fatal(err)
+	}
+	agy := postJSON[store.Session](t, ts, "/api/sessions",
+		`{"projectId":"`+project.ID+`","title":"agy work","command":["`+agyBin+`","60"]}`)
+	injected := func(out string) string {
+		t.Helper()
+		var doc struct {
+			Steps []struct {
+				System struct {
+					Text string `json:"systemMessage"`
+				} `json:"systemMessage"`
+			} `json:"injectSteps"`
+		}
+		dec := json.NewDecoder(strings.NewReader(out))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&doc); err != nil || len(doc.Steps) != 1 {
+			t.Fatalf("not an answer agy reads: %q (%v)", out, err)
+		}
+		return doc.Steps[0].System.Text
+	}
+	if got := injected(run(agy.ID, token, "working", `{"hookEventName":"SessionStart","conversationId":"main"}`)); !strings.Contains(got, "vibepanel session "+agy.ID) {
+		t.Errorf("agy's SessionStart was told %q", got)
+	}
+	postJSON[map[string]any](t, ts, "/api/messages", `{"to":"`+agy.ID+`","text":"for agy"}`)
+	if out := run(agy.ID, token, "working", `{"hookEventName":"PostToolUse","conversationId":"main"}`); out != "" {
+		t.Errorf("agy's PostToolUse was answered %q, which would replace the tool's result", out)
+	}
+	if out := run(agy.ID, token, "working", `{"hookEventName":"PreInvocation","conversationId":"sub"}`); out != "" {
+		t.Errorf("an agy subagent was told %q", out)
+	}
+	if got := injected(run(agy.ID, token, "working", `{"hookEventName":"PreInvocation","conversationId":"main","invocationNum":2}`)); !strings.Contains(got, "1 new message") {
+		t.Errorf("agy's PreInvocation was told %q", got)
+	}
+	if code, body := doJSON(t, ts, http.MethodPost, "/api/messages/rules", `{"kind":"session","id":"`+agy.ID+`","value":"context"}`); code >= 300 {
+		t.Fatalf("rule: %d %s", code, body)
+	}
+	run(agy.ID, token, "working", `{"hookEventName":"PreInvocation","conversationId":"main"}`)
+	queued := postJSON[store.Message](t, ts, "/api/messages", `{"to":"`+agy.ID+`","text":"agy, run it","mode":"context"}`)
+	if queued.Status != store.MsgQueued {
+		t.Fatalf("not queued: %+v", queued)
+	}
+	var cont struct {
+		Decision string `json:"decision"`
+		Reason   string `json:"reason"`
+	}
+	out = run(agy.ID, token, "done", `{"hookEventName":"Stop","conversationId":"main","terminationReason":"NO_TOOL_CALL"}`)
+	if err := json.Unmarshal([]byte(out), &cont); err != nil || cont.Decision != "continue" || !strings.Contains(cont.Reason, "> agy, run it") {
+		t.Fatalf("agy's Stop was answered %q", out)
+	}
+	postJSON[store.Message](t, ts, "/api/messages", `{"to":"`+agy.ID+`","text":"and again","mode":"context"}`)
+	if out := run(agy.ID, token, "done", `{"hookEventName":"Stop","conversationId":"main","continuationActive":true,"terminationReason":"NO_TOOL_CALL"}`); out != "" {
+		t.Errorf("a stop already kept going was kept going again: %q", out)
+	}
+	run(agy.ID, token, "working", `{"hookEventName":"PreInvocation","conversationId":"main"}`)
+	postJSON[store.Message](t, ts, "/api/messages", `{"to":"`+agy.ID+`","text":"once more","mode":"context"}`)
+	if out := run(agy.ID, token, "done", `{"hookEventName":"Stop","conversationId":"main","terminationReason":"USER_CANCELED"}`); out != "" {
+		t.Errorf("a turn the person cancelled was turned back: %q", out)
 	}
 }

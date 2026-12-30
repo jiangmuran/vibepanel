@@ -148,3 +148,38 @@ func TestMCPOutsideASessionListsNothing(t *testing.T) {
 		t.Fatal("a call outside a session was taken")
 	}
 }
+
+// A reply goes where its original came from; a program's, which writes on
+// the person's token, to the person.
+func TestAReplyGoesBackToWhoeverWrote(t *testing.T) {
+	for _, c := range []struct{ fromKind, fromID, toKind, toID, want string }{
+		{"program", "tok1", "session", "s1", "you"},
+		{"owner", "", "session", "s1", "you"},
+		{"session", "s2", "session", "s1", "s2"},
+		{"session", "s1", "session", "s2", "s2"},
+		{"session", "s1", "owner", "", "you"},
+	} {
+		var sent map[string]string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/api/me/v1/msg":
+				b, _ := json.Marshal([]map[string]string{{"id": "m1", "fromKind": c.fromKind, "fromId": c.fromID, "toKind": c.toKind, "toId": c.toID}})
+				_, _ = w.Write(b)
+			case r.Method == http.MethodPost && r.URL.Path == "/api/me/v1/msg":
+				_ = json.NewDecoder(r.Body).Decode(&sent)
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(`{"id":"m2","status":"delivered"}`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		cl := &meClient{base: srv.URL, session: "s1", token: "tok", http: srv.Client()}
+		if err := meMsgSend(context.Background(), cl, "reply", []string{"m1", "the answer"}); err != nil {
+			t.Errorf("from %s %s: %v", c.fromKind, c.fromID, err)
+		}
+		srv.Close()
+		if sent["to"] != c.want || sent["replyTo"] != "m1" {
+			t.Errorf("from %s %s to %s %s: sent %v, want to %s", c.fromKind, c.fromID, c.toKind, c.toID, sent, c.want)
+		}
+	}
+}

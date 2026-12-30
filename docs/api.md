@@ -649,7 +649,8 @@ with `message.why` one of `self`, `ended`, `project-closed`,
 sentence; a refusal at another project's door names no recipient.
 `replyTo` is a message this session sent or received. A delivered message's `why`
 says where it went instead: `no-prompt`, `until-done` (queued),
-`timed-out`, `paste-failed`, `accept-closed`. `GET msg` is the inbox
+`timed-out`, `paste-failed`, `accept-closed`, `at-shell` (the person's
+prompt message to a pane at a shell, which nothing is typed into). `GET msg` is the inbox
 (`box=in`; `unread=1` is oldest first), `box=out`, `box=all`, or one
 message with `id=` that this session was a side of; at most 200 (`limit`
 up to 500); the recipient of a file sees its server path as `file`.
@@ -667,6 +668,7 @@ with byte counts, not words.
 ### `POST /api/messages`
 ### `POST /api/messages/read`
 ### `POST /api/messages/{msgID}/reject`
+### `POST /api/messages/{msgID}/nudge`
 ### `POST /api/messages/blocks`
 ### `POST /api/messages/rules`
 ### `POST /api/messages/links`
@@ -685,6 +687,19 @@ session `b` the contact of session `a` and tells `a` (two owner messages,
 `{messages}` in the answer), 409 with why when `b` still could not write to
 `a`, and takes it back with `on: false` (204). A session's token is not a
 credential here.
+`nudge` types one line about an unread message into its recipient's prompt
+-- who wrote and the command that reads it, never the words -- for an agent
+nothing else tells (a session's `hears` in the graph: `told`, `shared`,
+`silent`, `idle`, `never`). Only into a prompt at rest that nobody has
+touched since its turn ended: 409 `busy` otherwise. The message is then
+`toldHow: "nudge"`. Audited `message.nudged`.
+A message's `toldAt`/`toldHow` say when and how its recipient agent was
+told it was there: `brief`, `notice`, `stop`, `typed`, `wake` (the line
+the panel types into an agent at rest, audited `message.woke`), `nudge`,
+or `read` when it read it unprompted; zero while nobody has. The first
+telling is kept. An introduction's two messages carry `introOf` (the
+other session) and `introNote` (the person's line); both empty otherwise.
+The owner may reject (take back) its own queued message.
 Every change is a `message` event on the owner's socket; a message to the
 owner carries its words, for a toast.
 
